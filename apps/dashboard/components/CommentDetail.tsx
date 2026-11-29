@@ -385,24 +385,6 @@ export function CommentDetail({
               </span>
             )}
             {!personal && !readOnly && <div className="flex items-center gap-1">
-              <ActionBtn
-                active={selectedComment.reviewStatus === 'rejected'}
-                ghost
-                variant="reject"
-                onClick={() => toggleReview!(selectedComment, 'rejected')}
-                shortcut="D"
-              >
-                <XIcon size={14} /> Reject
-              </ActionBtn>
-              <ActionBtn
-                active={selectedComment.reviewStatus === 'accepted' && selectedComment.implementationStatus !== 'done'}
-                primary
-                variant="accept"
-                onClick={() => toggleReview!(selectedComment, 'accepted')}
-                shortcut="A"
-              >
-                <BotIcon size={14} /> Send to Agent
-              </ActionBtn>
               <DropdownMenu>
                 <DropdownMenuTrigger
                   aria-label="More actions"
@@ -520,6 +502,30 @@ export function CommentDetail({
                   )}
                 </PinnedPreview>
               </div>
+
+              {/* Decide after reading the comment and its page context. */}
+              {!personal && !readOnly && (
+                <div role="group" aria-label="Review" className="flex items-center gap-1">
+                  <ActionBtn
+                    active={selectedComment.reviewStatus === 'rejected'}
+                    ghost
+                    variant="reject"
+                    onClick={() => toggleReview!(selectedComment, 'rejected')}
+                    shortcut="D"
+                  >
+                    <XIcon size={14} /> Reject
+                  </ActionBtn>
+                  <ActionBtn
+                    active={selectedComment.reviewStatus === 'accepted' && selectedComment.implementationStatus !== 'done'}
+                    primary
+                    variant="accept"
+                    onClick={() => toggleReview!(selectedComment, 'accepted')}
+                    shortcut="A"
+                  >
+                    <BotIcon size={14} /> Send to Agent
+                  </ActionBtn>
+                </div>
+              )}
             </div>
           </div>
 
