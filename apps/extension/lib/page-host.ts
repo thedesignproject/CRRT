@@ -1,7 +1,8 @@
 import { getSelector } from '../../../src/lib/getSelector'
 import { buildTextRangeAnchor } from '../../../src/lib/textAnchor'
 import { captureNativeScreenshot } from './native-screenshot'
-import { findPinElement, pinTargetVisible, toPagePercent } from '../../../src/components/FeedbackWidget/coords'
+import { elementOffset, findPinElement, pinTargetVisible, positionedPoint, toPagePercent } from '../../../src/components/FeedbackWidget/coords'
+import type { PageTarget } from '../../../src/components/FeedbackWidget/types'
 import { receiveFrameMessages, sendFrameMessage } from './frame-channel'
 
 function hasValidCoordinates(x: number, y: number) {
@@ -16,7 +17,7 @@ function isCrrtSurface(element: Element) {
 export function connectPageHost(frame: HTMLIFrameElement, activate: boolean, deactivate: () => void) {
   let frameId = 0, selecting = false, lastState = '', target: HTMLElement | null = null
   let captureTail = Promise.resolve<string | null>(null), disconnected = false, capturing = false
-  let targets: { id: string; selector: string; x: number; y: number }[] = []
+  let targets: PageTarget[] = []
   let hitRects: number[][] = []
   frame.style.pointerEvents = 'none'
   let highlighted: HTMLElement | null = null, oldOutline = '', oldOffset = ''
@@ -35,16 +36,22 @@ export function connectPageHost(frame: HTMLIFrameElement, activate: boolean, dea
   }
   function state() {
     const clipCache = new Map()
-    const liveIds = targets.filter(({ selector, x, y }) => {
+    const liveIds: string[] = []
+    // The frame overlays the viewport, so a point measured here is where the frame draws the pin.
+    const positions: Record<string, [number, number]> = {}
+    for (const { id, selector, x, y, elementX, elementY } of targets) {
       const element = findPinElement(selector)
-      // Extension pins sit at page percent, so only the element itself is judged.
-      return element ? pinTargetVisible(element, null, clipCache) : hasValidCoordinates(x, y)
-    }).map(({ id }) => id)
+      const measured = positionedPoint({ elementX, elementY }, element)
+      // A pin saved without an element offset sits at page percent, so only its element is judged.
+      if (element ? !pinTargetVisible(element, measured, clipCache) : !hasValidCoordinates(x, y)) continue
+      liveIds.push(id)
+      if (measured) positions[id] = [measured.fixedX, measured.fixedY]
+    }
     const embeddedProjectIds = Array.from(document.querySelectorAll<HTMLElement>('[data-fw-crrt][data-crrt-project]'))
       .map((node) => node.dataset.crrtProject)
       .filter((projectId): projectId is string => Boolean(projectId))
     return { kind: 'state', url: location.href.split('#')[0], width: document.documentElement.scrollWidth,
-      height: document.documentElement.scrollHeight, scrollX, scrollY, liveIds, embeddedProjectIds }
+      height: document.documentElement.scrollHeight, scrollX, scrollY, liveIds, positions, embeddedProjectIds }
   }
   function update() {
     const next = JSON.stringify(state())
@@ -150,7 +157,8 @@ export function connectPageHost(frame: HTMLIFrameElement, activate: boolean, dea
     }) : null
     const point = anchor ? toPagePercent(anchor.midpointClient.x + scrollX, anchor.midpointClient.y + scrollY) : toPagePercent(event.pageX, event.pageY)
     send({ kind: 'target', target: { selector: anchor?.anchor.containerSelector ?? getSelector(element), ...point, url: location.href,
-      ...(anchor ? { targetType: 'text_range', anchor: anchor.anchor } : {}) } })
+      ...(anchor ? { targetType: 'text_range', anchor: anchor.anchor }
+        : { targetType: 'element_point', ...elementOffset(element.getBoundingClientRect(), event.clientX, event.clientY) }) } })
     frame.focus({ preventScroll: true })
   }
   const key = (event: KeyboardEvent) => {

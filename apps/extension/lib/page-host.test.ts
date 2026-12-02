@@ -60,7 +60,9 @@ it('selects and highlights host elements without capturing typing or clicking th
   const focus = vi.spyOn(frame, 'focus')
   fireEvent.mouseMove(element); fireEvent.click(element, { clientX: 20, clientY: 30 })
   expect(focus).toHaveBeenCalledWith({ preventScroll: true })
-  expect(channel.send).toHaveBeenLastCalledWith(2, { kind: 'target', target: expect.objectContaining({ selector: '#target', url: location.href }) })
+  expect(channel.send).toHaveBeenLastCalledWith(2, { kind: 'target', target: expect.objectContaining({
+    selector: '#target', url: location.href, targetType: 'element_point', elementX: .1, elementY: .2,
+  }) })
   expect(element).toHaveStyle({ outlineWidth: '1px', outlineColor: 'blue' })
   for (const modifier of ['ctrlKey', 'altKey', 'metaKey', 'repeat']) fireEvent.keyDown(element, { key: 'c', [modifier]: true })
   const input = document.createElement('input'); element.append(input)
@@ -111,6 +113,15 @@ it('never clips a newly opening surface to stale bounds, while keeping its trans
   await receive({ kind: 'layout', rects: [] })
   fireEvent.mouseMove(element); expect(frame.style.pointerEvents).toBe('none')
   expect(frame.style.clipPath).toBe('none')
+})
+it('measures element-offset pins on the page and leaves legacy pins to the frame', async () => {
+  await receive({ kind: 'ready' })
+  await receive({ kind: 'track', targets: [
+    { id: 'offset', selector: '#target', x: 5, y: 5, elementX: .5, elementY: .2 },
+    { id: 'legacy', selector: '#target', x: 5, y: 5 },
+  ] })
+  // #target spans left 10, top 20, 100 x 50.
+  expect(channel.send).toHaveBeenLastCalledWith(2, expect.objectContaining({ liveIds: ['offset', 'legacy'], positions: { offset: [60, 30] } }))
 })
 it('keeps pins live for height-only targets and valid fallback coordinates', async () => {
   await receive({ kind: 'ready' })

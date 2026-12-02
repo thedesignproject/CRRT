@@ -2,7 +2,8 @@ import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest'
 import { FeedbackWidget, type FeedbackConversationProps } from '../index'
 import { FeedbackAuthor, FeedbackContent, FeedbackSendButton } from '../components/FeedbackWidget/FeedbackParts'
-import { conversationComments, conversationSelector, conversationTarget, hostedComments, positionAt, positionedPoint, savedPosition } from '../components/FeedbackWidget/conversation'
+import { conversationComments, conversationSelector, conversationTarget, hostedComments, positionAt, savedPosition } from '../components/FeedbackWidget/conversation'
+import { positionedPoint } from '../components/FeedbackWidget/coords'
 import { feedbackField, nameField, openFeedbackList, openNote } from './conversationInteractions'
 
 const conversation = (overrides: Partial<FeedbackConversationProps> = {}): FeedbackConversationProps => ({

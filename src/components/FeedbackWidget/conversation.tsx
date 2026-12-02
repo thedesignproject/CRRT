@@ -13,14 +13,6 @@ export function savedPosition(target: ClickTarget): FeedbackPosition | undefined
   return { selector: target.selector, x: target.x, y: target.y, elementX: target.elementX, elementY: target.elementY }
 }
 
-export function positionedPoint({ elementX, elementY }: Pick<ClickTarget, 'elementX' | 'elementY'>, element: Element | null) {
-  if (elementX === undefined || elementY === undefined) return null
-  if (!element) return null
-  const rect = element.getBoundingClientRect()
-  if (!element.getClientRects().length && !rect.width && !rect.height) return null
-  return { fixedX: rect.left + rect.width * elementX, fixedY: rect.top + rect.height * elementY }
-}
-
 export function conversationSelector(element: Element, containerSelector: string): string {
   const root = document.querySelector(containerSelector)
   if (!root || !root.contains(element)) return getSelector(element)
