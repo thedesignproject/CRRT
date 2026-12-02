@@ -67,30 +67,37 @@ it('ignores internal mutations and cancels a pending pin update when unmounted',
   }} />)
   await waitFor(() => expect(view.container.querySelector('[data-fw-pin]')).not.toBeNull())
   await pause(300)
+  // Hold the 100ms throttle timers and run them by hand, so a slow machine can't fire one between steps.
+  const throttled: (() => void)[] = []
+  const realSetTimeout = window.setTimeout
+  vi.spyOn(window, 'setTimeout').mockImplementation(((callback: () => void, ms?: number) => (
+    ms === 100 ? throttled.push(callback) + 1000 : realSetTimeout(callback, ms)
+  )) as typeof window.setTimeout)
+  const clear = vi.spyOn(window, 'clearTimeout')
   const schedule = vi.spyOn(window, 'requestAnimationFrame')
   view.container.querySelector('[data-fw]')!.setAttribute('data-internal', 'true')
-  await pause(200)
-  expect(schedule).not.toHaveBeenCalled()
+  await act(async () => {})
+  expect(throttled).toHaveLength(0)
 
   // Page mutations are throttled: nothing runs at once, and two changes produce one update.
   view.container.setAttribute('data-layout-change', 'true')
   await act(async () => {})
   view.container.setAttribute('data-layout-change', 'again')
   await act(async () => {})
+  expect(throttled).toHaveLength(1)
   expect(schedule).not.toHaveBeenCalled()
-  await waitFor(() => expect(schedule).toHaveBeenCalled())
-  await pause(200)
+  act(() => throttled[0]())
   expect(schedule).toHaveBeenCalledTimes(1)
 
   // Unmounting clears a pending mutation update and cancels a scheduled frame.
   const cancel = vi.spyOn(window, 'cancelAnimationFrame')
   view.container.setAttribute('data-layout-change', 'pending')
   await act(async () => {})
+  expect(throttled).toHaveLength(2)
   window.dispatchEvent(new Event('resize'))
   const scheduled = schedule.mock.calls.length
   view.unmount()
+  expect(clear).toHaveBeenCalledWith(1002)
   expect(cancel).toHaveBeenCalledWith(schedule.mock.results[scheduled - 1].value)
-  await pause(200)
-  expect(schedule).toHaveBeenCalledTimes(scheduled)
   target.remove()
 })

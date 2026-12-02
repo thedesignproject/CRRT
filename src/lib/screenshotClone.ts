@@ -1,5 +1,3 @@
-import { getSelector } from './getSelector'
-
 const DEFAULT_LIGATURES = new Set([
   'common-ligatures', 'no-discretionary-ligatures', 'no-historical-ligatures', 'contextual',
 ])
@@ -44,16 +42,6 @@ function cloneTag(element: Element) {
   return element.localName === 'video' ? 'canvas' : element.localName
 }
 
-// Custom element tag names are replaced with divs by html2canvas. Follow
-// sibling order among matching clone tags so repeated hosts stay distinct.
-function findCopy(element: Element, clone: Document): Element | undefined {
-  const parent = element.parentElement
-  if (!parent) return clone.documentElement
-  const tag = cloneTag(element)
-  const siblings = Array.from(parent.children).filter(child => !isIgnored(child) && cloneTag(child) === tag)
-  return Array.from(findCopy(parent, clone)?.children ?? []).filter(child => child.localName === tag)[siblings.indexOf(element)]
-}
-
 function isHiddenSlot(slot: Element) {
   const style = slot.ownerDocument.defaultView!.getComputedStyle(slot)
   return style.display === 'none' || style.visibility === 'hidden' || style.visibility === 'collapse'
@@ -82,10 +70,8 @@ function removeFlattenedHiddenSlots(source: ShadowRoot, copy: ShadowRoot) {
   flattened.forEach(({ remove }, index) => { if (remove) children[index].remove() })
 }
 
-export function restoreCloneShadows(clone: Document, hosts: Set<Element>) {
-  for (const host of hosts) {
-    const copy = isCustomElement(host) ? findCopy(host, clone) : clone.querySelector(getSelector(host))
-    if (!copy) continue
+export function restoreCloneShadows(hosts: Set<Element>, copiesOf: (node: Element) => Element[]) {
+  for (const host of hosts) for (const copy of copiesOf(host)) {
     // The renderer flattens standard hosts into light DOM, leaking scoped CSS.
     if (!copy.shadowRoot) copy.attachShadow({ mode: 'open' }).append(...copy.childNodes)
     const shadow = copy.shadowRoot!

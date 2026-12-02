@@ -1,6 +1,4 @@
-import { getSelector } from './getSelector'
-
-type AnimationStyles = Map<string, Map<string, string>>
+type AnimationStyles = Map<Element, Map<string, string>>
 
 export function sampleAnimationStyles(): AnimationStyles {
   const targets = new Map<Element, Set<string>>()
@@ -23,15 +21,14 @@ export function sampleAnimationStyles(): AnimationStyles {
     const style = getComputedStyle(target)
     const values = new Map<string, string>()
     for (const property of properties) values.set(property, style.getPropertyValue(property))
-    snapshot.set(getSelector(target), values)
+    snapshot.set(target, values)
   }
   return snapshot
 }
 
-export function applyAnimationStyles(clone: Document, snapshot: AnimationStyles) {
-  for (const [selector, values] of snapshot) {
-    const copy = clone.querySelector<HTMLElement | SVGElement>(selector)
-    if (!copy) continue
+export function applyAnimationStyles(snapshot: AnimationStyles, copiesOf: (node: Element) => Element[]) {
+  for (const [target, values] of snapshot) for (const copy of copiesOf(target) as (HTMLElement | SVGElement)[]) {
+    if (!copy.style) continue
     // CSS animations start a new timeline in the capture iframe, even when
     // the page is showing a finished keyframe through animation-fill-mode.
     copy.style.setProperty('animation', 'none', 'important')

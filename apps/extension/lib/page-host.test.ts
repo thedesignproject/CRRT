@@ -82,6 +82,21 @@ it('keeps a tracked pin hidden when its selector exists but the target is hidden
   await vi.advanceTimersByTimeAsync(600)
   expect(channel.send).toHaveBeenLastCalledWith(2, expect.objectContaining({ liveIds: ['relative-page'] }))
 })
+it('judges an extension pin by its element, not by a page-percent point outside its clip', async () => {
+  const clip = document.createElement('div')
+  Object.assign(clip.style, { overflowX: 'hidden', overflowY: 'hidden' })
+  clip.append(element); document.body.append(clip)
+  vi.spyOn(clip, 'getBoundingClientRect').mockReturnValue(new DOMRect(5, 10, 400, 120))
+  Object.defineProperties(clip, { clientWidth: { value: 400 }, clientHeight: { value: 120 } })
+  Object.defineProperty(document, 'elementsFromPoint', { configurable: true, value: () => [] })
+  try {
+    await receive({ kind: 'ready' })
+    await receive({ kind: 'track', targets: [{ id: 'drifted', selector: '#target', x: 0, y: 0 }] })
+    expect(channel.send).toHaveBeenLastCalledWith(2, expect.objectContaining({ liveIds: ['drifted'] }))
+  } finally {
+    Reflect.deleteProperty(document, 'elementsFromPoint'); clip.remove()
+  }
+})
 it('never clips a newly opening surface to stale bounds, while keeping its transparent margins click-through', async () => {
   await receive({ kind: 'ready' })
   await receive({ kind: 'layout', rects: [[100, 100, 44, 44]] })

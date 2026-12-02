@@ -603,18 +603,18 @@ function FeedbackWidgetInner({
 
   const pagePoint = (position: ClickTarget | Comment, element?: Element | null) => {
     const { x, y, anchor } = position
-    if (page) return { fixedX: x / 100 * page.width - page.scrollX, fixedY: y / 100 * page.height - page.scrollY }
+    if (page) return { fixedX: x / 100 * page.width - page.scrollX, fixedY: y / 100 * page.height - page.scrollY, measured: false }
     const elementPoint = positionedPoint(position, element === undefined ? findPinElement(position.selector) : element)
-    if (elementPoint) return elementPoint
+    if (elementPoint) return { ...elementPoint, measured: true }
     if (position.targetType === 'text_range' && anchor && !conversation) {
       const container = findPinElement(anchor.containerSelector)
       const range = container && restoreTextRange(anchor, container)
       if (range) {
         const rect = range.getBoundingClientRect()
-        if (rect.width || rect.height) return { fixedX: rect.left + rect.width / 2, fixedY: rect.top + rect.height / 2 }
+        if (rect.width || rect.height) return { fixedX: rect.left + rect.width / 2, fixedY: rect.top + rect.height / 2, measured: true }
       }
     }
-    return fromPagePercentFixed(x, y)
+    return { ...fromPagePercentFixed(x, y), measured: false }
   }
 
   const feedbackContextGeneration = useRef(0)
@@ -703,7 +703,7 @@ function FeedbackWidgetInner({
   useEffect(() => {
     if (mode !== 'selecting' || page) return
 
-    let press: { element: Element; target: ClickTarget } | undefined
+    let press: { element: Element; target: ClickTarget; x: number; y: number } | undefined
     const selectable = (node: EventTarget | null): node is Element =>
       node instanceof Element && !node.closest(`[${WIDGET_ATTR}]`)
       && (!conversation || Boolean(node.closest(conversation.containerSelector ?? 'body')))
@@ -720,18 +720,21 @@ function FeedbackWidgetInner({
       }
     }
 
+    const onLink = (e: Event) => e.composedPath().some(node => node instanceof Element && node.matches('a[href], [role="link"]'))
+
     function onPointerDown(e: PointerEvent) {
       press = undefined
       if (!e.isPrimary || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || !selectable(e.target)) return
-      press = { element: e.target, target: pointTarget(e.target, e.clientX, e.clientY) }
-      // Some routers navigate during pointerdown. Preserve the browser's
-      // default action so the same gesture can still select text.
-      e.stopPropagation()
+      press = { element: e.target, target: pointTarget(e.target, e.clientX, e.clientY), x: e.clientX, y: e.clientY }
+      // Some routers navigate when a link is pressed. Other presses reach the page
+      // so carousels and sliders still drag. Preserve the browser's default action
+      // so the same gesture can still select text.
+      if (onLink(e)) e.stopPropagation()
     }
 
     function onPointerCancel() { press = undefined }
     // Compatibility events follow the same press; routers that navigate on them would otherwise leave the page.
-    function onFollowingPress(e: Event) { if (press) e.stopPropagation() }
+    function onFollowingPress(e: Event) { if (press && onLink(e)) e.stopPropagation() }
 
     function onClick(e: MouseEvent) {
       const picked = e.detail > 0 ? press : undefined
@@ -740,6 +743,9 @@ function FeedbackWidgetInner({
       const el = picked?.element ?? e.target
       e.preventDefault()
       e.stopPropagation()
+      // A press that moved over 10px dragged a carousel or slider; its release click isn't a pick.
+      // A drag that selected text still comments on the selection.
+      if (picked && Math.hypot(e.clientX - picked.x, e.clientY - picked.y) > 10 && window.getSelection()?.isCollapsed !== false) return
       setShowSelectingHint(false)
 
       setSelectedPin(null)
@@ -1633,7 +1639,7 @@ function FeedbackWidgetInner({
         if (conversation && !conversation.feedback.find(item => item.id === c.id)?.target) return null
         const element = page ? null : findPinElement(c.selector)
         const point = pagePoint(c, element)
-        if (element && !pinTargetVisible(element, point, clipCache)) return null
+        if (element && !pinTargetVisible(element, point.measured ? point : null, clipCache)) return null
         // A pin whose element is gone (closed modal, collapsed section) would land on unrelated content.
         if (!element && !page) return null
         const pinPos = { left: point.fixedX, top: point.fixedY }

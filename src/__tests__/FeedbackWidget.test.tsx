@@ -290,6 +290,31 @@ describe('<FeedbackWidget />', () => {
     }
   })
 
+  it('shows a legacy pin whose saved point lies outside the clip while its element is in view', async () => {
+    const panel = document.createElement('div')
+    const button = document.createElement('button')
+    button.id = 'legacy-drift-target'
+    Object.assign(panel.style, { overflowX: 'hidden', overflowY: 'hidden' })
+    panel.append(button)
+    document.body.append(panel)
+    Object.defineProperties(panel, { clientWidth: { value: 400 }, clientHeight: { value: 120 } })
+    panel.getBoundingClientRect = () => new DOMRect(0, 100, 400, 120)
+    button.getBoundingClientRect = () => new DOMRect(10, 130, 100, 40)
+    Object.defineProperty(document, 'elementsFromPoint', { configurable: true, value: () => [] })
+    mockFetch(undefined, () => new Response(JSON.stringify([{
+      id: 'legacy-drift', projectId: 'proj', pageUrl: window.location.href.split('#')[0], selector: '#legacy-drift-target',
+      // Saved at another width: the point now lands below the panel.
+      x: 160, y: 300, body: 'Old feedback', reviewStatus: 'open', createdAt: '2026-11-27T00:00:00Z',
+    }])))
+    try {
+      render(<FeedbackWidget projectId="proj" />)
+      await waitFor(() => expect(document.querySelector('[data-fw-pin]')).not.toBeNull())
+    } finally {
+      Reflect.deleteProperty(document, 'elementsFromPoint')
+      panel.remove()
+    }
+  })
+
   it('follows geometry-only transitions and stops syncing them after they settle', async () => {
     const track = document.createElement('section')
     const card = document.createElement('article')
@@ -711,7 +736,7 @@ describe('<FeedbackWidget />', () => {
         // The widget must leave the native default available for text dragging.
         expect(press(label).defaultPrevented).toBe(false)
         expect(navigate).toHaveBeenCalledTimes(1)
-        fireEvent.click(nav, { detail: 1, clientX: 180, clientY: 250 })
+        fireEvent.click(nav, { detail: 1, clientX: 126, clientY: 207 })
         expect(screenshotMock.focus).toHaveBeenLastCalledWith({ element: label, rect: label.getBoundingClientRect() })
         const textarea = await waitFor(() => document.querySelector('textarea')!)
         fireEvent.change(textarea, { target: { value: 'Inspect this label' } })
@@ -753,24 +778,45 @@ describe('<FeedbackWidget />', () => {
       }
     })
 
-    it('stops the mousedown and touchstart that follow an intercepted press', () => {
-      document.body.insertAdjacentHTML('beforeend', '<a id="press-link" href="/next">Docs</a>')
-      const link = document.querySelector('#press-link')!
+    it('stops presses on a link and lets other presses reach the page so carousels still drag', () => {
+      document.body.insertAdjacentHTML('beforeend', '<div id="press-fixture"><a href="/next">Docs</a><div role="link">Next</div><div id="carousel"><img alt=""></div></div>')
+      const fixture = document.querySelector('#press-fixture')!
+      const [link, roleLink, carousel] = fixture.children
       const navigate = vi.fn()
-      link.addEventListener('mousedown', navigate)
-      link.addEventListener('touchstart', navigate)
+      const drag = vi.fn()
+      for (const type of ['pointerdown', 'mousedown', 'touchstart']) {
+        link.addEventListener(type, navigate)
+        roleLink.addEventListener(type, navigate)
+        carousel.addEventListener(type, drag)
+      }
       render(<FeedbackWidget projectId="proj" personalComments={personalCommentsAdapter([])} />)
       try {
         fireEvent.keyDown(window, { key: 'c' })
         press(link, { metaKey: true })
         fireEvent.mouseDown(link)
-        expect(navigate).toHaveBeenCalledTimes(1)
-        press(link)
-        fireEvent.mouseDown(link)
-        fireEvent.touchStart(link)
-        expect(navigate).toHaveBeenCalledTimes(1)
+        expect(navigate).toHaveBeenCalledTimes(2)
+        for (const target of [link, roleLink]) {
+          press(target)
+          fireEvent.mouseDown(target)
+          fireEvent.touchStart(target)
+        }
+        expect(navigate).toHaveBeenCalledTimes(2)
+        const slide = carousel.firstElementChild!
+        press(slide)
+        fireEvent.mouseDown(slide)
+        fireEvent.touchStart(slide)
+        expect(drag).toHaveBeenCalledTimes(3)
+        // The click that ends a drag is swallowed without opening the composer; a tap still picks.
+        const picks = screenshotMock.focus.mock.calls.length
+        const release = new MouseEvent('click', { bubbles: true, cancelable: true, detail: 1, clientX: 240, clientY: 200 })
+        slide.dispatchEvent(release)
+        expect(release.defaultPrevented).toBe(true)
+        expect(screenshotMock.focus).toHaveBeenCalledTimes(picks)
+        press(slide)
+        fireEvent.click(slide, { detail: 1, clientX: 125, clientY: 204 })
+        expect(screenshotMock.focus).toHaveBeenLastCalledWith({ element: slide, rect: slide.getBoundingClientRect() })
       } finally {
-        link.remove()
+        fixture.remove()
       }
     })
   })
@@ -1139,11 +1185,12 @@ describe('<FeedbackWidget />', () => {
       vi.spyOn(Range.prototype, 'getBoundingClientRect').mockReturnValue(selectionRect)
       await startSelecting()
 
-      // 'selectable' spans [5, 15) of the paragraph text
+      // 'selectable' spans [5, 15) of the paragraph text, selected by dragging across it.
+      p.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, isPrimary: true, clientX: 60, clientY: 105 }))
       selectText(p.firstChild!, 5, 15)
       await act(async () => {
         fireEvent.mouseUp(p)
-        fireEvent.click(p)
+        fireEvent.click(p, { detail: 1, clientX: 144, clientY: 105 })
       })
       await fillNameModal()
 

@@ -1,7 +1,7 @@
 import { getSelector } from '../../../src/lib/getSelector'
 import { buildTextRangeAnchor } from '../../../src/lib/textAnchor'
 import { captureNativeScreenshot } from './native-screenshot'
-import { findPinElement, fromPagePercentFixed, pinTargetVisible, toPagePercent } from '../../../src/components/FeedbackWidget/coords'
+import { findPinElement, pinTargetVisible, toPagePercent } from '../../../src/components/FeedbackWidget/coords'
 import { receiveFrameMessages, sendFrameMessage } from './frame-channel'
 
 function hasValidCoordinates(x: number, y: number) {
@@ -37,7 +37,8 @@ export function connectPageHost(frame: HTMLIFrameElement, activate: boolean, dea
     const clipCache = new Map()
     const liveIds = targets.filter(({ selector, x, y }) => {
       const element = findPinElement(selector)
-      return element ? pinTargetVisible(element, fromPagePercentFixed(x, y), clipCache) : hasValidCoordinates(x, y)
+      // Extension pins sit at page percent, so only the element itself is judged.
+      return element ? pinTargetVisible(element, null, clipCache) : hasValidCoordinates(x, y)
     }).map(({ id }) => id)
     const embeddedProjectIds = Array.from(document.querySelectorAll<HTMLElement>('[data-fw-crrt][data-crrt-project]'))
       .map((node) => node.dataset.crrtProject)

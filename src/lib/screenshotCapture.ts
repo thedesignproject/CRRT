@@ -1,5 +1,4 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { getSelector } from './getSelector'
 import { layoutViewportOrigin } from './layoutViewport'
 import { applyAnimationStyles, sampleAnimationStyles } from './screenshotAnimations'
 import { normalizeCloneLigatures, restoreCloneShadows } from './screenshotClone'
@@ -7,6 +6,9 @@ import { normalizeCloneLigatures, restoreCloneShadows } from './screenshotClone'
 const MAX_CAPTURE_EDGE = 1920
 const CAPTURE_PADDING = 10
 const CLONE_BOX_TOLERANCE = 2
+const CAPTURE_MARK = 'data-fw-capture'
+// Unique across captures, so an overlapping capture's clone can't mix up their marks.
+let nextMark = 0
 
 function fileToBase64(blob: Blob): Promise<string> {
   return new Promise((resolve, reject) => {
@@ -98,6 +100,11 @@ export async function captureViewport(
   focus: ScreenshotFocusRect | null = null,
   element?: Element,
 ): Promise<Blob | null> {
+  // The renderer clones each node right after asking whether to ignore it, so
+  // a mark set then travels into the copy. Unlike a path or selector, it still
+  // finds the copy when the page changes during capture or slots reorder it.
+  const marked = new Map<Element, string>()
+  const unmark = () => { for (const node of marked.keys()) node.removeAttribute(CAPTURE_MARK) }
   try {
     // A cold import can finish after the user has scrolled. Keep the crop and
     // the scroll offsets in the same frame as the selection.
@@ -124,7 +131,6 @@ export async function captureViewport(
     const region = calculateCaptureRegion(visibleFocus, visibleWidth, visibleHeight)
     const scale = calculateCaptureScale(region.width, region.height, window.devicePixelRatio)
     const targetRect = element?.getBoundingClientRect()
-    const targetSelector = element && getSelector(element)
     const animationStyles = sampleAnimationStyles()
 
     const scrollPositions = new Map<Element, { left: number; top: number }>()
@@ -155,11 +161,32 @@ export async function captureViewport(
         if ((node.scrollLeft || node.scrollTop) && !scrollPositions.has(node)) {
           scrollPositions.set(node, { left: node.scrollLeft, top: node.scrollTop })
         }
+        if (!marked.has(node) && (node === element || animationStyles.has(node) || shadowHosts.has(node) || scrollPositions.has(node))) {
+          marked.set(node, String(nextMark++))
+          node.setAttribute(CAPTURE_MARK, marked.get(node)!)
+        }
         return false
       },
       onclone: (clone) => {
-        applyAnimationStyles(clone, animationStyles)
-        restoreCloneShadows(clone, shadowHosts)
+        unmark()
+        const copies = new Map<string, Element[]>()
+        const collect = (root: Document | ShadowRoot) => {
+          for (const copy of root.querySelectorAll('*')) {
+            const mark = copy.getAttribute(CAPTURE_MARK)
+            if (mark !== null) {
+              copies.set(mark, [...copies.get(mark) ?? [], copy])
+              copy.removeAttribute(CAPTURE_MARK)
+            }
+            if (copy.shadowRoot) collect(copy.shadowRoot)
+          }
+        }
+        collect(clone)
+        // A slotted node can be copied twice: into its host's shadow root and light DOM.
+        // The root is cloned directly, without being offered to ignoreElements.
+        const copiesOf = (node: Element) => node === root ? [clone.documentElement] : copies.get(marked.get(node) ?? '') ?? []
+
+        applyAnimationStyles(animationStyles, copiesOf)
+        restoreCloneShadows(shadowHosts, copiesOf)
         normalizeCloneLigatures(clone)
 
         for (const root of [clone.documentElement, clone.body]) {
@@ -170,24 +197,25 @@ export async function captureViewport(
         // respects page CSS, so a smooth or snapped scroll may still be in flight.
         for (const [source, position] of scrollPositions) {
           if (source === document.scrollingElement || source.getRootNode() !== document) continue
-          const copy = clone.querySelector<HTMLElement>(getSelector(source))
-          if (!copy) continue
-          copy.style.setProperty('scroll-behavior', 'auto', 'important')
-          copy.style.setProperty('scroll-snap-type', 'none', 'important')
-          copy.scrollTo({ ...position, behavior: 'instant' })
+          for (const copy of copiesOf(source) as HTMLElement[]) {
+            copy.style.setProperty('scroll-behavior', 'auto', 'important')
+            copy.style.setProperty('scroll-snap-type', 'none', 'important')
+            copy.scrollTo({ ...position, behavior: 'instant' })
+          }
         }
         const cloneWindow = clone.defaultView
         cloneWindow?.scrollTo({ left: origin.x, top: origin.y, behavior: 'instant' })
 
         // Offscreen sections can have different intrinsic sizes in the clone.
         // Translate the crop by the selected element's displacement in page space.
-        const cloneTarget = targetSelector && clone.querySelector(targetSelector)
-        if (targetRect && cloneTarget && cloneWindow) {
-          const rect = cloneTarget.getBoundingClientRect()
-          // A radically different box can come from a missing stylesheet or
-          // a selector resolving to a different node in the clone.
-          if (Math.abs(rect.width - targetRect.width) <= CLONE_BOX_TOLERANCE
-            && Math.abs(rect.height - targetRect.height) <= CLONE_BOX_TOLERANCE) {
+        // A radically different box comes from a missing stylesheet, or from
+        // the unrendered light DOM copy of a slotted node.
+        if (element?.getRootNode() === document && targetRect && cloneWindow) {
+          const rect = copiesOf(element)
+            .map(copy => copy.getBoundingClientRect())
+            .find(rect => Math.abs(rect.width - targetRect.width) <= CLONE_BOX_TOLERANCE
+              && Math.abs(rect.height - targetRect.height) <= CLONE_BOX_TOLERANCE)
+          if (rect) {
             options.x += rect.left + cloneWindow.scrollX - targetRect.left - origin.x
             options.y += rect.top + cloneWindow.scrollY - targetRect.top - origin.y
           }
@@ -205,6 +233,8 @@ export async function captureViewport(
   } catch (error) {
     console.warn('[FeedbackWidget] Screenshot capture failed:', error)
     return null
+  } finally {
+    unmark()
   }
 }
 

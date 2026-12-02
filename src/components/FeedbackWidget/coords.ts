@@ -45,7 +45,9 @@ function clipBox(parent: Element): ClipBox {
   return { clipsX, clipsY, left, top, right: left + parent.clientWidth, bottom: top + parent.clientHeight }
 }
 
-export function pinTargetVisible(element: Element, { fixedX, fixedY }: { fixedX: number; fixedY: number }, cache: ClipCache = new Map()) {
+// `point` is where the pin sits on the element; null for a pin placed by page percent, which
+// can drift off its element at another width, so only the element itself is judged.
+export function pinTargetVisible(element: Element, point: { fixedX: number; fixedY: number } | null, cache: ClipCache = new Map()) {
   const rect = element.getBoundingClientRect()
   if (!rect.width && !rect.height) return false
   // Closed <details> content keeps a box but is skipped by the browser; checkVisibility sees that.
@@ -53,13 +55,21 @@ export function pinTargetVisible(element: Element, { fixedX, fixedY }: { fixedX:
   const style = getComputedStyle(element)
   if (style.visibility === 'hidden' || style.visibility === 'collapse') return false
 
+  const { fixedX, fixedY } = point ?? { fixedX: (rect.left + rect.right) / 2, fixedY: (rect.top + rect.bottom) / 2 }
+  // The part of the element every clipping ancestor leaves visible; nested clips can each
+  // overlap the element yet leave nothing in common.
+  let { left: visibleLeft, top: visibleTop, right: visibleRight, bottom: visibleBottom } = rect
   for (let parent = element.parentElement; parent; parent = parent.parentElement) {
     let box = cache.get(parent)
     if (box === undefined) cache.set(parent, box = clipBox(parent))
     if (!box) continue
     const { clipsX, clipsY, left, top, right, bottom } = box
-    if ((clipsX && (fixedX < left || fixedX >= right || rect.right <= left || rect.left >= right))
-      || (clipsY && (fixedY < top || fixedY >= bottom || rect.bottom <= top || rect.top >= bottom))) {
+    if (clipsX) { visibleLeft = Math.max(visibleLeft, left); visibleRight = Math.min(visibleRight, right) }
+    if (clipsY) { visibleTop = Math.max(visibleTop, top); visibleBottom = Math.min(visibleBottom, bottom) }
+    // A zero-width or zero-height target is visible on the clip's edge line, as before.
+    const goneX = rect.width ? visibleLeft >= visibleRight : visibleLeft > visibleRight
+    const goneY = rect.height ? visibleTop >= visibleBottom : visibleTop > visibleBottom
+    if (goneX || goneY || (point && ((clipsX && (fixedX < left || fixedX >= right)) || (clipsY && (fixedY < top || fixedY >= bottom))))) {
       // Positioned descendants can escape an ancestor's overflow clip.
       return document.elementsFromPoint(fixedX, fixedY).some(hit => element.contains(hit))
     }

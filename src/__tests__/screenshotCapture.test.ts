@@ -37,29 +37,36 @@ describe('screenshot capture', () => {
       getKeyframes() { return [{ offset: 0, computedOffset: 0, easing: 'ease', composite: 'replace', ...this.frame }] }
     }
     const host = document.createElement('div')
-    host.innerHTML = '<div id="motion" style="opacity:.55; background-color: red; --phase:.3"></div><div id="widget" data-fw></div><div id="shadow"></div>'
+    host.innerHTML = '<div data-fw></div><div id="widget" data-fw></div><div id="motion" style="opacity:.55; background-color: red; --phase:.3"></div><div id="shadow"></div><div id="gone"></div>'
     document.body.append(host)
     const live = host.querySelector<HTMLElement>('#motion')!
     const shadowChild = document.createElement('i')
+    const foreign = host.appendChild(document.createElementNS('urn:capture-fixture', 'foreign'))
     host.querySelector('#shadow')!.attachShadow({ mode: 'open' }).append(shadowChild)
     const clone = document.implementation.createHTMLDocument()
-    clone.body.innerHTML = '<div id="motion" style="opacity:0; animation: enter 1s"></div><div id="widget"></div>'
     vi.stubGlobal('KeyframeEffect', TestEffect)
     const original = Object.getOwnPropertyDescriptor(document, 'getAnimations')
     Object.defineProperty(document, 'getAnimations', { configurable: true, value: () => [
       { effect: new TestEffect(live, null, { opacity: 0, '--phase': 0 }) },
       { effect: new TestEffect(live, null, { backgroundColor: 'blue' }) },
-      { effect: new TestEffect(document.body, null, { opacity: 0 }) },
+      { effect: new TestEffect(host.querySelector('#gone'), null, { opacity: 0 }) },
       { effect: new TestEffect(host.querySelector('#widget'), null, { opacity: 0 }) },
       { effect: new TestEffect(shadowChild, null, { opacity: 0 }) },
+      { effect: new TestEffect(foreign, null, { opacity: 0 }) },
+      { effect: new TestEffect(document.documentElement, null, { fontSize: '10px' }) },
       { effect: new TestEffect(live, '::before', { color: 'blue' }) },
       { effect: new TestEffect(null, null, { opacity: 0 }) },
       { effect: null },
     ] })
-    // A source element can disappear from the renderer's clone.
-    vi.spyOn(clone, 'querySelector').mockImplementation(((selector: string) =>
-      selector === 'body' ? null : clone.body.querySelector(selector)) as Document['querySelector'])
     vi.mocked(html2canvas).mockImplementation(async (_root, options) => {
+      // Like the renderer: each node is offered to ignoreElements, then copied
+      // without widget nodes, which shifts sibling positions.
+      for (const node of host.querySelectorAll('*')) options!.ignoreElements!(node)
+      clone.body.innerHTML = document.body.innerHTML
+      for (const node of clone.querySelectorAll('[data-fw], #gone')) node.remove()
+      clone.querySelector<HTMLElement>('#motion')!.style.cssText = 'opacity:0; animation: enter 1s'
+      // A copy without inline styles, as in an unknown namespace, is left alone.
+      clone.body.append(foreign.cloneNode())
       live.style.opacity = '1'
       await options?.onclone?.(clone, clone.documentElement)
       return canvasReturning(new Blob(['ok']))
@@ -74,9 +81,13 @@ describe('screenshot capture', () => {
       expect(copy.style.animation).toBe('none')
       expect(copy.style.transition).toBe('none')
       expect(copy.style.color).toBe('')
-      expect(clone.querySelector<HTMLElement>('#widget')!.style.opacity).toBe('')
+      expect(clone.documentElement.style.fontSize).toBe(getComputedStyle(document.documentElement).fontSize)
+      expect(clone.documentElement.style.animation).toBe('none')
+      expect(clone.querySelector('#shadow')!.getAttribute('style')).toBeNull()
       expect(live.style.opacity).toBe('1')
       expect(live.style.animation).toBe('')
+      expect(host.querySelector('[data-fw-capture]')).toBeNull()
+      expect(clone.querySelector('[data-fw-capture]')).toBeNull()
     } finally {
       if (original) Object.defineProperty(document, 'getAnimations', original)
       else Reflect.deleteProperty(document, 'getAnimations')
@@ -249,6 +260,9 @@ describe('screenshot capture', () => {
       options!.ignoreElements!(removedScroller)
       options!.ignoreElements!(detachedScroller)
       options!.ignoreElements!(scrollingRoot)
+      for (const live of [source, host, existingRoot]) {
+        clone.getElementById(live.id)!.setAttribute('data-fw-capture', live.getAttribute('data-fw-capture')!)
+      }
       await options!.onclone!(clone, clone.documentElement)
       return canvasReturning(new Blob(['x']))
     })
@@ -269,6 +283,110 @@ describe('screenshot capture', () => {
       host.remove()
       existingRoot.remove()
       removedScroller.remove()
+    }
+  })
+
+  it('finds the selected panel in the clone although widget nodes are left out and the page changes after cloning', async () => {
+    const section = document.createElement('section')
+    section.innerHTML = '<div data-fw></div><div class="panel">A</div><div class="panel is-selected">B</div>'
+    document.body.append(section)
+    const target = section.lastElementChild!
+    vi.spyOn(target, 'getBoundingClientRect').mockReturnValue(new DOMRect(100, 200, 50, 20))
+    const clone = document.implementation.createHTMLDocument()
+    Object.defineProperty(clone, 'defaultView', { value: { scrollTo: vi.fn(), scrollX: 0, scrollY: 0, getComputedStyle } })
+    let shift = 0
+    vi.mocked(html2canvas).mockImplementation(async (_, options) => {
+      for (const node of section.children) options!.ignoreElements!(node)
+      clone.body.innerHTML = document.body.innerHTML
+      clone.querySelector('[data-fw]')!.remove()
+      const [decoy, copy] = clone.querySelectorAll('.panel')
+      vi.spyOn(decoy, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 200, 50, 20))
+      vi.spyOn(copy, 'getBoundingClientRect').mockReturnValue(new DOMRect(300, 200, 50, 20))
+      section.querySelector('.panel')!.remove()
+      const before = options!.x!
+      await options!.onclone!(clone, clone.documentElement)
+      shift = options!.x! - before
+      return canvasReturning(new Blob(['x']))
+    })
+    try {
+      await captureViewport(target.getBoundingClientRect(), target)
+      // Displacement of the selected panel (300 - 100), not of the panel before it.
+      expect(shift).toBe(200)
+    } finally {
+      section.remove()
+    }
+  })
+
+  it('keeps overlapping captures apart when the second clone still holds the first capture\'s mark', async () => {
+    const section = document.createElement('section')
+    section.innerHTML = '<div class="panel" id="first">A</div><div class="panel" id="second">B</div>'
+    document.body.append(section)
+    const [first, second] = section.children
+    vi.spyOn(first, 'getBoundingClientRect').mockReturnValue(new DOMRect(100, 200, 50, 20))
+    vi.spyOn(second, 'getBoundingClientRect').mockReturnValue(new DOMRect(400, 200, 50, 20))
+    const shifts: number[] = []
+    let release!: () => void
+    const firstClonedPage = new Promise<void>(resolve => { release = resolve })
+    vi.mocked(html2canvas).mockImplementation(async (_, options) => {
+      const isFirst = vi.mocked(html2canvas).mock.calls.length === 1
+      for (const node of section.children) options!.ignoreElements!(node)
+      const clone = document.implementation.createHTMLDocument()
+      clone.body.innerHTML = document.body.innerHTML
+      Object.defineProperty(clone, 'defaultView', { value: { scrollTo: vi.fn(), scrollX: 0, scrollY: 0, getComputedStyle } })
+      vi.spyOn(clone.getElementById('first')!, 'getBoundingClientRect').mockReturnValue(new DOMRect(300, 200, 50, 20))
+      vi.spyOn(clone.getElementById('second')!, 'getBoundingClientRect').mockReturnValue(new DOMRect(600, 200, 50, 20))
+      // The second capture clones the page before the first removes its marks.
+      if (isFirst) await firstClonedPage
+      const before = options!.x!
+      await options!.onclone!(clone, clone.documentElement)
+      shifts.push(options!.x! - before)
+      return canvasReturning(new Blob(['x']))
+    })
+    try {
+      const pending = captureViewport(first.getBoundingClientRect(), first)
+      await vi.waitFor(() => expect(html2canvas).toHaveBeenCalledOnce())
+      await captureViewport(second.getBoundingClientRect(), second)
+      release()
+      await pending
+      expect(shifts).toEqual([200, 200])
+      expect(section.querySelector('[data-fw-capture]')).toBeNull()
+    } finally {
+      section.remove()
+    }
+  })
+
+  it('finds a slotted copy inside a cloned shadow root, not its unrendered light DOM copy', async () => {
+    const card = document.createElement('x-card')
+    card.innerHTML = '<span>A</span><span id="pulse">B</span>'
+    card.attachShadow({ mode: 'open' }).innerHTML = '<p>Inner</p><slot></slot>'
+    document.body.append(card)
+    const target = card.querySelector('#pulse')!
+    vi.spyOn(target, 'getBoundingClientRect').mockReturnValue(new DOMRect(100, 200, 50, 20))
+    const clone = document.implementation.createHTMLDocument()
+    Object.defineProperty(clone, 'defaultView', { value: { scrollTo: vi.fn(), scrollX: 0, scrollY: 0, getComputedStyle } })
+    let shift = 0
+    vi.mocked(html2canvas).mockImplementation(async (_, options) => {
+      for (const node of [card, ...card.shadowRoot!.children, ...card.children]) options!.ignoreElements!(node)
+      // Like the renderer's custom element copy: a div whose shadow root holds the
+      // inner content with the slot replaced by its assigned nodes, plus the light DOM again.
+      const host = clone.createElement('div')
+      host.setAttribute('data-fw-capture', card.getAttribute('data-fw-capture')!)
+      clone.body.append(host)
+      host.attachShadow({ mode: 'open' }).append(...[card.shadowRoot!.firstElementChild!, ...card.children].map(node => clone.importNode(node, true)))
+      host.append(...Array.from(card.children, node => clone.importNode(node, true)))
+      vi.spyOn(host.shadowRoot!.querySelector('#pulse')!, 'getBoundingClientRect').mockReturnValue(new DOMRect(300, 200, 50, 20))
+      vi.spyOn(host.querySelector('#pulse')!, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 0, 0))
+      const before = options!.x!
+      await options!.onclone!(clone, clone.documentElement)
+      shift = options!.x! - before
+      return canvasReturning(new Blob(['x']))
+    })
+    try {
+      await captureViewport(target.getBoundingClientRect(), target)
+      expect(shift).toBe(200)
+      expect(card.shadowRoot!.querySelector('p')?.textContent).toBe('Inner')
+    } finally {
+      card.remove()
     }
   })
 
@@ -313,6 +431,7 @@ describe('screenshot capture', () => {
     root.innerHTML = [
       '<style>aside { color: red }</style>',
       '<video></video>',
+      '<x-icon></x-icon>',
       '<slot name="menu" style="display:none"></slot>',
       '<slot style="visibility:hidden"></slot>',
       '<slot name="label"></slot>',
@@ -333,6 +452,7 @@ describe('screenshot capture', () => {
     copy.innerHTML = [
       '<style>aside { color:red }</style>',
       '<canvas></canvas>',
+      '<div></div>',
       '<aside slot="menu">Hidden menu</aside>',
       'bare hidden text',
       '<span slot="label">Label</span>',
@@ -340,7 +460,7 @@ describe('screenshot capture', () => {
       '<!-- separate adjacent text nodes -->',
       '<div><slot name="nested" style="visibility:collapse">Hidden nested fallback</slot><slot name="visible-nested" style="display:contents"></slot></div>',
     ].join('')
-    const comment = copy.childNodes[6]
+    const comment = copy.childNodes[7]
     comment.before(clone.createTextNode('Hidden fallback'), clone.createTextNode('Hidden'))
     comment.remove()
     Object.defineProperty(clone, 'defaultView', { value: { getComputedStyle, scrollTo: vi.fn() } })
@@ -349,6 +469,9 @@ describe('screenshot capture', () => {
       options!.ignoreElements!(host)
       options!.ignoreElements!(live.querySelector('#different-copy')!)
       options!.ignoreElements!(absent)
+      for (const [live, copy] of [['#plain-host', '#plain-host'], ['slot-menu', '#cloned-menu'], ['#different-copy', '#different-copy']]) {
+        clone.querySelector(copy)!.setAttribute('data-fw-capture', document.querySelector(live)!.getAttribute('data-fw-capture')!)
+      }
       await options!.onclone!(clone, clone.documentElement)
       return canvasReturning(new Blob(['ok']))
     })
@@ -397,11 +520,12 @@ describe('screenshot capture', () => {
     vi.spyOn(element, 'getBoundingClientRect').mockReturnValue(rect)
     vi.spyOn(window, 'scrollY', 'get').mockReturnValue(700)
     const clone = document.implementation.createHTMLDocument()
-    clone.body.innerHTML = '<p id="below-lazy-section"></p>'
     Object.defineProperty(clone, 'defaultView', { value: { scrollX: 0, scrollY: 660, scrollTo: vi.fn(), getComputedStyle } })
-    vi.spyOn(clone.querySelector('#below-lazy-section')!, 'getBoundingClientRect')
-      .mockReturnValue(new DOMRect(40, 100, width, height))
     vi.mocked(html2canvas).mockImplementation(async (_, options) => {
+      options!.ignoreElements!(element)
+      clone.body.innerHTML = document.body.innerHTML
+      vi.spyOn(clone.querySelector('#below-lazy-section')!, 'getBoundingClientRect')
+        .mockReturnValue(new DOMRect(40, 100, width, height))
       await options!.onclone!(clone, clone.documentElement)
       expect(options!.y).toBe(cropY)
       return canvasReturning(new Blob(['x']))
@@ -443,6 +567,22 @@ describe('screenshot capture', () => {
 
     await expect(captureViewport()).resolves.toBeNull()
     expect(warn).toHaveBeenCalledWith('[FeedbackWidget] Screenshot capture failed:', error)
+  })
+
+  it('removes marks from the page when rendering fails after the clone', async () => {
+    const element = document.body.appendChild(document.createElement('p'))
+    vi.spyOn(console, 'warn').mockImplementation(() => {})
+    vi.mocked(html2canvas).mockImplementation(async (_, options) => {
+      options!.ignoreElements!(element)
+      expect(element.hasAttribute('data-fw-capture')).toBe(true)
+      throw new Error('clone failed')
+    })
+    try {
+      await expect(captureViewport(element.getBoundingClientRect(), element)).resolves.toBeNull()
+      expect(element.hasAttribute('data-fw-capture')).toBe(false)
+    } finally {
+      element.remove()
+    }
   })
 
   it('tracks a successful capture and clears it', async () => {

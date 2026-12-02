@@ -152,6 +152,85 @@ describe('coords', () => {
     }
   })
 
+  it('judges a page-percent pin by its element, not by a point that drifted off it', () => {
+    const card = document.createElement('div')
+    const button = document.createElement('button')
+    card.append(button)
+    document.body.append(card)
+    Object.assign(card.style, { overflowX: 'hidden', overflowY: 'hidden' })
+    vi.spyOn(card, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 100, 400, 120))
+    Object.defineProperties(card, { clientWidth: { value: 400 }, clientHeight: { value: 120 } })
+    const rect = vi.spyOn(button, 'getBoundingClientRect').mockReturnValue(new DOMRect(10, 130, 100, 40))
+    const hit = vi.fn().mockReturnValue([])
+    Object.defineProperty(document, 'elementsFromPoint', { configurable: true, value: hit })
+    try {
+      // The saved percent lands below the card at this width; the button itself is in view.
+      expect(pinTargetVisible(button, { fixedX: 160, fixedY: 260 })).toBe(false)
+      expect(pinTargetVisible(button, null)).toBe(true)
+      rect.mockReturnValue(new DOMRect(10, 300, 100, 40))
+      expect(pinTargetVisible(button, null)).toBe(false)
+      expect(hit).toHaveBeenLastCalledWith(60, 320)
+    } finally {
+      Reflect.deleteProperty(document, 'elementsFromPoint')
+      vi.restoreAllMocks()
+      card.remove()
+    }
+  })
+
+  it('hides a pin whose element nested clips leave no common visible area for', () => {
+    document.body.innerHTML = '<div id="outer"><div id="inner"><button>Buy</button></div></div>'
+    const [outer, inner] = [document.querySelector('#outer')!, document.querySelector('#inner')!]
+    const button = document.querySelector('button')!
+    const clip = (node: Element, box: DOMRect) => {
+      Object.assign((node as HTMLElement).style, { overflowX: 'hidden', overflowY: 'hidden' })
+      vi.spyOn(node, 'getBoundingClientRect').mockReturnValue(box)
+      Object.defineProperties(node, { clientWidth: { value: box.width }, clientHeight: { value: box.height } })
+    }
+    // The button overlaps both boxes, but they share no column.
+    clip(outer, new DOMRect(0, 0, 100, 100))
+    clip(inner, new DOMRect(150, 0, 100, 100))
+    vi.spyOn(button, 'getBoundingClientRect').mockReturnValue(new DOMRect(50, 10, 150, 40))
+    Object.defineProperty(document, 'elementsFromPoint', { configurable: true, value: () => [] })
+    try {
+      expect(pinTargetVisible(button, null)).toBe(false)
+      // overflow-x: clip leaves the other axis visible, so content below the box still shows.
+      for (const node of [outer, inner]) Object.assign((node as HTMLElement).style, { overflowX: 'clip', overflowY: 'visible' })
+      vi.mocked(inner.getBoundingClientRect).mockReturnValue(new DOMRect(0, 0, 100, 100))
+      vi.mocked(button.getBoundingClientRect).mockReturnValue(new DOMRect(10, 300, 50, 40))
+      expect(pinTargetVisible(button, null)).toBe(true)
+    } finally {
+      Reflect.deleteProperty(document, 'elementsFromPoint')
+      vi.restoreAllMocks()
+      document.body.innerHTML = ''
+    }
+  })
+
+  it('keeps a zero-width or zero-height target on a clip edge visible', () => {
+    document.body.innerHTML = '<div id="clip"><i></i></div>'
+    const clip = document.querySelector<HTMLElement>('#clip')!
+    const mark = document.querySelector('i')!
+    Object.assign(clip.style, { overflowX: 'hidden', overflowY: 'hidden' })
+    vi.spyOn(clip, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 100, 100))
+    Object.defineProperties(clip, { clientWidth: { value: 100 }, clientHeight: { value: 100 } })
+    const rect = vi.spyOn(mark, 'getBoundingClientRect')
+    Object.defineProperty(document, 'elementsFromPoint', { configurable: true, value: () => [] })
+    try {
+      for (const [box, visible] of [
+        [new DOMRect(100, 10, 0, 20), true],
+        [new DOMRect(10, 100, 20, 0), true],
+        [new DOMRect(101, 10, 0, 20), false],
+        [new DOMRect(10, 101, 20, 0), false],
+      ] as const) {
+        rect.mockReturnValue(box)
+        expect(pinTargetVisible(mark, null)).toBe(visible)
+      }
+    } finally {
+      Reflect.deleteProperty(document, 'elementsFromPoint')
+      vi.restoreAllMocks()
+      document.body.innerHTML = ''
+    }
+  })
+
   it('reads each ancestor style once for pins sharing a cache', () => {
     const panel = document.createElement('div')
     panel.innerHTML = '<p></p><p></p>'

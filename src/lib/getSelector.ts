@@ -2,6 +2,10 @@
 // id selectors and class selectors — same character rules for unescaped form).
 const INVALID_IDENT_CHARS = /[^a-zA-Z0-9_-]/
 const INVALID_IDENT_START = /^(?:-?[0-9]|-$)/
+// Classes that usually mark state. They move between siblings (`active` on the current tab),
+// so a selector built on one would follow the state to another element. Other BEM modifiers
+// (`tile--feature`) stay.
+const STATE_CLASS = /^(?:is|has)-|(?:^|[-_])(?:active|selected|current|open|expanded|checked|show|visible|hidden|focus|hover|disabled)$/i
 
 function isValidIdentifier(name: string): boolean {
   return name.length > 0 && !INVALID_IDENT_CHARS.test(name) && !INVALID_IDENT_START.test(name)
@@ -21,7 +25,7 @@ export function getSelector(el: Element): string {
     }
     const tag = current.tagName.toLowerCase()
     const safeClasses = typeof current.className === 'string'
-      ? current.className.split(/\s+/).filter(isValidIdentifier)
+      ? current.className.split(/\s+/).filter((name) => isValidIdentifier(name) && !STATE_CLASS.test(name))
       : []
     let selector = tag + safeClasses.slice(0, 2).map(name => '.' + name).join('')
 
@@ -36,13 +40,9 @@ export function getSelector(el: Element): string {
         siblings.some(sibling => sibling !== current && sibling.classList.contains(name))
       )
       if (sharedClass) selector = tag + '.' + sharedClass
-      // Position only when ambiguous: a positional part breaks when content is inserted
-      // before it and in capture clones that omit widget nodes. Known limit: an element
-      // told apart only by a state class (is-active) follows that class when it moves.
-      if (siblings.filter((sibling) => sibling.matches(selector)).length > 1) {
-        const index = siblings.indexOf(current) + 1
-        selector += `:nth-of-type(${index})`
-      }
+      // No word list catches every state class (`Tabs_active__3xYz`). With the position
+      // as well, a moved state class or an inserted sibling hides the pin instead of moving it.
+      if (siblings.length > 1) selector += `:nth-of-type(${siblings.indexOf(current) + 1})`
     }
 
     parts.unshift(selector)
