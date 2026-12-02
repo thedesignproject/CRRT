@@ -1314,11 +1314,11 @@ export async function listNextSteps(apiBase: string, accessToken: string, projec
 }
 
 export async function answerNextStepConflict(apiBase: string, accessToken: string, stepId: string, decision: RuleDecision) {
-  return (await requestJson<{ step: NextStepRecord }>(`${apiBase}/v1/next-steps/${encodeURIComponent(stepId)}/conflict`, {
+  await requestJson(`${apiBase}/v1/next-steps/${encodeURIComponent(stepId)}/conflict`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', ...authHeaders(accessToken) },
     body: JSON.stringify({ decision }),
-  })).step
+  })
 }
 
 export interface AgentRun {

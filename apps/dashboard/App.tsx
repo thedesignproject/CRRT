@@ -272,8 +272,8 @@ function AuthenticatedApp({ accessToken, user, onSignOut }: { accessToken: strin
     && agentShareState.project.publicKey === selectedProject
     ? agentShareState : null
   const agentConnected = (activeAgentShare?.presence?.length ?? 0) > 0
-  // Changes each time a connected agent checks in, so steps and runs follow the existing session poll.
-  const agentActivity = activeAgentShare?.presence.map((p) => p.lastSeenAt).join() ?? ''
+  // Changes when a connected agent reports something new (not on every check-in), so steps and runs follow the existing session poll.
+  const agentActivity = activeAgentShare?.presence.map((p) => `${p.agentId}:${p.status}:${p.summary ?? ''}`).join() ?? ''
   const nextSteps = useNextSteps(API_BASE, accessToken, agentView === 'next-steps' ? selectedProject : null, `${readyAgentCommentIds.join()}|${agentActivity}`)
   const agentRuns = useAgentRuns(API_BASE, accessToken, agentView === 'agent-runs' ? selectedProject : null, agentActivity)
   const answerConflict = useCallback(async (stepId: string, decision: RuleDecision) => {

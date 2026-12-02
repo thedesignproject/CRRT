@@ -2,7 +2,7 @@ import type { VercelRequest, VercelResponse } from '@vercel/node'
 import { requireUser } from '../../../_lib/auth.js'
 import { getStringQuery, handleOptions, jsonError, methodNotAllowed, setCors } from '../../../_lib/http.js'
 import { canProject, effectiveProjectRole } from '../../../_lib/project-capabilities.js'
-import { answerNextStepConflict, getNextStep, getProjectMember, listNextSteps } from '../../../_lib/store.js'
+import { answerNextStepConflict, getNextStep, getProjectMember } from '../../../_lib/store.js'
 
 const METHODS = ['POST', 'OPTIONS']
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
@@ -23,12 +23,10 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     const membership = found && await getProjectMember(user.userId, found.projectKey)
     if (!found || !membership || membership.feedbackAllowed === false) return jsonError(req, res, 404, 'Next step not found')
     if (!canProject(effectiveProjectRole(membership.role, membership.isOwner), 'agent:operate')) return jsonError(req, res, 403, 'Forbidden')
-    const step = (await listNextSteps(found.projectKey)).find((item) => item.id === stepId)
-    if (step?.status !== 'paused' || !(await answerNextStepConflict(stepId, decision))) {
-      return jsonError(req, res, 409, 'This step is not waiting for an answer')
-    }
+    // Only a paused step takes the answer; the update checks that atomically.
+    if (!(await answerNextStepConflict(stepId, decision))) return jsonError(req, res, 409, 'This step is not waiting for an answer')
     setCors(req, res, METHODS)
-    return res.status(200).json({ step: { ...step, status: 'open', conflict: { ...step.conflict!, decision } } })
+    return res.status(200).json({ stepId, status: 'open', decision })
   } catch (error) {
     console.error('Next step conflict answer failed', error)
     return jsonError(req, res, 500, 'Unable to save the answer')

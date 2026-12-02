@@ -33,10 +33,13 @@ it('registers the step tools: listing for every connection, writes behind crrt:i
   for (const name of ['complete_next_step', 'report_rule_conflict']) expect(tools.find(tool => tool.name === name)?.scope).toBe('crrt:implement')
 })
 
-it('lists the next steps of a project the actor can read', async () => {
+it('lists the next steps of a project the actor may operate agents on', async () => {
   expect(await run('list_next_steps', { projectKey: 'p' })).toEqual({ contractVersion: '1', projectKey: 'p', steps: [step] })
   expect(listNextSteps).toHaveBeenCalledWith('p')
   vi.mocked(getProjectMember).mockResolvedValueOnce(null)
+  await expect(run('list_next_steps', { projectKey: 'p' })).rejects.toMatchObject({ status: 403, code: 'forbidden' })
+  // Guests can read feedback but not run agents, so they can't list (and rebuild) the steps.
+  vi.mocked(getProjectMember).mockResolvedValueOnce({ role: 'guest', feedbackAllowed: true })
   await expect(run('list_next_steps', { projectKey: 'p' })).rejects.toMatchObject({ status: 403, code: 'forbidden' })
   expect(listNextSteps).toHaveBeenCalledTimes(1)
 })

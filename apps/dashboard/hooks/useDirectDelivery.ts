@@ -4,6 +4,8 @@ import type { Comment } from '../lib/types'
 import { mocksEnabled } from '../lib/mocks'
 
 const POLL_INTERVAL_MS = 5000
+/** A role or plan refusal is checked again this often, so an upgrade made elsewhere is picked up. */
+const REFUSED_POLL_INTERVAL_MS = 60_000
 const EMPTY: AgentDelivery = { listeners: [], dispatches: [] }
 
 /** Dispatch states where the comment is already with an agent. */
@@ -16,6 +18,7 @@ export const DISPATCH_LABELS: Record<string, string> = {
   blocked: 'Needs your input',
   completed: 'Ready to test',
   cancelled: 'Stopped',
+  offline: 'Terminal offline',
 }
 
 const STOPPED = 'This terminal stopped listening. Reconnect it, then send again.'
@@ -92,6 +95,7 @@ export function useDirectDelivery(apiBase: string, accessToken: string, projectI
       return
     }
     setChecking(true)
+    let refusedUntil = 0
     const read = async () => {
       try {
         const next = await getAgentDelivery(apiBase, accessToken, projectId!)
@@ -106,7 +110,7 @@ export function useDirectDelivery(apiBase: string, accessToken: string, projectI
         const { code, status } = failure as { code?: string; status?: number }
         // A role or plan refusal won't change by asking again every few seconds.
         if (status === 402 || status === 403) {
-          window.clearInterval(timer)
+          refusedUntil = Date.now() + REFUSED_POLL_INTERVAL_MS
           setReadError(sendErrorMessage(code, status))
         } else setReadError('Couldn’t check which terminals are listening. Trying again…')
       } finally {
@@ -114,7 +118,7 @@ export function useDirectDelivery(apiBase: string, accessToken: string, projectI
       }
     }
     refresh.current = read
-    const timer = window.setInterval(() => { void read() }, POLL_INTERVAL_MS)
+    const timer = window.setInterval(() => { if (Date.now() >= refusedUntil) void read() }, POLL_INTERVAL_MS)
     void read()
     return () => {
       generation.current++

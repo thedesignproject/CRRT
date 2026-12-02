@@ -188,14 +188,17 @@ it('words each send failure', () => {
   expect(sendErrorMessage(undefined, 503)).toMatch(/won’t be sent twice/)
 })
 
-it('stops asking which terminals listen once the plan or role refuses', async () => {
+it('asks only once a minute after the plan or role refuses, and recovers after an upgrade', async () => {
   vi.useFakeTimers()
-  api.getAgentDelivery.mockRejectedValue(Object.assign(new Error('Upgrade'), { status: 402, code: 'upgrade_required' }))
+  api.getAgentDelivery.mockRejectedValueOnce(Object.assign(new Error('Upgrade'), { status: 402, code: 'upgrade_required' }))
   const { result } = renderHook(() => useDirectDelivery('/api', 'token', 'pk', true))
   await act(() => vi.advanceTimersByTimeAsync(0))
   expect(result.current.error).toBe(sendErrorMessage('upgrade_required'))
-  await act(() => vi.advanceTimersByTimeAsync(20_000))
+  await act(() => vi.advanceTimersByTimeAsync(55_000))
   expect(api.getAgentDelivery).toHaveBeenCalledOnce()
+  await act(() => vi.advanceTimersByTimeAsync(5_000))
+  expect(api.getAgentDelivery).toHaveBeenCalledTimes(2)
+  expect(result.current.error).toBeNull()
 })
 
 it('passes the status of a refused send that has no code', async () => {

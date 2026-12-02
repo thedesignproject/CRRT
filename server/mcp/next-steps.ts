@@ -1,6 +1,7 @@
 import { z } from 'zod'
 import { citeNextStepRules, getNextStep, listBrainRulesFor, listNextSteps, pauseNextStep } from '../../api/_lib/store.js'
 import { hashProof } from '../../api/_lib/extension-auth-contracts.js'
+import { canProject } from '../../api/_lib/project-capabilities.js'
 import { actionTools, key, permission, summary, workInput, workProject } from './actions.js'
 import { access } from './feedback.js'
 import { ensure, McpError, uuid, type McpIdentity } from './auth.js'
@@ -26,12 +27,13 @@ const progress = actionTools.find(tool => tool.name === 'update_feedback_progres
 
 export const nextStepTools: ToolSpec[] = [{
   name: 'list_next_steps', title: 'List next steps',
-  description: 'Lists the open and paused next steps of one project you can access, oldest first. A step groups the Ready for Agent feedback left on the same page and element; work on steps rather than single feedback items. A paused step waits for the user to answer its rule conflict; once answered it is open again and conflict.decision holds the answer (keep_rule or update_rule).',
+  description: 'Lists the open and paused next steps of one project where you can run agents, oldest first. A step groups the Ready for Agent feedback left on the same page and element; work on steps rather than single feedback items. A paused step waits for the user to answer its rule conflict; once answered it is open again and conflict.decision holds the answer (keep_rule or update_rule).',
   input: listInput,
   output: z.object({ contractVersion: z.literal('1'), projectKey: z.string(), steps: z.array(stepSchema) }).strict(),
   async run(raw, actor) {
     const { projectKey } = listInput.parse(raw)
-    await access(actor, projectKey)
+    // Listing rebuilds the steps, so it needs the role REST requires, not just read access.
+    ensure(canProject(await access(actor, projectKey), 'agent:operate'), 403, 'forbidden')
     return { contractVersion: '1', projectKey, steps: await listNextSteps(projectKey) }
   },
 }, {

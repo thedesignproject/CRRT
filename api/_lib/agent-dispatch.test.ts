@@ -65,16 +65,18 @@ it('fails closed when listeners or dispatches cannot be read', async () => {
   await expect(deliveryState('p', 'u')).rejects.toMatchObject({ status: 503, code: 'dispatch_unavailable' })
 })
 
-it('shows a received comment as working or blocked while the agent reports it', async () => {
-  const states = ['queued', 'received', 'received', 'received', 'completed', 'cancelled', 'received']
-  const progress = ['unassigned', 'claimed', 'in_progress', 'blocked', 'ready_for_testing', 'unassigned', null]
+it('shows a received comment as working or blocked while the agent reports it, and one left with a gone terminal as offline', async () => {
+  const live = { stopped: false, heartbeat_at: new Date().toISOString() }
+  const states = ['queued', 'received', 'received', 'received', 'completed', 'cancelled', 'received', 'queued', 'received', 'queued']
+  const progress = ['unassigned', 'claimed', 'in_progress', 'blocked', 'ready_for_testing', 'unassigned', null, 'unassigned', 'claimed', 'unassigned']
+  const terminals = [live, live, live, live, live, live, live, { stopped: true, heartbeat_at: live.heartbeat_at }, { stopped: false, heartbeat_at: '2020-01-01T00:00:00Z' }, null]
   const rows = states.map((state, i) => ({ id: `d${i}`, comment_id: `c${i}`, listener_id: 'l', state, reason: state === 'cancelled' ? 'feedback_changed' : null,
-    comments: progress[i] === null ? null : { implementation_status: progress[i] } }))
+    comments: progress[i] === null ? null : { implementation_status: progress[i] }, agent_listeners: terminals[i] }))
   const dispatches = query({ data: rows, error: null })
   from.mockReturnValueOnce(query({ data: [], error: null })).mockReturnValueOnce(dispatches)
   const result = await deliveryState('p', 'u')
   expect(result.listeners).toEqual([])
-  expect(result.dispatches.map(d => d.state)).toEqual(['queued', 'received', 'working', 'blocked', 'completed', 'cancelled', 'received'])
+  expect(result.dispatches.map(d => d.state)).toEqual(['queued', 'received', 'working', 'blocked', 'completed', 'cancelled', 'received', 'offline', 'offline', 'offline'])
   expect(result.dispatches[5]).toEqual({ dispatchId: 'd5', commentId: 'c5', listenerId: 'l', state: 'cancelled', reason: 'feedback_changed' })
   expect(from).toHaveBeenLastCalledWith('agent_dispatches')
   expect(dispatches.eq).toHaveBeenCalledWith('project_key', 'p')

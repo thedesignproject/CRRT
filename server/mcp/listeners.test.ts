@@ -6,7 +6,7 @@ vi.mock('../../api/_lib/agent-dispatch.js', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../api/_lib/agent-dispatch.js')>()), dispatchRpc: vi.fn(), listListeners: vi.fn(),
 }))
 vi.mock('../../api/_lib/tokens.js', () => ({ generateAccessToken: () => 'private-token', generateSlug: () => 'slug', hashToken: () => 'hash', encryptToken: () => 'encrypted' }))
-vi.mock('./context.js', () => ({ contextTools: [{}, { run: fake.handoff }] }))
+vi.mock('./context.js', () => ({ contextTools: [{ name: 'get_feedback' }, { name: 'get_handoff_context', run: fake.handoff }] }))
 vi.mock('./actions.js', () => ({ actionTools: [], permission: fake.permission }))
 import { DispatchError, dispatchRpc, listListeners } from '../../api/_lib/agent-dispatch.js'
 import { McpError } from './auth.js'

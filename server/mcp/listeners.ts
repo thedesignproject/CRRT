@@ -51,7 +51,7 @@ export const listenerTools: ToolSpec[] = [{
     while (true) {
       const result = await dispatchRpc('agent_listener_poll', { p_actor: actor.user_id, p_connection: actor.connection_id, p_id: input.listenerId, p_share: share })
       if (result.state === 'received') {
-        const context = await contextTools[1].run({ projectId: result.projectId, feedbackIds: [result.feedbackId] }, actor)
+        const context = await contextTools.find(tool => tool.name === 'get_handoff_context')!.run({ projectId: result.projectId, feedbackIds: [result.feedbackId] }, actor)
         return { ...result, promptVersion: '1', context, instructions: listenerInstructions }
       }
       if (result.state !== 'waiting' || Date.now() >= deadline) return { ...result, instructions: listenerInstructions }

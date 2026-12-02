@@ -1273,23 +1273,23 @@ it('renders only active handoff feedback and its live progress, excluding unsele
  expect(screen.getByTestId('agent-queue')).toHaveTextContent('selected-1:done')
  expect(screen.getByTestId('agent-queue')).not.toHaveTextContent('selected-2')
 })
-it('loads next steps and past runs only on their pages, refreshing as the agent checks in, and answers rule conflicts', async () => {
+it('loads next steps and past runs only on their pages, refreshing as the agent reports progress, and answers rule conflicts', async () => {
  fixtures.comments = [readyFeedback('ready-1')]
  fixtures.agentSession = {shareId:'active-share'}
- fixtures.agentShareState = {share:{id:'active-share'},project:{publicKey:'project-1'},presence:[{agentId:'local',lastSeenAt:'t1'}],comments:[]}
+ fixtures.agentShareState = {share:{id:'active-share'},project:{publicKey:'project-1'},presence:[{agentId:'local',status:'working',summary:'Fixing',lastSeenAt:'t1'}],comments:[]}
  fixtures.answerConflict.mockReset().mockResolvedValue({})
  fixtures.reloadSteps.mockReset()
  render(<App />)
  const anything = expect.anything()
  fireEvent.click(await screen.findByRole('button',{name:/^nav next steps/}))
- expect(fixtures.nextSteps).toHaveBeenLastCalledWith(anything, anything, 'project-1', 'ready-1|t1')
- expect(fixtures.agentRuns).toHaveBeenLastCalledWith(anything, anything, null, 't1')
+ expect(fixtures.nextSteps).toHaveBeenLastCalledWith(anything, anything, 'project-1', 'ready-1|local:working:Fixing')
+ expect(fixtures.agentRuns).toHaveBeenLastCalledWith(anything, anything, null, 'local:working:Fixing')
  fireEvent.click(screen.getByRole('button',{name:'keep rule'}))
  await waitFor(() => expect(fixtures.reloadSteps).toHaveBeenCalledOnce())
  expect(fixtures.answerConflict).toHaveBeenCalledWith(anything, anything, 'step-1', 'keep_rule')
  fireEvent.click(screen.getByRole('button',{name:'nav agent runs live'}))
- expect(fixtures.agentRuns).toHaveBeenLastCalledWith(anything, anything, 'project-1', 't1')
- expect(fixtures.nextSteps).toHaveBeenLastCalledWith(anything, anything, null, 'ready-1|t1')
+ expect(fixtures.agentRuns).toHaveBeenLastCalledWith(anything, anything, 'project-1', 'local:working:Fixing')
+ expect(fixtures.nextSteps).toHaveBeenLastCalledWith(anything, anything, null, 'ready-1|local:working:Fixing')
 })
 it.each(['loading','missing session','stale share','wrong project','empty state'])('does not show a queue from %s',async(context)=>{
  fixtures.comments=[readyFeedback('comment-1')]

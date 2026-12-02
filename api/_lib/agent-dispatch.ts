@@ -42,14 +42,17 @@ export async function deliveryState(project: string, actor: string) {
   const listeners = await listListeners(project, actor)
   // shortcut: only the newest 200 dispatches; page by comment if a project keeps more in flight.
   const { data, error } = await getServiceSupabase().from('agent_dispatches')
-    .select('id,comment_id,listener_id,state,reason,comments(implementation_status)')
+    .select('id,comment_id,listener_id,state,reason,comments(implementation_status),agent_listeners(stopped,heartbeat_at)')
     .eq('project_key', project).order('created_at', { ascending: false }).limit(200)
   if (error) throw new DispatchError(503, 'dispatch_unavailable')
   const dispatches = (data ?? []).map(row => {
     const progress = (row.comments as unknown as { implementation_status: string | null } | null)?.implementation_status
-    // A received comment shows the agent's progress on it.
+    const terminal = row.agent_listeners as unknown as { stopped: boolean; heartbeat_at: string } | null
+    const offline = !terminal || terminal.stopped || Date.parse(terminal.heartbeat_at) < Date.now() - 60_000
+    // A received comment shows the agent's progress on it; one still waiting on a terminal that went away can be sent again.
     const state = row.state === 'received' && progress === 'in_progress' ? 'working'
-      : row.state === 'received' && progress === 'blocked' ? 'blocked' : row.state as string
+      : row.state === 'received' && progress === 'blocked' ? 'blocked'
+      : (row.state === 'queued' || row.state === 'received') && offline ? 'offline' : row.state as string
     return { dispatchId: row.id as string, commentId: row.comment_id as string, listenerId: row.listener_id as string, state, reason: row.reason as string | null }
   })
   return { listeners, dispatches }

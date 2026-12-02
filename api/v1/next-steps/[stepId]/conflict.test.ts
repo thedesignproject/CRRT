@@ -1,11 +1,11 @@
 import { beforeEach, expect, it, vi } from 'vitest'
 
 vi.mock('../../../_lib/auth.js', () => ({ requireUser: vi.fn() }))
-vi.mock('../../../_lib/store.js', () => ({ getNextStep: vi.fn(), getProjectMember: vi.fn(), listNextSteps: vi.fn(), answerNextStepConflict: vi.fn() }))
+vi.mock('../../../_lib/store.js', () => ({ getNextStep: vi.fn(), getProjectMember: vi.fn(), answerNextStepConflict: vi.fn() }))
 
 import handler from './conflict.js'
 import { requireUser } from '../../../_lib/auth.js'
-import { answerNextStepConflict, getNextStep, getProjectMember, listNextSteps } from '../../../_lib/store.js'
+import { answerNextStepConflict, getNextStep, getProjectMember } from '../../../_lib/store.js'
 
 function mockRes() {
   return {
@@ -23,14 +23,11 @@ async function call(method = 'POST', body: unknown = { decision: 'keep_rule' }, 
   await (handler as unknown as (req: unknown, res: unknown) => Promise<unknown>)({ method, body, query: { stepId: id }, headers: {} }, res)
   return res
 }
-const conflict = { ruleId: 'r', ruleTitle: 'Brand blue', question: 'Red?', decision: null }
-const paused = { id: stepId, title: 'T', tag: '/', status: 'paused' as const, createdAt: 'c', comments: [], requesters: [], citations: [], conflict }
 
 beforeEach(() => {
   vi.mocked(requireUser).mockReset().mockResolvedValue({ userId: 'u', email: 'a@b.c' })
   vi.mocked(getNextStep).mockReset().mockResolvedValue({ projectKey: 'p', status: 'paused', incompleteCommentIds: [] })
   vi.mocked(getProjectMember).mockReset().mockResolvedValue({ role: 'member', feedbackAllowed: true })
-  vi.mocked(listNextSteps).mockReset().mockResolvedValue([paused])
   vi.mocked(answerNextStepConflict).mockReset().mockResolvedValue(true)
 })
 
@@ -51,9 +48,8 @@ it('answers preflight and rejects other methods, signed-out users and bad input'
 it('records the decision and reopens the paused step', async () => {
   const res = await call('POST', { decision: 'update_rule' })
   expect(res.statusCode).toBe(200)
-  expect(res.body).toEqual({ step: { ...paused, status: 'open', conflict: { ...conflict, decision: 'update_rule' } } })
+  expect(res.body).toEqual({ stepId, status: 'open', decision: 'update_rule' })
   expect(getProjectMember).toHaveBeenCalledWith('u', 'p')
-  expect(listNextSteps).toHaveBeenCalledWith('p')
   expect(answerNextStepConflict).toHaveBeenCalledWith(stepId, 'update_rule')
 })
 
@@ -69,12 +65,7 @@ it('hides unknown steps and projects the user cannot see, and forbids those with
   expect(answerNextStepConflict).not.toHaveBeenCalled()
 })
 
-it('returns 409 when the step is not paused or stops being paused', async () => {
-  vi.mocked(listNextSteps).mockResolvedValueOnce([{ ...paused, status: 'open' }])
-  expect((await call()).statusCode).toBe(409)
-  vi.mocked(listNextSteps).mockResolvedValueOnce([])
-  expect((await call()).statusCode).toBe(409)
-  expect(answerNextStepConflict).not.toHaveBeenCalled()
+it('returns 409 when the step is not paused', async () => {
   vi.mocked(answerNextStepConflict).mockResolvedValueOnce(false)
   const res = await call()
   expect(res.statusCode).toBe(409)
