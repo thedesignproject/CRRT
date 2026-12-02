@@ -11,7 +11,7 @@ import { samePage } from '../../lib/pageIdentity'
 import { AgentBridgeModal } from '../AgentBridgeModal'
 import type { ClickTarget, Comment, FeedbackWidgetProps, Mode, ReviewStatus } from './types'
 import { AUTHOR_NAME_KEY, COMMENT_CUTOFF, CRRT_CARROT_LOGO_URL, PIN_GRADIENT, WIDGET_ATTR } from './constants'
-import { clientToPagePercent, elementOffset, findPinElement, fromPagePercentFixed, pinTargetVisible } from './coords'
+import { clientToPagePercent, elementOffset, findPinElement, fromPagePercentFixed, pinTargetVisible, type ClipCache } from './coords'
 import { avatarColor, getInitials, normalizeReviewStatus, timeAgo } from './format'
 import { deleteComment as apiDeleteComment, fetchProjectComments, normalizeCommentAnchor, patchReviewStatus as apiPatchReviewStatus, postComment } from './api'
 import { FeedbackWidgetStyles } from './styles'
@@ -730,6 +730,8 @@ function FeedbackWidgetInner({
     }
 
     function onPointerCancel() { press = undefined }
+    // Compatibility events follow the same press; routers that navigate on them would otherwise leave the page.
+    function onFollowingPress(e: Event) { if (press) e.stopPropagation() }
 
     function onClick(e: MouseEvent) {
       const picked = e.detail > 0 ? press : undefined
@@ -804,10 +806,14 @@ function FeedbackWidgetInner({
 
     window.addEventListener('pointerdown', onPointerDown, true)
     window.addEventListener('pointercancel', onPointerCancel, true)
+    window.addEventListener('mousedown', onFollowingPress, true)
+    window.addEventListener('touchstart', onFollowingPress, true)
     window.addEventListener('click', onClick, true)
     return () => {
       window.removeEventListener('pointerdown', onPointerDown, true)
       window.removeEventListener('pointercancel', onPointerCancel, true)
+      window.removeEventListener('mousedown', onFollowingPress, true)
+      window.removeEventListener('touchstart', onFollowingPress, true)
       window.removeEventListener('click', onClick, true)
     }
   }, [mode, conversation?.readOnly, conversation?.disabled, conversation?.draftLocked, conversation?.containerSelector, conversation?.onTextSelection])
@@ -1239,6 +1245,7 @@ function FeedbackWidgetInner({
   // Sync on scroll when anything position:fixed is visible — popovers, the
   // commenting flow, or persisted pins. Gating keeps idle pages cheap.
   needsPositionSyncRef.current = selectedPin !== null || mode !== 'idle' || !!target || (pinsVisible && filteredComments.length > 0)
+  const clipCache: ClipCache = new Map()
 
   const pathDisplay = page ? new URL(page.url).pathname.slice(0, 28) : typeof window === 'undefined'
     ? '/'
@@ -1626,7 +1633,7 @@ function FeedbackWidgetInner({
         if (conversation && !conversation.feedback.find(item => item.id === c.id)?.target) return null
         const element = page ? null : findPinElement(c.selector)
         const point = pagePoint(c, element)
-        if (element && !pinTargetVisible(element, point)) return null
+        if (element && !pinTargetVisible(element, point, clipCache)) return null
         // A pin whose element is gone (closed modal, collapsed section) would land on unrelated content.
         if (!element && !page) return null
         const pinPos = { left: point.fixedX, top: point.fixedY }

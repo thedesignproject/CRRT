@@ -83,7 +83,6 @@ describe('coords', () => {
     const target = document.createElement('button')
     panel.append(target)
     document.body.append(panel)
-    const scrolling = vi.spyOn(document, 'scrollingElement', 'get').mockReturnValue(document.documentElement)
     const hit = vi.fn().mockReturnValue([])
     Object.defineProperty(document, 'elementsFromPoint', { configurable: true, value: hit })
     vi.spyOn(panel, 'getBoundingClientRect').mockReturnValue(new DOMRect(10, 20, 100, 100))
@@ -117,7 +116,56 @@ describe('coords', () => {
       expect(visible(40, 50)).toBe(false)
     } finally {
       Reflect.deleteProperty(document, 'elementsFromPoint')
-      scrolling.mockRestore()
+      panel.remove()
+    }
+  })
+
+  it('treats body overflow as the viewport\'s unless the root clips too', () => {
+    const target = document.createElement('p')
+    document.body.append(target)
+    Object.defineProperty(document, 'elementsFromPoint', { configurable: true, value: () => [] })
+    // html, body { height: 100% } body { overflow-x: hidden }, scrolled past the first screen.
+    vi.spyOn(document.body, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, -1400, 1000, 700))
+    Object.defineProperties(document.body, { clientWidth: { configurable: true, value: 1000 }, clientHeight: { configurable: true, value: 700 } })
+    vi.spyOn(target, 'getBoundingClientRect').mockReturnValue(new DOMRect(30, 100, 40, 40))
+    try {
+      // Browsers compute overflow-y: auto once overflow-x is hidden; happy-dom does not.
+      Object.assign(document.body.style, { overflowX: 'hidden', overflowY: 'auto' })
+      expect(pinTargetVisible(target, { fixedX: 40, fixedY: 110 })).toBe(true)
+      // Containment on either element, or a clipping root, makes body a real scroller whose box clips.
+      for (const [element, property, value] of [
+        [document.body, 'contain', 'style'], [document.body, 'containerType', 'inline-size'],
+        [document.body, 'contentVisibility', 'auto'], [document.documentElement, 'contain', 'paint'],
+        [document.documentElement, 'overflowX', 'hidden'],
+      ] as const) {
+        element.style[property] = value
+        expect(pinTargetVisible(target, { fixedX: 40, fixedY: 110 })).toBe(false)
+        element.style[property] = ''
+      }
+    } finally {
+      Object.assign(document.body.style, { overflowX: '', overflowY: '' })
+      Reflect.deleteProperty(document.body, 'clientWidth')
+      Reflect.deleteProperty(document.body, 'clientHeight')
+      Reflect.deleteProperty(document, 'elementsFromPoint')
+      vi.restoreAllMocks()
+      target.remove()
+    }
+  })
+
+  it('reads each ancestor style once for pins sharing a cache', () => {
+    const panel = document.createElement('div')
+    panel.innerHTML = '<p></p><p></p>'
+    document.body.append(panel)
+    const [first, second] = panel.children
+    for (const p of [first, second]) vi.spyOn(p, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 10, 10))
+    const styles = vi.spyOn(window, 'getComputedStyle')
+    try {
+      const cache = new Map()
+      pinTargetVisible(first, { fixedX: 5, fixedY: 5 }, cache)
+      pinTargetVisible(second, { fixedX: 5, fixedY: 5 }, cache)
+      expect(styles.mock.calls.filter(([element]) => element === panel)).toHaveLength(1)
+    } finally {
+      vi.restoreAllMocks()
       panel.remove()
     }
   })

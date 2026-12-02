@@ -16,7 +16,36 @@ function clipsOverflow(value: string) {
   return value !== '' && value !== 'visible'
 }
 
-export function pinTargetVisible(element: Element, { fixedX, fixedY }: { fixedX: number; fixedY: number }) {
+type ClipBox = { clipsX: boolean; clipsY: boolean; left: number; top: number; right: number; bottom: number } | null
+// Ancestor clip boxes for one layout pass; pins in the same render share them.
+export type ClipCache = Map<Element, ClipBox>
+
+// Any containment on html or body (contain, container-type, content-visibility) keeps body's overflow on body.
+function uncontained({ contain, containerType, contentVisibility }: CSSStyleDeclaration) {
+  return (!contain || contain === 'none') && (!containerType || containerType === 'normal')
+    && (!contentVisibility || contentVisibility === 'visible')
+}
+
+function clipBox(parent: Element): ClipBox {
+  const root = document.documentElement
+  const style = getComputedStyle(parent)
+  // The root's overflow, and body's while the root's is visible, applies to the viewport rather than clipping a box.
+  if (parent === root) return null
+  if (parent === document.body) {
+    const rootStyle = getComputedStyle(root)
+    if (!clipsOverflow(rootStyle.overflowX) && !clipsOverflow(rootStyle.overflowY) && uncontained(rootStyle) && uncontained(style)) return null
+  }
+  const { overflowX, overflowY } = style
+  const clipsX = clipsOverflow(overflowX)
+  const clipsY = clipsOverflow(overflowY)
+  if (!clipsX && !clipsY) return null
+  const bounds = parent.getBoundingClientRect()
+  const left = bounds.left + parent.clientLeft
+  const top = bounds.top + parent.clientTop
+  return { clipsX, clipsY, left, top, right: left + parent.clientWidth, bottom: top + parent.clientHeight }
+}
+
+export function pinTargetVisible(element: Element, { fixedX, fixedY }: { fixedX: number; fixedY: number }, cache: ClipCache = new Map()) {
   const rect = element.getBoundingClientRect()
   if (!rect.width && !rect.height) return false
   // Closed <details> content keeps a box but is skipped by the browser; checkVisibility sees that.
@@ -25,16 +54,10 @@ export function pinTargetVisible(element: Element, { fixedX, fixedY }: { fixedX:
   if (style.visibility === 'hidden' || style.visibility === 'collapse') return false
 
   for (let parent = element.parentElement; parent; parent = parent.parentElement) {
-    if (parent === document.scrollingElement) continue
-    const { overflowX, overflowY } = getComputedStyle(parent)
-    const clipsX = clipsOverflow(overflowX)
-    const clipsY = clipsOverflow(overflowY)
-    if (!clipsX && !clipsY) continue
-    const bounds = parent.getBoundingClientRect()
-    const left = bounds.left + parent.clientLeft
-    const top = bounds.top + parent.clientTop
-    const right = left + parent.clientWidth
-    const bottom = top + parent.clientHeight
+    let box = cache.get(parent)
+    if (box === undefined) cache.set(parent, box = clipBox(parent))
+    if (!box) continue
+    const { clipsX, clipsY, left, top, right, bottom } = box
     if ((clipsX && (fixedX < left || fixedX >= right || rect.right <= left || rect.left >= right))
       || (clipsY && (fixedY < top || fixedY >= bottom || rect.bottom <= top || rect.top >= bottom))) {
       // Positioned descendants can escape an ancestor's overflow clip.

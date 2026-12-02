@@ -752,6 +752,27 @@ describe('<FeedbackWidget />', () => {
         host.remove()
       }
     })
+
+    it('stops the mousedown and touchstart that follow an intercepted press', () => {
+      document.body.insertAdjacentHTML('beforeend', '<a id="press-link" href="/next">Docs</a>')
+      const link = document.querySelector('#press-link')!
+      const navigate = vi.fn()
+      link.addEventListener('mousedown', navigate)
+      link.addEventListener('touchstart', navigate)
+      render(<FeedbackWidget projectId="proj" personalComments={personalCommentsAdapter([])} />)
+      try {
+        fireEvent.keyDown(window, { key: 'c' })
+        press(link, { metaKey: true })
+        fireEvent.mouseDown(link)
+        expect(navigate).toHaveBeenCalledTimes(1)
+        press(link)
+        fireEvent.mouseDown(link)
+        fireEvent.touchStart(link)
+        expect(navigate).toHaveBeenCalledTimes(1)
+      } finally {
+        link.remove()
+      }
+    })
   })
 
   describe('submit flow', () => {

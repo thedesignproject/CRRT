@@ -1,4 +1,5 @@
 const TEXT_NODE = 3
+const ELEMENT_NODE = 1
 const CONTEXT_LENGTH = 30
 const MAX_CLIENT_RECTS = 20
 
@@ -61,9 +62,8 @@ export function resolveContainer(
 }
 
 function textLength(node: Node): number {
-  // textContent is only null for Document/DocumentType nodes, which can never
-  // appear inside a container walk — assert instead of branching.
-  return (node.textContent as string).length
+  // Comments (React SSR markers) report their data as textContent but are not part of an element's text.
+  return node.nodeType === TEXT_NODE || node.nodeType === ELEMENT_NODE ? (node.textContent as string).length : 0
 }
 
 // Converts a Range boundary point (node, offset) into a character offset

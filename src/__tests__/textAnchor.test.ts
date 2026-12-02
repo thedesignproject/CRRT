@@ -197,6 +197,12 @@ describe('resolveContainer', () => {
 })
 
 describe('boundaryToTextOffset', () => {
+  it('skips comment nodes, like React SSR markers, before an element boundary', () => {
+    const p = document.createElement('p')
+    p.innerHTML = 'Hello <!-- -->world<!-- --> and <b>more</b>'
+    expect(boundaryToTextOffset(p, p, 3)).toBe('Hello world'.length)
+  })
+
   it('tolerates element offsets beyond the child count', () => {
     const { p } = setupDom()
     expect(boundaryToTextOffset(p, p, 99)).toBe(33)

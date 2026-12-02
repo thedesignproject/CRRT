@@ -34,9 +34,10 @@ export function connectPageHost(frame: HTMLIFrameElement, activate: boolean, dea
     if (element) { oldOutline = element.style.outline; oldOffset = element.style.outlineOffset; element.style.outline = '2px solid rgba(232,133,61,.6)'; element.style.outlineOffset = '2px' }
   }
   function state() {
+    const clipCache = new Map()
     const liveIds = targets.filter(({ selector, x, y }) => {
       const element = findPinElement(selector)
-      return element ? pinTargetVisible(element, fromPagePercentFixed(x, y)) : hasValidCoordinates(x, y)
+      return element ? pinTargetVisible(element, fromPagePercentFixed(x, y), clipCache) : hasValidCoordinates(x, y)
     }).map(({ id }) => id)
     const embeddedProjectIds = Array.from(document.querySelectorAll<HTMLElement>('[data-fw-crrt][data-crrt-project]'))
       .map((node) => node.dataset.crrtProject)
