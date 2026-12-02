@@ -123,27 +123,40 @@ it('measures element-offset pins on the page and leaves legacy pins to the frame
   // #target spans left 10, top 20, 100 x 50.
   expect(channel.send).toHaveBeenLastCalledWith(2, expect.objectContaining({ liveIds: ['offset', 'legacy'], positions: { offset: [60, 30] } }))
 })
-it('keeps pins live for height-only targets and valid fallback coordinates', async () => {
+it('keeps height-only targets live and hides pins whose element is missing', async () => {
   await receive({ kind: 'ready' })
   vi.mocked(element.getBoundingClientRect).mockReturnValue({ width: 0, height: 10 } as DOMRect)
   await receive({ kind: 'track', targets: [
     { id: 'height', selector: '#target', x: Number.NaN, y: Number.NaN },
-    { id: 'coords', selector: '#missing', x: 0, y: 100 },
-    { id: 'bad-x', selector: '#missing', x: -1, y: 50 },
-    { id: 'high-x', selector: '#missing', x: 101, y: 50 },
-    { id: 'nan-x', selector: '#missing', x: Number.NaN, y: 50 },
-    { id: 'bad-y', selector: '#missing', x: 50, y: -1 },
-    { id: 'high-y', selector: '#missing', x: 50, y: 101 },
-    { id: 'nan-y', selector: '#missing', x: 50, y: Number.NaN },
-    { id: 'caught', selector: '[', x: 0, y: 100 },
-    { id: 'caught-bad-x', selector: '[', x: -1, y: 50 },
-    { id: 'caught-high-x', selector: '[', x: 101, y: 50 },
-    { id: 'caught-nan-x', selector: '[', x: Number.NaN, y: 50 },
-    { id: 'caught-bad-y', selector: '[', x: 50, y: -1 },
-    { id: 'caught-high-y', selector: '[', x: 50, y: 101 },
-    { id: 'caught-nan-y', selector: '[', x: 50, y: Number.NaN },
+    { id: 'missing', selector: '#missing', x: 0, y: 100 },
+    { id: 'invalid', selector: '[', x: 50, y: 50 },
   ] })
-  expect(channel.send).toHaveBeenLastCalledWith(2, expect.objectContaining({ liveIds: ['height', 'coords', 'caught'] }))
+  expect(channel.send).toHaveBeenLastCalledWith(2, expect.objectContaining({ liveIds: ['height'] }))
+  // A pin stays live only while its element exists.
+  element.remove(); await vi.advanceTimersByTimeAsync(600)
+  expect(channel.send).toHaveBeenLastCalledWith(2, expect.objectContaining({ liveIds: [] }))
+})
+it('keeps link presses from the page and lets a drag move a carousel without picking it', async () => {
+  await receive({ kind: 'ready' })
+  const link = document.createElement('a'); link.href = '#next'; const label = document.createElement('span'); link.append(label)
+  const role = document.createElement('div'); role.setAttribute('role', 'link')
+  document.body.append(link, role)
+  const page = vi.fn(); for (const type of ['pointerdown', 'mousedown', 'touchstart']) document.addEventListener(type, page)
+  fireEvent.pointerDown(label); expect(page).toHaveBeenCalledTimes(1)
+  await receive({ kind: 'selecting', value: true })
+  for (const target of [label, role]) { fireEvent.pointerDown(target); fireEvent.mouseDown(target); fireEvent.touchStart(target) }
+  expect(page).toHaveBeenCalledTimes(1)
+  fireEvent.pointerDown(element, { clientX: 20, clientY: 30 }); fireEvent.mouseDown(element)
+  expect(page).toHaveBeenCalledTimes(3)
+  channel.send.mockClear()
+  // A drag release is swallowed and comment mode stays on; a tap still picks.
+  expect(fireEvent.click(element, { clientX: 60, clientY: 30 })).toBe(false)
+  expect(channel.send).not.toHaveBeenCalledWith(2, expect.objectContaining({ kind: 'target' }))
+  fireEvent.pointerDown(element, { clientX: 20, clientY: 30 })
+  fireEvent.click(element, { clientX: 26, clientY: 36 })
+  expect(channel.send).toHaveBeenCalledWith(2, expect.objectContaining({ kind: 'target' }))
+  for (const type of ['pointerdown', 'mousedown', 'touchstart']) document.removeEventListener(type, page)
+  link.remove(); role.remove()
 })
 it('uses shared text anchors and focused screenshot capture across the private channel', async () => {
   await receive({ kind: 'ready' }); await receive({ kind: 'selecting', value: true })

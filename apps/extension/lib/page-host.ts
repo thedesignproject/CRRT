@@ -5,14 +5,12 @@ import { elementOffset, findPinElement, pinTargetVisible, positionedPoint, toPag
 import type { PageTarget } from '../../../src/components/FeedbackWidget/types'
 import { receiveFrameMessages, sendFrameMessage } from './frame-channel'
 
-function hasValidCoordinates(x: number, y: number) {
-  return Number.isFinite(x) && Number.isFinite(y) && x >= 0 && x <= 100 && y >= 0 && y <= 100
-}
-
 // CRRT's own overlays (comments and the Record controls) are never feedback targets.
 function isCrrtSurface(element: Element) {
   return Boolean(element.closest?.('[data-crrt-extension],[data-crrt-recording]'))
 }
+
+const onLink = (event: Event) => event.composedPath().some(node => node instanceof Element && node.matches('a[href], [role="link"]'))
 
 export function connectPageHost(frame: HTMLIFrameElement, activate: boolean, deactivate: () => void) {
   let frameId = 0, selecting = false, lastState = '', target: HTMLElement | null = null
@@ -39,11 +37,12 @@ export function connectPageHost(frame: HTMLIFrameElement, activate: boolean, dea
     const liveIds: string[] = []
     // The frame overlays the viewport, so a point measured here is where the frame draws the pin.
     const positions: Record<string, [number, number]> = {}
-    for (const { id, selector, x, y, elementX, elementY } of targets) {
+    for (const { id, selector, elementX, elementY } of targets) {
       const element = findPinElement(selector)
       const measured = positionedPoint({ elementX, elementY }, element)
-      // A pin saved without an element offset sits at page percent, so only its element is judged.
-      if (element ? !pinTargetVisible(element, measured, clipCache) : !hasValidCoordinates(x, y)) continue
+      // A pin whose element is gone would land on unrelated content. A pin saved without an
+      // element offset sits at page percent, so only its element is judged.
+      if (!element || !pinTargetVisible(element, measured, clipCache)) continue
       liveIds.push(id)
       if (measured) positions[id] = [measured.fixedX, measured.fixedY]
     }
@@ -143,11 +142,25 @@ export function connectPageHost(frame: HTMLIFrameElement, activate: boolean, dea
     const element = event.target as HTMLElement
     highlight(isCrrtSurface(element) ? null : element)
   }
+  // Some routers navigate when a link is pressed. Other presses reach the page so carousels
+  // and sliders still drag; the browser's default action stays so text can still be selected.
+  let press: { x: number; y: number } | undefined
+  function down(event: Event) {
+    if (!selecting || isCrrtSurface(event.target as Element)) return
+    if (event.type === 'pointerdown') press = { x: (event as PointerEvent).clientX, y: (event as PointerEvent).clientY }
+    if (onLink(event)) event.stopPropagation()
+  }
   function click(event: MouseEvent) {
     const element = event.target as HTMLElement
+    const start = press
+    press = undefined
     if (isCrrtSurface(element)) return
     if (!selecting) { send({ kind: 'outside' }); return }
-    event.preventDefault(); event.stopPropagation(); highlight(null)
+    event.preventDefault(); event.stopPropagation()
+    // A press that moved over 10px dragged a carousel or slider; its release click isn't a pick.
+    // A drag that selected text still comments on the selection.
+    if (start && Math.hypot(event.clientX - start.x, event.clientY - start.y) > 10 && window.getSelection()?.isCollapsed !== false) return
+    highlight(null)
     selecting = false; document.body.style.cursor = originalCursor
     target = element
     const selection = window.getSelection()
@@ -168,10 +181,12 @@ export function connectPageHost(frame: HTMLIFrameElement, activate: boolean, dea
   const activation = () => send({ kind: 'activate' })
   const focusPage = () => send({ kind: 'focus' })
   document.addEventListener('mousemove', move); window.addEventListener('click', click, true)
+  for (const type of ['pointerdown', 'mousedown', 'touchstart']) window.addEventListener(type, down, true)
   window.addEventListener('keydown', key); window.addEventListener('crrt:activate', activation)
   window.addEventListener('focus', focusPage)
   const timer = window.setInterval(update, 300)
   return () => { disconnected = true; stop(); highlight(null); document.body.style.cursor = originalCursor; window.clearInterval(timer)
     document.removeEventListener('mousemove', move); window.removeEventListener('click', click, true)
+    for (const type of ['pointerdown', 'mousedown', 'touchstart']) window.removeEventListener(type, down, true)
     window.removeEventListener('keydown', key); window.removeEventListener('crrt:activate', activation); window.removeEventListener('focus', focusPage) }
 }
