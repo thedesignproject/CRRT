@@ -149,7 +149,7 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path = '' AS $$
     LEFT JOIN public.project_members o ON o.project_key=m.project_key AND o.is_owner
     WHERE m.user_id=p_actor AND (p_project_key IS NULL OR m.project_key=p_project_key)
       AND (NOT p.widget_private OR p.feedback_access='team' OR m.role='admin' OR m.is_owner)
-      AND (r.project_key=m.project_key OR (r.project_key IS NULL AND r.owner_user_id=o.user_id)))
+      AND (r.project_key=m.project_key OR (r.project_key IS NULL AND r.owner_user_id=o.user_id AND m.role<>'guest')))
   ORDER BY r.project_key NULLS FIRST, r.created_at, r.id;
 $$;
 --> statement-breakpoint
@@ -290,7 +290,8 @@ BEGIN
     IF l.connection_id<>p_connection OR l.project_key<>p_project OR l.user_id<>p_actor OR l.repo_url<>p_repo THEN RAISE EXCEPTION 'listener_conflict'; END IF;
     UPDATE public.agent_listeners SET label=p_label,sender_ids=p_senders,stopped=false,heartbeat_at=clock_timestamp() WHERE id=p_id RETURNING * INTO l;
   ELSE
-    IF (SELECT count(*) FROM public.agent_listeners WHERE connection_id=p_connection AND NOT stopped)>=8 THEN RAISE EXCEPTION 'listener_limit'; END IF;
+    IF (SELECT count(*) FROM public.agent_listeners WHERE connection_id=p_connection AND NOT stopped
+      AND heartbeat_at>=clock_timestamp()-interval '60 seconds')>=8 THEN RAISE EXCEPTION 'listener_limit'; END IF;
     INSERT INTO public.agent_listeners(id,connection_id,project_key,user_id,label,repo_url,sender_ids)
       VALUES(p_id,p_connection,p_project,p_actor,p_label,p_repo,p_senders) RETURNING * INTO l;
   END IF;
@@ -302,21 +303,27 @@ RETURNS jsonb LANGUAGE plpgsql SET search_path='' AS $$
 DECLARE l public.agent_listeners; c public.comments; d public.agent_dispatches; fingerprint text;
 BEGIN
   PERFORM public.agent_dispatch_actor(p_project,p_actor,'feedback:manage');
-  PERFORM public.cloud_validate_write(public.cloud_owner(p_project));
   PERFORM pg_advisory_xact_lock(hashtextextended('send:'||p_actor::text||':'||p_key::text,0));
-  SELECT * INTO l FROM public.agent_listeners WHERE id=p_listener AND project_key=p_project FOR UPDATE;
-  IF NOT FOUND OR NOT p_actor=ANY(l.sender_ids) THEN RAISE EXCEPTION 'forbidden'; END IF;
-  PERFORM public.agent_listener_access(l);
   fingerprint:=md5(jsonb_build_array(p_project,p_listener,p_comment,p_expected)::text);
-  -- A retry with the same key gets the first answer, even once the listener is offline.
+  -- A retry with the same key gets the first answer, even once the listener or its connection is gone.
   SELECT * INTO d FROM public.agent_dispatches WHERE sender_id=p_actor AND request_key=p_key;
   IF FOUND THEN
     IF d.request_hash<>fingerprint THEN RAISE EXCEPTION 'idempotency_conflict'; END IF;
     RETURN jsonb_build_object('dispatchId',d.id,'state',d.state);
   END IF;
+  PERFORM public.cloud_validate_write(public.cloud_owner(p_project));
+  SELECT * INTO l FROM public.agent_listeners WHERE id=p_listener AND project_key=p_project FOR UPDATE;
+  IF NOT FOUND OR NOT p_actor=ANY(l.sender_ids) THEN RAISE EXCEPTION 'forbidden'; END IF;
+  PERFORM public.agent_listener_access(l);
   IF l.stopped OR l.heartbeat_at<clock_timestamp()-interval '60 seconds' THEN RAISE EXCEPTION 'listener_offline'; END IF;
+  -- Reviews take the GitHub fence before the comment row (mutate_actor_feedback); the same order avoids deadlocks.
+  PERFORM pg_advisory_xact_lock(hashtextextended('crrt-github-issue:'||p_project,0));
   SELECT * INTO c FROM public.comments WHERE id=p_comment AND project_id=p_project FOR UPDATE;
   IF NOT FOUND OR c.updated_at IS DISTINCT FROM p_expected THEN RAISE EXCEPTION 'feedback_changed'; END IF;
+  -- A comment left with a stopped or offline terminal may be sent elsewhere; claimed ones still fail eligibility below.
+  UPDATE public.agent_dispatches x SET state='cancelled',reason='listener_offline' FROM public.agent_listeners o
+    WHERE x.comment_id=c.id AND x.state IN ('queued','received') AND o.id=x.listener_id AND o.id<>l.id
+      AND (o.stopped OR o.heartbeat_at<clock_timestamp()-interval '60 seconds');
   IF EXISTS(SELECT 1 FROM public.agent_dispatches WHERE comment_id=c.id AND state IN ('queued','received')) THEN RAISE EXCEPTION 'already_sent'; END IF;
   IF c.status NOT IN ('pending','approved') OR coalesce(c.implementation_status,'unassigned')<>'unassigned' OR c.claimed_by_agent_id IS NOT NULL THEN RAISE EXCEPTION 'feedback_not_eligible'; END IF;
   -- Sending is the authenticated human review decision, never model inference.
@@ -349,21 +356,24 @@ BEGIN
   IF l.stopped THEN RAISE EXCEPTION 'listener_stopped'; END IF;
   UPDATE public.agent_listeners SET heartbeat_at=clock_timestamp() WHERE id=l.id;
   -- A received work is replayed until finished, including after lost HTTP responses.
-  SELECT * INTO d FROM public.agent_dispatches WHERE listener_id=l.id AND state IN ('received','queued')
-    ORDER BY (state='received') DESC,created_at,id LIMIT 1;
+  -- A blocked item waits for a human decision, so the queue behind it moves on.
+  SELECT x.* INTO d FROM public.agent_dispatches x JOIN public.comments k ON k.id=x.comment_id
+    WHERE x.listener_id=l.id AND (x.state='queued' OR x.state='received' AND k.implementation_status IS DISTINCT FROM 'blocked')
+    ORDER BY (x.state='received') DESC,x.created_at,x.id LIMIT 1;
   IF NOT FOUND THEN RETURN jsonb_build_object('state','waiting'); END IF;
+  -- Work is prepared inside the block too: feedback no longer eligible cancels its dispatch instead of failing every poll.
   BEGIN
     PERFORM public.agent_dispatch_validate(d,l);
+    IF d.work_id IS NULL THEN
+      work:=public.mcp_prepare_work(p_connection,p_actor,l.project_key,ARRAY[d.comment_id],d.id::text,
+        encode(sha256(convert_to(d.id::text,'UTF8')),'hex'),p_share);
+      UPDATE public.agent_dispatches SET work_id=work,state='received',received_at=clock_timestamp() WHERE id=d.id RETURNING * INTO d;
+    END IF;
   EXCEPTION WHEN raise_exception THEN
     GET STACKED DIAGNOSTICS failure=MESSAGE_TEXT;
     UPDATE public.agent_dispatches SET state='cancelled',reason=failure WHERE id=d.id;
     RETURN jsonb_build_object('state','cancelled','dispatchId',d.id,'reason',failure);
   END;
-  IF d.work_id IS NULL THEN
-    work:=public.mcp_prepare_work(p_connection,p_actor,l.project_key,ARRAY[d.comment_id],d.id::text,
-      encode(sha256(convert_to(d.id::text,'UTF8')),'hex'),p_share);
-    UPDATE public.agent_dispatches SET work_id=work,state='received',received_at=clock_timestamp() WHERE id=d.id RETURNING * INTO d;
-  END IF;
   RETURN jsonb_build_object('state','received','dispatchId',d.id,'workId',d.work_id,'projectId',d.project_key,'feedbackId',d.comment_id,'repoUrl',l.repo_url);
 END $$;
 --> statement-breakpoint
@@ -392,7 +402,8 @@ CREATE FUNCTION public.agent_dispatch_progress() RETURNS trigger
 LANGUAGE plpgsql SET search_path='' AS $$
 BEGIN
   IF NEW.implementation_status IN ('ready_for_testing','done') THEN
-    UPDATE public.agent_dispatches SET state='completed' WHERE comment_id=NEW.id AND state='received';
+    UPDATE public.agent_dispatches SET state=CASE state WHEN 'received' THEN 'completed' ELSE 'cancelled' END,
+      reason=CASE state WHEN 'queued' THEN 'review_changed' END WHERE comment_id=NEW.id AND state IN ('queued','received');
   ELSIF NEW.status IS DISTINCT FROM 'approved' THEN
     UPDATE public.agent_dispatches SET state='cancelled',reason='review_changed' WHERE comment_id=NEW.id AND state IN ('queued','received');
   END IF;
@@ -462,6 +473,8 @@ BEGIN
   IF NOT EXISTS (SELECT 1 FROM public.project_members m WHERE m.project_key=p_project AND m.user_id=p_actor AND m.is_owner) THEN
     RETURN 'forbidden';
   END IF;
+  -- Waits for any tracker export in flight on this project's comments.
+  PERFORM pg_advisory_xact_lock(hashtextextended('crrt-github-issue:'||p_project,0));
   INSERT INTO public.extension_image_cleanup_jobs(storage_path)
     SELECT c.screenshot_storage_path FROM public.comments c
     WHERE c.project_id=p_project AND c.source<>'extension' AND c.screenshot_storage_path IS NOT NULL
