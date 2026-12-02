@@ -148,6 +148,10 @@ it('keeps link presses from the page and lets a drag move a carousel without pic
   expect(page).toHaveBeenCalledTimes(1)
   fireEvent.pointerDown(element, { clientX: 20, clientY: 30 }); fireEvent.mouseDown(element)
   expect(page).toHaveBeenCalledTimes(3)
+  // Presses on CRRT's own controls are left alone, even on links.
+  const controls = document.createElement('div'); controls.dataset.crrtRecording = 'true'
+  const help = document.createElement('a'); help.href = '#help'; controls.append(help); document.body.append(controls)
+  fireEvent.pointerDown(help); expect(page).toHaveBeenCalledTimes(4); controls.remove()
   channel.send.mockClear()
   // A drag release is swallowed and comment mode stays on; a tap still picks.
   expect(fireEvent.click(element, { clientX: 60, clientY: 30 })).toBe(false)
@@ -167,7 +171,8 @@ it('uses shared text anchors and focused screenshot capture across the private c
     element.dataset.fw = ''; expect(options.isExcluded!(element)).toBe(true)
     return { anchor: { containerSelector: '#quote' }, midpointClient: { x: 30, y: 40 } } as never
   })
-  fireEvent.click(element)
+  // Selecting text is a drag too; it still comments on the selection.
+  fireEvent.pointerDown(element, { clientX: 0, clientY: 0 }); fireEvent.click(element, { clientX: 100, clientY: 0 })
   expect(channel.send).toHaveBeenLastCalledWith(2, { kind: 'target', target: expect.objectContaining({ targetType: 'text_range', selector: '#quote' }) })
   vi.mocked(captureNativeScreenshot).mockResolvedValue('data:image/png;base64,aW1hZ2U=')
   const capture = receive({ kind: 'capture' }); await vi.advanceTimersByTimeAsync(64)

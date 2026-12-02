@@ -142,8 +142,9 @@ export function connectPageHost(frame: HTMLIFrameElement, activate: boolean, dea
     const element = event.target as HTMLElement
     highlight(isCrrtSurface(element) ? null : element)
   }
-  // Some routers navigate when a link is pressed. Other presses reach the page so carousels
-  // and sliders still drag; the browser's default action stays so text can still be selected.
+  // Some routers navigate when a link is pressed, so link presses stop here; a carousel of links
+  // doesn't drag in comment mode. Other presses reach the page so carousels and sliders still drag,
+  // and the browser's default action stays so text can still be selected.
   let press: { x: number; y: number } | undefined
   function down(event: Event) {
     if (!selecting || isCrrtSurface(event.target as Element)) return
