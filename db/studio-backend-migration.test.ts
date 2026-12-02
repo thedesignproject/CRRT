@@ -27,6 +27,8 @@ it('keeps the studio backend migration additive and aligned with schema source',
   expect(studioAgentDispatchSql).toContain('CREATE OR REPLACE FUNCTION public.mcp_work_operation(')
   expect(studioAgentDispatchSql).toContain('PERFORM public.agent_dispatch_guard(p_actor,p_connection,p_work,p_op);\n  PERFORM public.lock_agent_share(')
   expect(studioAgentDispatchSql).not.toContain('mcp_set_feedback_status')
+  // Send locks in the same order as reviews: the GitHub fence, then the comment row.
+  expect(studioAgentDispatchSql).toContain("PERFORM pg_advisory_xact_lock(hashtextextended('crrt-github-issue:'||p_project,0));\n  SELECT * INTO c FROM public.comments")
   expect(migration).not.toMatch(/CREATE POLICY/)
   expect(migration).not.toMatch(/DROP TABLE|DROP COLUMN/)
   expect(studioProjectActivitySql).toContain('SECURITY DEFINER SET search_path = \'\'')
@@ -84,8 +86,9 @@ integration('lists the rules applying to each project the actor may read', async
       (${other},${theirs},'theirs','b'),(${owner},${hidden},'hidden','b')`
     const titles = async (actor: string, project: string | null) =>
       (await sql`select title from brain_rules_for(${actor},${project})`).map(row => row.title)
-    expect(await titles(member, mine)).toEqual(['owner workspace', 'mine'])
-    expect(await titles(member, null)).toEqual(['owner workspace', 'mine'])
+    // A guest sees the project's own rules, not the owner's workspace-wide ones.
+    expect(await titles(member, mine)).toEqual(['mine'])
+    expect(await titles(member, null)).toEqual(['mine'])
     expect(await titles(member, hidden)).toEqual([])
     // Each rule once, though the owner's workspace rule applies to both of their projects.
     expect((await titles(owner, null)).sort()).toEqual(['hidden', 'mine', 'owner workspace'])
@@ -285,6 +288,34 @@ integration('direct send queues, delivers and fences comments for a listening te
     await sql`update comments set status='pending' where id=${reviewed.id}`
     expect(await state(fourth.dispatchId)).toEqual({ state: 'cancelled', reason: 'review_changed' })
 
+    // Marking queued feedback done closes its dispatch; feedback that stops being eligible any
+    // other way is cancelled at receipt instead of failing every poll.
+    const finished = await comment()
+    const sixth = await send(finished)
+    await sql`update comments set implementation_status='done' where id=${finished.id}`
+    expect(await state(sixth.dispatchId)).toEqual({ state: 'cancelled', reason: 'review_changed' })
+    const ineligible = await comment()
+    const seventh = await send(ineligible)
+    await sql`set local session_replication_role = replica`
+    await sql`update comments set implementation_status='ready_for_testing' where id=${ineligible.id}`
+    await sql`set local session_replication_role = origin`
+    expect(await poll()).toEqual({ state: 'cancelled', dispatchId: seventh.dispatchId, reason: 'feedback_not_eligible' })
+    expect(await poll()).toEqual({ state: 'waiting' })
+
+    // A blocked item waits for a human, so the queue behind it moves on.
+    const stuck = await comment()
+    const eighth = await send(stuck)
+    const blockedWork = await poll()
+    expect(blockedWork.dispatchId).toBe(eighth.dispatchId)
+    await op(blockedWork.workId, stuck.id, 'claim')
+    await op(blockedWork.workId, stuck.id, 'block')
+    const behind = await comment()
+    const ninth = await send(behind)
+    expect(await poll()).toMatchObject({ state: 'received', dispatchId: ninth.dispatchId })
+    expect(await state(eighth.dispatchId)).toEqual({ state: 'received', reason: null })
+    await sql`update comments set status='pending' where id=${behind.id}`
+    expect(await poll()).toEqual({ state: 'waiting' })
+
     // An admin may allow other members; losing access, or a banned account, cancels their queued work.
     await register([owner, member])
     const byMember = await comment()
@@ -299,11 +330,30 @@ integration('direct send queues, delivers and fences comments for a listening te
     await sql`update project_repo_configs set repo_url='https://github.com/other/repo' where project_key=${project}`
     await fails('repository_changed', sp => poll(sp))
     await sql`update project_repo_configs set repo_url=${repo} where project_key=${project}`
+    const left = await comment()
+    const tenth = await send(left)
     await sql`select agent_listener_stop(${owner},${connection},${listener})`
     await fails('listener_stopped', sp => poll(sp))
     await fails('listener_offline', async sp => send(await comment(), randomUUID(), owner, sp))
     await fails('listener_not_found', sp => poll(sp, randomUUID()))
     await fails('listener_not_found', sp => sp`select agent_listener_stop(${owner},${connection},${randomUUID()})`)
+
+    // Feedback left with a stopped terminal can be sent to another one.
+    const other = randomUUID()
+    await register([owner], repo, other)
+    const resent = (await sql`select id, updated_at::text as updated_at from comments where id=${left.id}`)[0]
+    expect((await sql`select agent_dispatch_send(${owner},${project},${other},${left.id},${resent.updated_at}::text::timestamptz,${randomUUID()}) as r`)[0].r)
+      .toEqual({ dispatchId: expect.any(String), state: 'queued' })
+    expect(await state(tenth.dispatchId)).toEqual({ state: 'cancelled', reason: 'listener_offline' })
+
+    // Terminals that crashed without stopping don't count toward the limit of eight.
+    await sql`insert into agent_listeners(id,connection_id,project_key,user_id,label,repo_url,sender_ids,heartbeat_at)
+      select gen_random_uuid(),${connection},${project},${owner},'Gone',${repo},${[owner]}::uuid[],now()-interval '2 minutes' from generate_series(1,8)`
+    expect((await register([owner], repo, randomUUID()))[0].r).toMatchObject({ projectId: project })
+
+    // A retry still gets its first answer once the connection is revoked.
+    await sql`update mcp_connections set revoked_at=now() where id=${connection}`
+    expect(await send(first, key)).toEqual({ dispatchId: sent.dispatchId, state: 'completed' })
 
     for (const role of ['anon', 'authenticated']) {
       expect((await sql`select has_function_privilege(${role},'agent_dispatch_send(uuid,text,uuid,uuid,timestamptz,uuid)','execute') as allowed`)[0].allowed).toBe(false)
