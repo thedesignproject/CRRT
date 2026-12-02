@@ -53,6 +53,17 @@ it('keeps a persisted point on its target through nested scroll, viewport change
 it('ignores internal mutations and cancels a pending pin update when unmounted', async () => {
   // Real timers: happy-dom's MutationObserver delivery is unreliable under fake timers.
   const pause = (ms: number) => act(() => new Promise(resolve => setTimeout(resolve, ms)))
+  // Hold the 100ms mutation throttle from the first render and run it by hand, so no
+  // throttle is still pending when a step starts and swallows that step's change.
+  const throttled: { run: () => void; id: number }[] = []
+  const realSetTimeout = window.setTimeout
+  let nextId = 1000
+  vi.spyOn(window, 'setTimeout').mockImplementation(((callback: () => void, ms?: number) => {
+    if (ms !== 100) return realSetTimeout(callback, ms)
+    throttled.push({ run: callback, id: ++nextId })
+    return nextId
+  }) as typeof window.setTimeout)
+  const runThrottled = () => act(() => { for (const { run } of throttled.splice(0)) run() })
   // A visible saved pin keeps position syncing on for the whole test.
   const target = document.createElement('button')
   target.id = 'throttle-pin'
@@ -66,38 +77,37 @@ it('ignores internal mutations and cancels a pending pin update when unmounted',
     list: async () => [saved], create: async () => saved, remove: async () => {}, update: async () => {},
   }} />)
   await waitFor(() => expect(view.container.querySelector('[data-fw-pin]')).not.toBeNull())
-  await pause(300)
-  // Hold the 100ms throttle timers and run them by hand, so a slow machine can't fire one between steps.
-  const throttled: (() => void)[] = []
-  const realSetTimeout = window.setTimeout
-  vi.spyOn(window, 'setTimeout').mockImplementation(((callback: () => void, ms?: number) => (
-    ms === 100 ? throttled.push(callback) + 1000 : realSetTimeout(callback, ms)
-  )) as typeof window.setTimeout)
+  // Run whatever the first render queued until the page is quiet, so no throttle is pending.
+  for (let round = 0; throttled.length && round < 20; round++) {
+    runThrottled()
+    await pause(50)
+  }
+  expect(throttled).toHaveLength(0)
+
   const clear = vi.spyOn(window, 'clearTimeout')
   const schedule = vi.spyOn(window, 'requestAnimationFrame')
   view.container.querySelector('[data-fw]')!.setAttribute('data-internal', 'true')
-  await act(async () => {})
+  await pause(20)
   expect(throttled).toHaveLength(0)
 
   // Page mutations are throttled: nothing runs at once, and two changes produce one update.
   view.container.setAttribute('data-layout-change', 'true')
-  await act(async () => {})
+  await waitFor(() => expect(throttled).toHaveLength(1))
   view.container.setAttribute('data-layout-change', 'again')
-  await act(async () => {})
+  await pause(20)
   expect(throttled).toHaveLength(1)
   expect(schedule).not.toHaveBeenCalled()
-  act(() => throttled[0]())
+  runThrottled()
   expect(schedule).toHaveBeenCalledTimes(1)
 
   // Unmounting clears a pending mutation update and cancels a scheduled frame.
   const cancel = vi.spyOn(window, 'cancelAnimationFrame')
   view.container.setAttribute('data-layout-change', 'pending')
-  await act(async () => {})
-  expect(throttled).toHaveLength(2)
+  await waitFor(() => expect(throttled).toHaveLength(1))
   window.dispatchEvent(new Event('resize'))
   const scheduled = schedule.mock.calls.length
   view.unmount()
-  expect(clear).toHaveBeenCalledWith(1002)
+  expect(clear).toHaveBeenCalledWith(throttled[0].id)
   expect(cancel).toHaveBeenCalledWith(schedule.mock.results[scheduled - 1].value)
   target.remove()
 })

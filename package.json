@@ -129,7 +129,7 @@
     "clsx": "^2.1.1",
     "drizzle-kit": "^0.31.10",
     "drizzle-orm": "^0.45.2",
-    "happy-dom": "^20.9.0",
+    "happy-dom": "^20.14.6",
     "html2canvas-pro": "2.5.2",
     "jsdom": "^31.0.0",
     "lighthouse": "13.6.0",
