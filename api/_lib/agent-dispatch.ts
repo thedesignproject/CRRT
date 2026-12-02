@@ -49,10 +49,10 @@ export async function deliveryState(project: string, actor: string) {
     const progress = (row.comments as unknown as { implementation_status: string | null } | null)?.implementation_status
     const terminal = row.agent_listeners as unknown as { stopped: boolean; heartbeat_at: string } | null
     const offline = !terminal || terminal.stopped || Date.parse(terminal.heartbeat_at) < Date.now() - 60_000
-    // A received comment shows the agent's progress on it; one still waiting on a terminal that went away can be sent again.
+    // A received comment shows the agent's progress on it; one no agent claimed, waiting on a terminal that went away, can be sent again.
     const state = row.state === 'received' && progress === 'in_progress' ? 'working'
       : row.state === 'received' && progress === 'blocked' ? 'blocked'
-      : (row.state === 'queued' || row.state === 'received') && offline ? 'offline' : row.state as string
+      : (row.state === 'queued' || row.state === 'received') && offline && (progress ?? 'unassigned') === 'unassigned' ? 'offline' : row.state as string
     return { dispatchId: row.id as string, commentId: row.comment_id as string, listenerId: row.listener_id as string, state, reason: row.reason as string | null }
   })
   return { listeners, dispatches }
