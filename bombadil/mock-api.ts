@@ -129,7 +129,7 @@ export function mockApi(): Plugin {
         }
         if (url.pathname === '/__mock/state') return send(res, 200, rows)
         if (url.pathname === '/__mock/stats') {
-          return send(res, 200, { count: rows.length, accepted: rows.filter((r) => r.reviewStatus === 'accepted').length, ...stats })
+          return send(res, 200, { count: rows.length, accepted: rows.filter((r) => r.reviewStatus === 'accepted').length, selectors: rows.map((r) => r.selector), ...stats })
         }
         if (url.pathname === '/__mock/reset') { rows = seed.map((c) => ({ ...c, pageUrl: '' })); nextId = 1; Object.keys(stats).forEach((k) => { stats[k as keyof typeof stats] = 0 }); return send(res, 204) }
 
