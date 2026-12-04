@@ -227,6 +227,22 @@ describe('<CommentDetail /> feedback audience', () => {
     expect(screen.queryByRole('button', { name: 'More actions' })).toBeNull()
     expect(screen.getByText('Shared with project')).toBeInTheDocument()
   })
+
+  it('places Reject and Send to Agent under the page preview, keeping More actions in the header', () => {
+    const view = render(<CommentDetail {...props} />)
+    const header = view.container.querySelector('header')!
+    const review = screen.getByRole('group', { name: 'Review' })
+
+    expect(within(review).getByRole('button', { name: /Reject/ })).toBeInTheDocument()
+    expect(within(review).getByRole('button', { name: /Send to Agent/ })).toBeInTheDocument()
+    expect(header.contains(review)).toBe(false)
+    expect(within(header).getByRole('button', { name: 'More actions' })).toBeInTheDocument()
+    const preview = screen.getByText('No screenshot captured')
+    expect(preview.compareDocumentPosition(review) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+
+    view.rerender(<CommentDetail {...props} readOnly />)
+    expect(screen.queryByRole('group', { name: 'Review' })).toBeNull()
+  })
 })
 
 describe('<CommentDetail /> GitHub issue action', () => {
