@@ -8,6 +8,14 @@ export function elementOffset(rect: DOMRect, clientX: number, clientY: number) {
   }
 }
 
+export function positionedPoint({ elementX, elementY }: { elementX?: number; elementY?: number }, element: Element | null) {
+  if (elementX === undefined || elementY === undefined) return null
+  if (!element) return null
+  const rect = element.getBoundingClientRect()
+  if (!element.getClientRects().length && !rect.width && !rect.height) return null
+  return { fixedX: rect.left + rect.width * elementX, fixedY: rect.top + rect.height * elementY }
+}
+
 export function findPinElement(selector: string) {
   try { return document.querySelector(selector) } catch { return null }
 }

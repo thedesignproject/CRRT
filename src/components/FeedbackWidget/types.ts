@@ -75,6 +75,8 @@ export interface FeedbackConversationProps {
   errorMessage(error: unknown): string
 }
 
+export interface PageTarget { id: string; selector: string; x: number; y: number; elementX?: number; elementY?: number }
+
 export interface WidgetPage {
   url: string
   width: number
@@ -83,10 +85,12 @@ export interface WidgetPage {
   scrollY: number
   target?: ClickTarget
   liveIds: string[]
+  /** Viewport point of each live pin saved with an element offset, measured on the page. */
+  positions?: Record<string, [number, number]>
   embeddedProjectIds?: string[]
   capture(focus: ScreenshotFocusRect | null): Promise<Blob | null>
   selecting(value: boolean): void
-  track(comments: { id: string; selector: string; x: number; y: number }[]): void
+  track(comments: PageTarget[]): void
   highlight(selector: string): void
   focusEmbedded?(projectId: string): void
   /** Hide the browser-extension surface for the current tab. */

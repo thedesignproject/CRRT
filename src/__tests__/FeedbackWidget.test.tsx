@@ -1983,6 +1983,27 @@ describe('<FeedbackWidget />', () => {
   })
 
   describe('end-to-end submit + approve flow', () => {
+    it('places extension pins at the point the page measured from their element offset', async () => {
+      const url = 'https://site.test/page'
+      const comment = { projectId: 'proj', pageUrl: url, selector: '#card', body: 'Pin', reviewStatus: 'open', createdAt: '2026-12-01T00:00:00Z' }
+      const track = vi.fn()
+      const page = {
+        url, width: 800, height: 600, scrollX: 0, scrollY: 100, liveIds: ['measured', 'legacy'],
+        positions: { measured: [123, 45] as [number, number] },
+        capture: async () => null, selecting: vi.fn(), track, highlight: vi.fn(),
+      }
+      render(<FeedbackWidget projectId="proj" page={page} personalComments={personalCommentsAdapter([
+        { ...comment, id: 'measured', x: 10, y: 10, targetType: 'element_point', anchor: { elementX: .25, elementY: .5 } },
+        { ...comment, id: 'legacy', x: 50, y: 50 },
+      ])} />)
+      await waitFor(() => expect(track).toHaveBeenLastCalledWith(expect.arrayContaining([
+        expect.objectContaining({ id: 'measured', elementX: .25, elementY: .5 }),
+        expect.objectContaining({ id: 'legacy', elementX: undefined }),
+      ])))
+      // The legacy pin keeps the page-percent fallback: 50% of 800 wide.
+      await waitFor(() => expect([...document.querySelectorAll<HTMLElement>('[data-fw-pin]')].map(pin => pin.style.left).sort()).toEqual(['123px', '400px']))
+    })
+
     it('preserves a legacy extension target without element offsets', async () => {
       const calls = mockFetch()
       const store: Record<string, string> = { 'fw-crrt-author-name': 'Test User' }

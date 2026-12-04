@@ -11,7 +11,7 @@ import { samePage } from '../../lib/pageIdentity'
 import { AgentBridgeModal } from '../AgentBridgeModal'
 import type { ClickTarget, Comment, FeedbackWidgetProps, Mode, ReviewStatus } from './types'
 import { AUTHOR_NAME_KEY, COMMENT_CUTOFF, CRRT_CARROT_LOGO_URL, PIN_GRADIENT, WIDGET_ATTR } from './constants'
-import { clientToPagePercent, elementOffset, findPinElement, fromPagePercentFixed, pinTargetVisible, type ClipCache } from './coords'
+import { clientToPagePercent, elementOffset, findPinElement, fromPagePercentFixed, pinTargetVisible, positionedPoint, type ClipCache } from './coords'
 import { avatarColor, getInitials, normalizeReviewStatus, timeAgo } from './format'
 import { deleteComment as apiDeleteComment, fetchProjectComments, normalizeCommentAnchor, patchReviewStatus as apiPatchReviewStatus, postComment } from './api'
 import { FeedbackWidgetStyles } from './styles'
@@ -24,7 +24,7 @@ import { openScreenshot } from './openScreenshot'
 import { listenForWidgetEvent } from './events'
 import { SpeechInputButton } from './voice'
 import { SelectorFrame } from './SelectorFrame'
-import { ConversationDetails, conversationComments, conversationSelector, conversationTarget, hostedComments, positionAt, positionedPoint, savedPosition } from './conversation'
+import { ConversationDetails, conversationComments, conversationSelector, conversationTarget, hostedComments, positionAt, savedPosition } from './conversation'
 
 function clearNativeSelection() {
   window.getSelection()?.removeAllRanges()
@@ -589,7 +589,7 @@ function FeedbackWidgetInner({
   useEffect(() => {
     page?.track(comments
       .filter((item) => samePage(item.pageUrl, currentUrl))
-      .map(({ id, selector, x, y }) => ({ id, selector, x, y })))
+      .map(({ id, selector, x, y, elementX, elementY }) => ({ id, selector, x, y, elementX, elementY })))
   }, [comments, currentUrl, page?.track])
   useEffect(() => {
     if (!page?.target) return
@@ -603,7 +603,11 @@ function FeedbackWidgetInner({
 
   const pagePoint = (position: ClickTarget | Comment, element?: Element | null) => {
     const { x, y, anchor } = position
-    if (page) return { fixedX: x / 100 * page.width - page.scrollX, fixedY: y / 100 * page.height - page.scrollY, measured: false }
+    if (page) {
+      const measured = 'id' in position ? page.positions?.[position.id] : undefined
+      if (measured) return { fixedX: measured[0], fixedY: measured[1], measured: true }
+      return { fixedX: x / 100 * page.width - page.scrollX, fixedY: y / 100 * page.height - page.scrollY, measured: false }
+    }
     const elementPoint = positionedPoint(position, element === undefined ? findPinElement(position.selector) : element)
     if (elementPoint) return { ...elementPoint, measured: true }
     if (position.targetType === 'text_range' && anchor && !conversation) {
