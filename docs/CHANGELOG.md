@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.3.28] - 2026-12-04
+
 ### Added
 - Touch screens show an Exit button while choosing what to comment on, so you can leave comment mode without a keyboard.
 
@@ -25,7 +27,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Saved screenshots stored in the page open when clicked, instead of opening a blank tab.
 - On narrow screens, the launcher no longer covers the screenshot while you write a comment.
 
-## [0.3.27] - Unreleased
+## [0.3.27] - 2026-11-24
 
 ### Fixed
 - Public widgets now show an error when the server rejects a new comment, keeping the draft so it can be sent again. Previously the send failed silently.
