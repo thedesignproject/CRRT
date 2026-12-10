@@ -1,30 +1,14 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
+import { layoutViewportOrigin } from './layoutViewport'
+import { applyAnimationStyles, sampleAnimationStyles } from './screenshotAnimations'
+import { normalizeCloneLigatures, restoreCloneShadows } from './screenshotClone'
 
-const MODERN_COLOR_FUNCTION_RE = /\b(oklab|oklch)\(([^()]*)\)/gi
-const UNSUPPORTED_COLOR_RE = /\b(?:oklab|oklch)\(/i
-const OK_AXIS_PERCENT_SCALE = 0.4
 const MAX_CAPTURE_EDGE = 1920
 const CAPTURE_PADDING = 10
-const COLOR_PROPERTIES = [
-  'background-color',
-  'background-image',
-  'border-bottom-color',
-  'border-left-color',
-  'border-right-color',
-  'border-top-color',
-  'box-shadow',
-  'caret-color',
-  'color',
-  'column-rule-color',
-  'fill',
-  'outline-color',
-  'stroke',
-  'text-decoration-color',
-  'text-emphasis-color',
-  'text-shadow',
-  '-webkit-text-fill-color',
-  '-webkit-text-stroke-color',
-]
+const CLONE_BOX_TOLERANCE = 2
+const CAPTURE_MARK = 'data-fw-capture'
+// Unique across captures, so an overlapping capture's clone can't mix up their marks.
+let nextMark = 0
 
 function fileToBase64(blob: Blob): Promise<string> {
   return new Promise((resolve, reject) => {
@@ -37,113 +21,6 @@ function fileToBase64(blob: Blob): Promise<string> {
 
 function clamp(value: number, min: number, max: number) {
   return Math.min(max, Math.max(min, value))
-}
-
-function parseNumberToken(token: string, percentScale: number) {
-  if (token === 'none') return 0
-  if (token.endsWith('%')) return (Number.parseFloat(token) / 100) * percentScale
-  return Number.parseFloat(token)
-}
-
-function parseAlphaToken(token: string | undefined) {
-  if (!token || token === 'none') return 1
-  if (token.endsWith('%')) return clamp(Number.parseFloat(token) / 100, 0, 1)
-  return clamp(Number.parseFloat(token), 0, 1)
-}
-
-function parseHueToken(token: string) {
-  if (token === 'none') return 0
-  const value = Number.parseFloat(token)
-  if (token.endsWith('rad')) return value * (180 / Math.PI)
-  if (token.endsWith('grad')) return value * 0.9
-  if (token.endsWith('turn')) return value * 360
-  return value
-}
-
-function formatRgb(value: number) {
-  return Math.round(clamp(value, 0, 1) * 255)
-}
-
-function linearSrgbToSrgb(value: number) {
-  return value <= 0.0031308
-    ? 12.92 * value
-    : 1.055 * Math.pow(value, 1 / 2.4) - 0.055
-}
-
-function oklabToRgb(l: number, a: number, b: number, alpha: number) {
-  const lPrime = l + 0.3963377774 * a + 0.2158037573 * b
-  const mPrime = l - 0.1055613458 * a - 0.0638541728 * b
-  const sPrime = l - 0.0894841775 * a - 1.2914855480 * b
-
-  const l3 = lPrime ** 3
-  const m3 = mPrime ** 3
-  const s3 = sPrime ** 3
-
-  const r = linearSrgbToSrgb(4.0767416621 * l3 - 3.3077115913 * m3 + 0.2309699292 * s3)
-  const g = linearSrgbToSrgb(-1.2684380046 * l3 + 2.6097574011 * m3 - 0.3413193965 * s3)
-  const blue = linearSrgbToSrgb(-0.0041960863 * l3 - 0.7034186147 * m3 + 1.7076147010 * s3)
-
-  const channels = `${formatRgb(r)}, ${formatRgb(g)}, ${formatRgb(blue)}`
-  return alpha < 1 ? `rgba(${channels}, ${Number(alpha.toFixed(3))})` : `rgb(${channels})`
-}
-
-function parseModernColorFunction(name: string, body: string) {
-  const [rawChannels, rawAlpha] = body.split('/')
-  const channels = rawChannels.trim().split(/\s+/)
-  if (channels.length < 3) return null
-
-  const alpha = parseAlphaToken(rawAlpha?.trim())
-  let l = parseNumberToken(channels[0], 1)
-  let a = parseNumberToken(channels[1], OK_AXIS_PERCENT_SCALE)
-  let b = parseNumberToken(channels[2], OK_AXIS_PERCENT_SCALE)
-
-  if (name.toLowerCase() === 'oklch') {
-    const chroma = parseNumberToken(channels[1], OK_AXIS_PERCENT_SCALE)
-    const hue = parseHueToken(channels[2]) * (Math.PI / 180)
-    a = chroma * Math.cos(hue)
-    b = chroma * Math.sin(hue)
-  }
-
-  if (![l, a, b, alpha].every(Number.isFinite)) return null
-  l = clamp(l, 0, 1)
-
-  return oklabToRgb(l, a, b, alpha)
-}
-
-export function convertModernColorFunctions(value: string) {
-  return value.replace(MODERN_COLOR_FUNCTION_RE, (match, name: string, body: string) => {
-    return parseModernColorFunction(name, body) ?? match
-  })
-}
-
-function modernColorFallback(property: string) {
-  if (property === 'background-image' || property.endsWith('shadow')) return 'none'
-  if (property === 'background-color' || property.includes('border') || property.includes('outline')) return 'rgba(0, 0, 0, 0)'
-  return 'rgb(0, 0, 0)'
-}
-
-function sanitizeModernColorFunctions(clonedDocument: Document) {
-  const clonedWindow = clonedDocument.defaultView
-  if (!clonedWindow) return
-
-  const elements = [clonedDocument.documentElement, ...Array.from(clonedDocument.querySelectorAll('*'))]
-  for (const element of elements) {
-    const inlineStyle = (element as HTMLElement).style
-    if (!inlineStyle?.setProperty) continue
-
-    const computedStyle = clonedWindow.getComputedStyle(element)
-    for (const property of COLOR_PROPERTIES) {
-      const value = computedStyle.getPropertyValue(property)
-      if (!UNSUPPORTED_COLOR_RE.test(value)) continue
-
-      const converted = convertModernColorFunctions(value)
-      inlineStyle.setProperty(
-        property,
-        UNSUPPORTED_COLOR_RE.test(converted) ? modernColorFallback(property) : converted,
-        'important',
-      )
-    }
-  }
 }
 
 export type ScreenshotCaptureStatus = 'idle' | 'capturing' | 'ready' | 'failed'
@@ -161,6 +38,8 @@ export interface ScreenshotCaptureRegion {
   width: number
   height: number
 }
+
+type CaptureFocus = ScreenshotFocusRect | (() => { rect: ScreenshotFocusRect; element: Element } | null)
 
 function centeredRegion(
   start: number,
@@ -212,33 +91,138 @@ export function calculateCaptureRegion(
   }
 }
 
+// Both renderers preserve source resolution while limiting the longest output edge.
+export function calculateCaptureScale(width: number, height: number, sourceScale = 1) {
+  return Math.min(sourceScale, MAX_CAPTURE_EDGE / Math.max(width, height))
+}
+
 export async function captureViewport(
   focus: ScreenshotFocusRect | null = null,
+  element?: Element,
 ): Promise<Blob | null> {
+  // The renderer clones each node right after asking whether to ignore it, so
+  // a mark set then travels into the copy. Unlike a path or selector, it still
+  // finds the copy when the page changes during capture or slots reorder it.
+  const marked = new Map<Element, string>()
+  const unmark = () => { for (const node of marked.keys()) node.removeAttribute(CAPTURE_MARK) }
   try {
-    const { default: html2canvas } = await import('html2canvas')
-    const viewportWidth = window.innerWidth
-    const viewportHeight = window.innerHeight
-    const region = calculateCaptureRegion(focus, viewportWidth, viewportHeight)
-    const scale = Math.min(
-      window.devicePixelRatio,
-      MAX_CAPTURE_EDGE / Math.max(region.width, region.height),
-    )
-    const canvas = await html2canvas(document.documentElement, {
+    // A cold import can finish after the user has scrolled. Keep the crop and
+    // the scroll offsets in the same frame as the selection.
+    const origin = layoutViewportOrigin()
+    const viewport = window.visualViewport
+    const root = document.documentElement
+    const viewportWidth = root.clientWidth || window.innerWidth
+    const viewportHeight = root.clientHeight || window.innerHeight
+    const offsetLeft = viewport?.offsetLeft ?? 0
+    const offsetTop = viewport?.offsetTop ?? 0
+    const visibleFocus = focus && {
+      left: focus.left - offsetLeft,
+      top: focus.top - offsetTop,
+      width: focus.width,
+      height: focus.height,
+    }
+    const visibleWidth = viewport?.width ?? window.innerWidth
+    const visibleHeight = viewport?.height ?? window.innerHeight
+    if (visibleFocus && (
+      visibleFocus.left >= visibleWidth || visibleFocus.left + visibleFocus.width < 0
+      || visibleFocus.top >= visibleHeight || visibleFocus.top + visibleFocus.height < 0
+    )) return null
+
+    const region = calculateCaptureRegion(visibleFocus, visibleWidth, visibleHeight)
+    const scale = calculateCaptureScale(region.width, region.height, window.devicePixelRatio)
+    const targetRect = element?.getBoundingClientRect()
+    const animationStyles = sampleAnimationStyles()
+
+    const scrollPositions = new Map<Element, { left: number; top: number }>()
+    const shadowHosts = new Set<Element>()
+    for (let parent = element?.parentElement; parent; parent = parent.parentElement) {
+      if (parent.scrollWidth > parent.clientWidth || parent.scrollHeight > parent.clientHeight) {
+        scrollPositions.set(parent, { left: parent.scrollLeft, top: parent.scrollTop })
+      }
+    }
+
+    const { default: html2canvas } = await import('html2canvas-pro')
+    const options = {
       useCORS: true,
+      imageTimeout: 1500,
       logging: false,
       scale,
-      x: window.scrollX + region.left,
-      y: window.scrollY + region.top,
+      x: origin.x + offsetLeft + region.left,
+      y: origin.y + offsetTop + region.top,
       width: region.width,
       height: region.height,
-      scrollX: window.scrollX,
-      scrollY: window.scrollY,
+      scrollX: origin.x,
+      scrollY: origin.y,
       windowWidth: viewportWidth,
       windowHeight: viewportHeight,
-      ignoreElements: (node) => node.hasAttribute('data-fw'),
-      onclone: sanitizeModernColorFunctions,
-    })
+      ignoreElements: (node) => {
+        if (node.hasAttribute('data-fw')) return true
+        if (node.shadowRoot && node.getRootNode() === document) shadowHosts.add(node)
+        if ((node.scrollLeft || node.scrollTop) && !scrollPositions.has(node)) {
+          scrollPositions.set(node, { left: node.scrollLeft, top: node.scrollTop })
+        }
+        if (!marked.has(node) && (node === element || animationStyles.has(node) || shadowHosts.has(node) || scrollPositions.has(node))) {
+          marked.set(node, String(nextMark++))
+          node.setAttribute(CAPTURE_MARK, marked.get(node)!)
+        }
+        return false
+      },
+      onclone: (clone) => {
+        unmark()
+        const copies = new Map<string, Element[]>()
+        const collect = (root: Document | ShadowRoot) => {
+          for (const copy of root.querySelectorAll('*')) {
+            const mark = copy.getAttribute(CAPTURE_MARK)
+            if (mark !== null) {
+              copies.set(mark, [...copies.get(mark) ?? [], copy])
+              copy.removeAttribute(CAPTURE_MARK)
+            }
+            if (copy.shadowRoot) collect(copy.shadowRoot)
+          }
+        }
+        collect(clone)
+        // A slotted node can be copied twice: into its host's shadow root and light DOM.
+        // The root is cloned directly, without being offered to ignoreElements.
+        const copiesOf = (node: Element) => node === root ? [clone.documentElement] : copies.get(marked.get(node) ?? '') ?? []
+
+        applyAnimationStyles(animationStyles, copiesOf)
+        restoreCloneShadows(shadowHosts, copiesOf)
+        normalizeCloneLigatures(clone)
+
+        for (const root of [clone.documentElement, clone.body]) {
+          root.style.setProperty('scroll-behavior', 'auto', 'important')
+          root.style.setProperty('scroll-snap-type', 'none', 'important')
+        }
+        // The renderer restores scroll before this callback. Its scrollTo
+        // respects page CSS, so a smooth or snapped scroll may still be in flight.
+        for (const [source, position] of scrollPositions) {
+          if (source === document.scrollingElement || source.getRootNode() !== document) continue
+          for (const copy of copiesOf(source) as HTMLElement[]) {
+            copy.style.setProperty('scroll-behavior', 'auto', 'important')
+            copy.style.setProperty('scroll-snap-type', 'none', 'important')
+            copy.scrollTo({ ...position, behavior: 'instant' })
+          }
+        }
+        const cloneWindow = clone.defaultView
+        cloneWindow?.scrollTo({ left: origin.x, top: origin.y, behavior: 'instant' })
+
+        // Offscreen sections can have different intrinsic sizes in the clone.
+        // Translate the crop by the selected element's displacement in page space.
+        // A radically different box comes from a missing stylesheet, or from
+        // the unrendered light DOM copy of a slotted node.
+        if (element?.getRootNode() === document && targetRect && cloneWindow) {
+          const rect = copiesOf(element)
+            .map(copy => copy.getBoundingClientRect())
+            .find(rect => Math.abs(rect.width - targetRect.width) <= CLONE_BOX_TOLERANCE
+              && Math.abs(rect.height - targetRect.height) <= CLONE_BOX_TOLERANCE)
+          if (rect) {
+            options.x += rect.left + cloneWindow.scrollX - targetRect.left - origin.x
+            options.y += rect.top + cloneWindow.scrollY - targetRect.top - origin.y
+          }
+        }
+      },
+    } satisfies NonNullable<Parameters<typeof html2canvas>[1]>
+    const canvas = await html2canvas(root, options)
     const blob = await new Promise<Blob | null>((resolve) => {
       canvas.toBlob(resolve, 'image/png')
     })
@@ -249,15 +233,17 @@ export async function captureViewport(
   } catch (error) {
     console.warn('[FeedbackWidget] Screenshot capture failed:', error)
     return null
+  } finally {
+    unmark()
   }
 }
 
-export function useScreenshotCapture(captureSource: (focus: ScreenshotFocusRect | null) => Promise<Blob | null> = captureViewport) {
+export function useScreenshotCapture(captureSource?: (focus: ScreenshotFocusRect | null) => Promise<Blob | null>) {
   const [image, setImage] = useState<Blob | null>(null)
   const [previewUrl, setPreviewUrl] = useState<string | null>(null)
   const [status, setStatus] = useState<ScreenshotCaptureStatus>('idle')
   const captureIdRef = useRef(0)
-  const lastFocusRef = useRef<ScreenshotFocusRect | null>(null)
+  const lastFocusRef = useRef<CaptureFocus | null>(null)
 
   useEffect(() => {
     if (!image) { setPreviewUrl(null); return }
@@ -266,13 +252,17 @@ export function useScreenshotCapture(captureSource: (focus: ScreenshotFocusRect 
     return () => URL.revokeObjectURL(url)
   }, [image])
 
-  const capture = useCallback(async (focus?: ScreenshotFocusRect) => {
+  const capture = useCallback(async (focus?: CaptureFocus) => {
     if (focus) lastFocusRef.current = focus
     const captureId = ++captureIdRef.current
     setImage(null)
     setStatus('capturing')
 
-    const blob = await captureSource(lastFocusRef.current)
+    const lastFocus = lastFocusRef.current
+    const selection = typeof lastFocus === 'function' ? lastFocus() : { rect: lastFocus }
+    const blob = selection && await (captureSource
+      ? captureSource(selection.rect)
+      : captureViewport(selection.rect, 'element' in selection ? selection.element : undefined))
     if (captureId !== captureIdRef.current) return null
 
     setImage(blob)

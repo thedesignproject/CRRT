@@ -20,14 +20,22 @@ from collections import defaultdict
 base = sys.argv[1] if len(sys.argv) > 1 else "trunk"
 coverage_file = sys.argv[2] if len(sys.argv) > 2 else "coverage/lcov.info"
 
+# Explicit glob magic makes **/ include zero directories, including api.ts
+# directly under apps/dashboard. Keep the scopes aligned with Vitest coverage.
 diff = subprocess.check_output(
     [
         "git", "diff", "--unified=0", f"{base}...HEAD", "--",
-        "src/**/*.ts", "src/**/*.tsx", "api/**/*.ts",
-        "apps/dashboard/**/*.ts", "apps/dashboard/**/*.tsx",
-        "apps/extension/**/*.ts", "apps/extension/**/*.tsx",
+        ":(glob)src/**/*.ts", ":(glob)src/**/*.tsx", ":(glob)api/**/*.ts",
+        ":(glob)apps/dashboard/**/*.ts", ":(glob)apps/dashboard/**/*.tsx",
+        ":(glob)apps/extension/**/*.ts", ":(glob)apps/extension/**/*.tsx",
+        ":(glob)apps/landing/**/*.ts", ":(glob)apps/landing/**/*.tsx",
+        ":(glob)shared/product-audit/**/*.ts", ":(glob)shared/product-audit/**/*.tsx",
+        ":(glob)shared/record/**/*.ts", ":(glob)shared/record/**/*.tsx",
+        ":(glob)workflows/**/*.ts", ":(glob)workflows/**/*.tsx",
+        ":(glob)server/**/*.ts", ":(glob)server/**/*.tsx",
     ],
     text=True,
+    encoding="utf-8",
 )
 
 changed = defaultdict(set)
@@ -43,7 +51,7 @@ for line in diff.split("\n"):
             for i in range(s, s + n):
                 changed[cur].add(i)
 
-with open(coverage_file) as f:
+with open(coverage_file, encoding="utf-8") as f:
     lcov = f.read()
 
 fail = False
@@ -51,7 +59,7 @@ for rec in lcov.split("end_of_record"):
     sf = re.search(r"SF:(.+)", rec)
     if not sf:
         continue
-    path = os.path.relpath(sf.group(1).strip())
+    path = os.path.relpath(os.path.realpath(sf.group(1).strip()), os.path.realpath(os.getcwd())).replace(os.sep, "/")
     if path not in changed:
         continue
     by_line = defaultdict(list)

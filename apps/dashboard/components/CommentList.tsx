@@ -1,9 +1,11 @@
-import type { ReactNode } from 'react'
+import { useId, useRef, type ReactNode } from 'react'
+import { MessageSquare } from 'lucide-react'
+import { EmptyState, FilterTabs, Initials, Pin } from '@crrt/ui/crrt'
 import { cn } from '../lib/utils'
 import { getDisplayStatus, isInactive } from '../lib/comment'
 import { timeAgo } from '../lib/format'
 import type { Comment, StatusFilter } from '../lib/types'
-import { ChatIcon, CheckboxIcon } from './icons'
+import { CheckboxIcon } from './icons'
 import { Spinner, StatusBadge } from './primitives'
 
 type Counts = { all: number; open: number; ready: number; ready_for_testing: number; done: number; rejected: number }
@@ -15,6 +17,10 @@ const FILTER_LABELS: Record<StatusFilter, string> = {
   ready_for_testing: 'Testing',
   done: 'Done',
 }
+const FILTERS: StatusFilter[] = ['all', 'open', 'ready', 'ready_for_testing', 'done']
+// Where an empty filter points, by what needs a person first (not by size): testing, then
+// the agent queue, then untriaged, then done.
+const REDIRECT_ORDER: Exclude<StatusFilter, 'all'>[] = ['ready_for_testing', 'ready', 'open', 'done']
 
 interface CommentListProps {
   personal?: false
@@ -28,219 +34,187 @@ interface CommentListProps {
   exitBulkMode: () => void
   bulkSelectedIds: Set<string>
   toggleSelectAllVisible: () => void
-  applyBulkAction: (action: 'ready' | 'done' | 'reject') => void
-  toggleBulkSelect: (id: string) => void
+  toggleBulkSelect: (id: string, range?: string[]) => void
   commentsLoading: boolean
   commentsError: string | null
   selectedCommentId: string
   setSelectedCommentId: (id: string) => void
 }
 
-type PersonalListProps = Pick<CommentListProps, 'filteredComments' | 'counts' | 'commentsLoading' | 'commentsError' | 'selectedCommentId' | 'setSelectedCommentId'> & { personal: true; footer?: ReactNode }
+type PersonalBulkControls = {
+  bulkMode: boolean
+  enterBulkMode: () => void
+  exitBulkMode: () => void
+  selectedCount: number
+  isSelected: (id: string) => boolean
+  toggleBulkSelect: (id: string, range?: string[]) => void
+  toggleSelectAllVisible: () => void
+  allVisibleSelected: boolean
+  allMatchingSelected: boolean
+  canSelectAllMatching: boolean
+  selectAllMatching: () => void
+  clearSelection: () => void
+}
+
+type PersonalListProps = Pick<CommentListProps, 'filteredComments' | 'counts' | 'commentsLoading' | 'commentsError' | 'selectedCommentId' | 'setSelectedCommentId'> & {
+  personal: true
+  footer?: ReactNode
+  bulkControls?: PersonalBulkControls
+}
 const EMPTY_SELECTION = new Set<string>()
 
 export function CommentList(props: CommentListProps | PersonalListProps) {
   const { filteredComments, counts, commentsLoading, commentsError, selectedCommentId, setSelectedCommentId } = props
   const controls = props.personal || props.readOnly ? null : props
-  const bulkMode = controls?.bulkMode ?? false
+  const personalBulk = props.personal ? props.bulkControls : null
+  const bulkMode = controls?.bulkMode ?? personalBulk?.bulkMode ?? false
   const bulkSelectedIds = controls?.bulkSelectedIds ?? EMPTY_SELECTION
+  const selectionAnchor = useRef<string | null>(null)
+  const listId = useId()
+  function selectItem(id: string, extend: boolean, toggle: (id: string, range?: string[]) => void) {
+    const start = filteredComments.findIndex(c => c.id === selectionAnchor.current)
+    const end = filteredComments.findIndex(c => c.id === id)
+    const range = extend && start >= 0
+      ? filteredComments.slice(Math.min(start, end), Math.max(start, end) + 1).map(c => c.id)
+      : undefined
+    selectionAnchor.current = id
+    toggle(id, range)
+  }
+  const filter = controls?.statusFilter ?? 'all'
+  // Where the work is when the current filter is empty, so the empty state can point at it.
+  // Rejected feedback has no tab of its own, so it can only be reached through All.
+  const nextWork = REDIRECT_ORDER.find((f) => f !== filter && counts[f] > 0)
+    ?? (filter !== 'all' && counts.all > 0 ? 'all' : undefined)
   return (
-    <div className={cn('w-full md:w-[400px] shrink-0 flex flex-col border-r border-border bg-card', props.personal && 'h-[38vh] md:h-auto')}>
-      <div className="px-4 pt-4 pb-2.5 border-b border-border">
-        <div className="flex items-center justify-between mb-3">
-          <h2 className="text-base font-bold text-foreground tracking-tight">
-            {counts.all} {props.personal ? 'My Comments' : 'Feedback Items'}
+    <div className={cn('dashboard-comment-list w-full shrink-0 flex flex-col border-r border-sidebar-border bg-surface-1', props.personal && 'h-[38vh] md:h-auto')}>
+      <div className="flex flex-col gap-3 border-b border-sidebar-border px-4 pt-4 pb-3">
+        <div className="flex items-center justify-between">
+          <h2 className="text-[15px] font-semibold text-text-strong">
+            {props.personal ? 'Inbox' : 'Feedback'} <span className="font-mono text-xs font-normal text-text-subtle">{counts.all}</span>
           </h2>
-          {controls && <button
-            onClick={() => bulkMode ? controls.exitBulkMode() : controls.enterBulkMode()}
+          {(controls || personalBulk) && <button
+            type="button"
+            aria-pressed={bulkMode}
+            onClick={() => bulkMode
+              ? (controls?.exitBulkMode ?? personalBulk?.exitBulkMode)?.()
+              : (controls?.enterBulkMode ?? personalBulk?.enterBulkMode)?.()}
             className={cn(
-              'text-[11px] font-medium transition-colors flex items-center gap-1',
-              bulkMode ? 'text-foreground' : 'text-muted-foreground hover:text-foreground'
+              'flex items-center gap-1 text-xs font-medium transition-colors',
+              bulkMode ? 'text-text-strong' : 'text-text-subtle hover:text-text-strong'
             )}
           >
             <CheckboxIcon /> {bulkMode ? 'Cancel' : 'Select'}
           </button>}
         </div>
-        {controls && <div className="grid grid-cols-5 gap-1 pb-1">
-          {(['all', 'open', 'ready', 'ready_for_testing', 'done'] as StatusFilter[]).map((f) => {
-            const count = counts[f as keyof Counts] ?? 0
-            return (
-              <button
-                key={f}
-                onClick={() => controls.selectFilter(f)}
-                className={cn(
-                  'min-w-0 px-0.5 py-1 rounded-md text-[11px] font-semibold whitespace-nowrap transition-all',
-                  controls.statusFilter === f
-                    ? 'bg-primary text-primary-foreground'
-                    : 'text-muted-foreground hover:text-foreground hover:bg-accent'
-                )}
-              >
-                {FILTER_LABELS[f]}
-                <span className={cn(
-                  'ml-1 text-[10px] font-bold min-w-[18px] text-center py-0.5 px-0.5 rounded-full',
-                  controls.statusFilter === f
-                    ? 'bg-primary-foreground/20 text-primary-foreground'
-                    : 'bg-muted text-muted-foreground/60'
-                )}>{count}</span>
-              </button>
-            )
-          })}
-        </div>}
+        {controls && <FilterTabs
+          label="Status"
+          value={controls.statusFilter}
+          onChange={controls.selectFilter}
+          options={FILTERS.map((f) => ({ id: f, label: FILTER_LABELS[f], count: counts[f] }))}
+          controls={listId}
+        />}
       </div>
 
-      {controls && bulkMode && (
-        <div className="px-4 py-2.5 border-b border-border border-l-2 border-l-primary/40 bg-card flex items-center gap-2 whitespace-nowrap">
+      {(personalBulk || (bulkMode && controls)) && (
+        <div className="flex items-center justify-between border-b border-sidebar-border px-4 py-2.5 text-xs">
           <button
-            onClick={controls.toggleSelectAllVisible}
-            className="text-[11px] font-semibold text-muted-foreground hover:text-foreground transition-colors whitespace-nowrap"
+            type="button"
+            onClick={(controls ?? personalBulk)!.toggleSelectAllVisible}
+            className="font-medium text-text-subtle transition-colors hover:text-text-strong"
           >
-            {filteredComments.length > 0 && filteredComments.every((c) => bulkSelectedIds.has(c.id)) ? 'Deselect all' : 'Select all'}
+            {personalBulk
+              ? personalBulk.allVisibleSelected ? 'Deselect page' : 'Select page'
+              : filteredComments.length > 0 && filteredComments.every((c) => bulkSelectedIds.has(c.id)) ? 'Deselect all' : 'Select all'}
           </button>
-          <span className="text-[11px] text-muted-foreground whitespace-nowrap">
-            {bulkSelectedIds.size} selected
-          </span>
-          <div className="flex-1" />
-          <button
-            disabled={bulkSelectedIds.size === 0}
-            onClick={() => controls.applyBulkAction('ready')}
-            className="text-[11px] font-semibold px-2.5 py-1 rounded-md bg-status-accepted-bg text-status-accepted hover:bg-status-accepted hover:text-white transition-colors disabled:opacity-30 disabled:pointer-events-none whitespace-nowrap"
-          >
-            Ready
-          </button>
-          <button
-            disabled={bulkSelectedIds.size === 0}
-            onClick={() => controls.applyBulkAction('done')}
-            className="text-[11px] font-semibold px-2.5 py-1 rounded-md bg-status-done-bg text-status-done hover:bg-status-done hover:text-white transition-colors disabled:opacity-30 disabled:pointer-events-none whitespace-nowrap"
-          >
-            Done
-          </button>
-          <button
-            disabled={bulkSelectedIds.size === 0}
-            onClick={() => controls.applyBulkAction('reject')}
-            className="text-[11px] font-semibold px-2.5 py-1 rounded-md bg-status-rejected-bg text-status-rejected hover:bg-status-rejected hover:text-white transition-colors disabled:opacity-30 disabled:pointer-events-none whitespace-nowrap"
-          >
-            Reject
-          </button>
+          <span className="text-text-subtle">{personalBulk?.selectedCount ?? bulkSelectedIds.size} selected</span>
         </div>
       )}
 
-      <div className="flex-1 overflow-y-auto">
+      {personalBulk && (personalBulk.canSelectAllMatching || personalBulk.allMatchingSelected) && (
+        <div className="border-b border-sidebar-border bg-surface-2 px-4 py-2 text-center text-xs text-text-subtle" role="status">
+          {personalBulk.allMatchingSelected ? <>
+            All {counts.all} Inbox items are selected.{' '}
+            <button type="button" onClick={personalBulk.clearSelection} className="font-medium text-text-strong hover:underline">Clear selection</button>
+          </> : <button type="button" onClick={personalBulk.selectAllMatching} className="font-medium text-text-strong hover:underline">Select all {counts.all} in Inbox</button>}
+        </div>
+      )}
+
+      <div id={listId} className={cn('flex-1 overflow-y-auto', bulkMode && !props.personal && 'pb-24 dashboard-bulk-scroll')}>
         {commentsLoading ? (
-          <div className="flex flex-col items-center justify-center h-full text-center px-8 gap-3">
+          <div className="flex h-full flex-col items-center justify-center gap-3 px-8 text-center">
             <Spinner />
-            <p className="text-xs text-muted-foreground">Loading comments…</p>
+            <p className="text-xs text-text-subtle">Loading comments…</p>
           </div>
         ) : commentsError ? (
-          <div className="flex flex-col items-center justify-center h-full text-center px-8">
-            <p className="text-sm font-semibold text-status-rejected mb-1">Failed to load</p>
-            <p className="text-xs text-muted-foreground">{commentsError}</p>
-          </div>
+          <EmptyState icon={<MessageSquare />} title="Failed to load">{commentsError}</EmptyState>
         ) : filteredComments.length === 0 ? (
-          <div className="flex flex-col items-center justify-center h-full text-center px-8">
-            <div className="w-10 h-10 rounded-xl bg-muted flex items-center justify-center mb-3">
-              <ChatIcon className="text-muted-foreground" />
-            </div>
-            <p className="text-sm font-semibold text-foreground mb-1">No comments</p>
-            <p className="text-xs text-muted-foreground">{props.personal ? 'No extension comments yet.' : 'Nothing here yet for this filter.'}</p>
-          </div>
+          props.personal ? (
+            <EmptyState icon={<MessageSquare />} title="Your Inbox is empty">Comments you leave with the browser extension land here.</EmptyState>
+          ) : (
+            <EmptyState
+              icon={<MessageSquare />}
+              title={filter === 'all' ? 'No feedback yet' : `Nothing in ${FILTER_LABELS[filter]} yet`}
+              action={controls && nextWork && (
+                <button type="button" onClick={() => controls.selectFilter(nextWork)} className="inline-flex h-7 items-center rounded-md px-2.5 text-[13px] font-medium text-text-strong ring-1 ring-border hover:bg-surface-3">
+                  {nextWork === 'all' ? `Show all ${counts.all}` : `Show ${counts[nextWork]} in ${FILTER_LABELS[nextWork]}`}
+                </button>
+              )}
+            >
+              {nextWork === 'all' ? 'The rest of the feedback was rejected.' : nextWork ? 'The work is somewhere else right now.' : 'Share a review link and comments land here.'}
+            </EmptyState>
+          )
         ) : (
           <div className="animate-stagger">
-            {filteredComments.map((comment) => {
+            {filteredComments.map((comment, index) => {
               const isActive = comment.id === selectedCommentId
-              const isChecked = bulkSelectedIds.has(comment.id)
+              const isChecked = personalBulk?.isSelected(comment.id) ?? bulkSelectedIds.has(comment.id)
               const inactive = isInactive(comment)
-              const statusBar =
-                comment.implementationStatus === 'done' ? 'bg-status-done' :
-                comment.implementationStatus === 'ready_for_testing' ? 'bg-status-ready-for-testing' :
-                comment.reviewStatus === 'accepted' ? 'bg-status-accepted' :
-                comment.reviewStatus === 'rejected' ? 'bg-status-rejected' :
-                null
 
               return (
+                <div key={comment.id} className="relative flex items-start border-b border-sidebar-border">
+                  {(personalBulk || (bulkMode && controls)) && <input
+                    type="checkbox"
+                    aria-label={`Select feedback: ${comment.body}`}
+                    title="Shift-click to select a range"
+                    checked={isChecked}
+                    onChange={event => selectItem(comment.id, (event.nativeEvent as MouseEvent).shiftKey, (controls ?? personalBulk)!.toggleBulkSelect)}
+                    className="mt-4 ml-4 shrink-0 accent-foreground"
+                  />}
                 <button
-                  key={comment.id}
-                  onClick={() => controls && bulkMode ? controls.toggleBulkSelect(comment.id) : setSelectedCommentId(comment.id)}
+                  type="button"
+                  aria-pressed={bulkMode ? isChecked : isActive}
+                  onClick={() => bulkMode
+                    ? (controls?.toggleBulkSelect ?? personalBulk?.toggleBulkSelect)?.(comment.id)
+                    : setSelectedCommentId(comment.id)}
                   className={cn(
-                    'relative w-full text-left px-4 py-3 border-b border-border/50 border-l-[3px] card-hover',
-                    isActive && !bulkMode ? 'border-l-primary bg-white/[0.04] ring-1 ring-inset ring-border' : 'border-l-transparent',
-                    bulkMode && isChecked ? 'bg-primary/10' : !isActive && 'hover:bg-white/[0.02]',
-                    inactive && !isChecked && 'opacity-50'
+                    'flex w-full min-w-0 items-start gap-3 px-4 py-3 text-left transition-colors focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none focus-visible:ring-inset',
+                    bulkMode ? isChecked && 'bg-surface-4' : isActive && 'bg-surface-4 shadow-[inset_2px_0_0_var(--carrot)]',
+                    !(bulkMode ? isChecked : isActive) && 'hover:bg-surface-3',
                   )}
                 >
-                  <div className="flex items-center justify-between mb-1">
-                    <div className="flex items-center gap-2">
-                      {bulkMode ? (
-                        <div className={cn(
-                          'w-[18px] h-[18px] rounded shrink-0 flex items-center justify-center border-2 transition-colors',
-                          isChecked ? 'bg-primary border-primary' : 'border-muted-foreground/40'
-                        )}>
-                          {isChecked && (
-                            <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="white" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round">
-                              <polyline points="20 6 9 17 4 12" />
-                            </svg>
-                          )}
-                        </div>
-                      ) : (
-                        <div
-                          className="w-[18px] h-[18px] rounded-full shrink-0 flex items-center justify-center text-[8px] font-bold text-white"
-                          style={{ background: comment.authorColor }}
-                        >
-                          {comment.authorInitial}
-                        </div>
+                  <Initials name={comment.author} decorative />
+                  <span className="flex min-w-0 flex-1 flex-col gap-1">
+                    <span className="flex items-baseline gap-2">
+                      <span className="font-medium text-text-strong">{comment.author}</span>
+                      <span className="text-xs text-text-subtle">{timeAgo(comment.createdAt)}</span>
+                      {!props.personal && <StatusBadge comment={comment} className="ml-auto" />}
+                    </span>
+                    <span className={cn('line-clamp-2 break-words', inactive ? 'text-text-subtle' : 'text-text-body')}>{comment.body}</span>
+                    <span className="flex min-w-0 items-center gap-1.5 font-mono text-xs text-text-subtle">
+                      <Pin n={index + 1} className="size-4 text-[10px]" />
+                      {comment.claimedByAgentId && (
+                        <span className="inline-flex shrink-0 items-center gap-1 font-sans font-medium text-status-agent-fg">
+                          {/* The status chip already pulses for claimed work; the Inbox has no chip, so it pulses here. */}
+                          {props.personal && <span aria-hidden="true" className="size-1.5 animate-pulse rounded-full bg-agent-working motion-reduce:animate-none" />}
+                          {comment.claimedByAgentId}
+                        </span>
                       )}
-                      <span className="text-[13px] font-bold text-foreground">{comment.author}</span>
-                    </div>
-                    <span className="text-[10px] text-muted-foreground/60">{timeAgo(comment.createdAt)}</span>
-                  </div>
-
-                  <p className={cn(
-                    'text-[12px] leading-relaxed mb-2 line-clamp-2 pl-[26px]',
-                    inactive
-                      ? 'text-muted-foreground/50 line-through'
-                      : isActive && !bulkMode
-                        ? 'text-foreground/85'
-                        : 'text-muted-foreground'
-                  )}>
-                    {comment.body}
-                  </p>
-
-                  <div className="flex items-center gap-1.5 pl-[26px] flex-wrap">
-                    {!props.personal && <StatusBadge comment={comment} />}
-                    {!props.personal && (
-                      <span className={cn(
-                        'rounded px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-wide',
-                        comment.visibility === 'internal'
-                          ? 'bg-muted text-muted-foreground'
-                          : 'bg-primary/10 text-primary',
-                      )}>
-                        {comment.visibility ?? 'shared'}
-                      </span>
-                    )}
-                    {props.personal && <span className="text-[10px] text-muted-foreground truncate" title={comment.pageUrl ?? ''}>{comment.pageUrl}</span>}
-                    {comment.claimedByAgentId && (
-                      <span className="inline-flex items-center gap-1 text-[10px] font-semibold text-status-in-progress">
-                        <span className="w-1.5 h-1.5 rounded-full bg-status-in-progress animate-pulse-dot" />
-                        {comment.claimedByAgentId}
-                      </span>
-                    )}
-                    {comment.targetType === 'text_range' && comment.anchor ? (
-                      <span className="text-[10px] text-muted-foreground/60 italic ml-auto truncate max-w-[140px]">
-                        &ldquo;{comment.anchor.selectedText}&rdquo;
-                      </span>
-                    ) : (
-                      <span className="text-[10px] text-muted-foreground/40 font-mono ml-auto truncate max-w-[140px]">
-                        {comment.selector?.split(' > ').pop() || 'No page context'}
-                      </span>
-                    )}
-                  </div>
-
-                  {statusBar && (
-                    <span
-                      aria-hidden="true"
-                      className={cn('absolute top-2 bottom-2 right-0 w-[2px] rounded-l-sm', statusBar)}
-                    />
-                  )}
+                      {!props.personal && comment.visibility === 'internal' && <span className="shrink-0 font-sans">Internal ·</span>}
+                      <span className="truncate" title={location(comment, props.personal)}>{location(comment, props.personal)}</span>
+                    </span>
+                  </span>
                 </button>
+                </div>
               )
             })}
           </div>
@@ -249,6 +223,26 @@ export function CommentList(props: CommentListProps | PersonalListProps) {
       {props.personal && props.footer}
     </div>
   )
+}
+
+/**
+ * Where the comment sits: quoted text for text ranges, else the page and the element. The
+ * personal Inbox mixes sites, so it keeps the host; a project's list is one site, so it doesn't.
+ */
+function location(comment: Comment, withHost = false) {
+  if (comment.targetType === 'text_range' && comment.anchor) return `“${comment.anchor.selectedText}”`
+  const element = comment.selector?.split(' > ').pop()
+  const page = comment.pageUrl ? pagePath(comment.pageUrl, withHost) : null
+  return [page, element].filter(Boolean).join(' · ') || 'No page context'
+}
+
+function pagePath(url: string, withHost: boolean) {
+  try {
+    const { host, pathname } = new URL(url)
+    return withHost ? `${host}${pathname}` : pathname
+  } catch {
+    return url
+  }
 }
 
 export type { Counts }

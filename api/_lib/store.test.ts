@@ -1,6 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-vi.mock('./supabase.js', () => ({ getServiceSupabase: vi.fn() }))
+vi.mock('./supabase.js', async (importOriginal) => ({
+  ...await importOriginal<typeof import('./supabase.js')>(),
+  getServiceSupabase: vi.fn(),
+}))
 
 import { getServiceSupabase } from './supabase.js'
 import {
@@ -321,7 +324,7 @@ describe('membership helpers + claim', () => {
     vi.mocked(getServiceSupabase).mockReturnValue(membershipSupabase({
       memberSingle: { data: { role: 'admin', is_owner: true }, error: null },
     }) as never)
-    expect(await getProjectMember('u', 'p')).toEqual({ role: 'admin', isOwner: true })
+    expect(await getProjectMember('u', 'p')).toEqual({ role: 'admin', isOwner: true, feedbackAllowed: true })
     expect(await isProjectMember('u', 'p')).toBe(true)
 
     vi.mocked(getServiceSupabase).mockReturnValue(membershipSupabase({
@@ -786,6 +789,7 @@ type InviteMocks = {
   inviteRestoreRejection?: unknown
   memberInsertError?: { code?: string; message: string } | null
   memberSingle?: { data: { role: string; is_owner: boolean } | null; error: { message: string } | null }
+  acceptResult?: { data: unknown; error: { message: string } | null }
 }
 
 function inviteSupabase(m: InviteMocks = {}) {
@@ -817,6 +821,7 @@ function inviteSupabase(m: InviteMocks = {}) {
   return {
     inviteInsert,
     inviteDelete,
+    rpc: vi.fn(async () => m.acceptResult ?? { data: null, error: null }),
     from: vi.fn((table: string) => {
       if (table === 'project_invites') {
         return {
@@ -863,6 +868,11 @@ describe('invite helpers', () => {
       inviteInsertResult: { data: null, error: { code: '50000', message: 'boom' } },
     }) as never)
     await expect(createInvite({ projectKey: 'p', email: 'x@y.z', role: 'member', invitedBy: 'i' })).rejects.toThrow('boom')
+
+    vi.mocked(getServiceSupabase).mockReturnValue(inviteSupabase({
+      inviteInsertResult: { data: null, error: { code: 'P0001', message: 'agent_seat_limit_reached' } },
+    }) as never)
+    await expect(createInvite({ projectKey: 'p', email: 'x@y.z', role: 'member', invitedBy: 'i' })).rejects.toThrow('agent_seat_limit_reached')
   })
 
   it('listInvitesForEmail: success / null fallback / error', async () => {
@@ -883,40 +893,16 @@ describe('invite helpers', () => {
     await expect(listInvitesForEmail('x@y.z')).rejects.toThrow('boom')
   })
 
-  it('acceptInvite: not_found / happy / membership 23505 tolerated / other error', async () => {
-    vi.mocked(getServiceSupabase).mockReturnValue(inviteSupabase({
-      inviteSingle: { data: null, error: null },
-      memberSingle: { data: { role: 'guest', is_owner: false }, error: null },
-    }) as never)
-    await expect(acceptInvite('u', 'x@y.z', 'p')).resolves.toBeNull()
-
-    vi.mocked(getServiceSupabase).mockReturnValue(inviteSupabase({ inviteSingle: { data: null, error: null } }) as never)
-    await expect(acceptInvite('u', 'x@y.z', 'p')).rejects.toThrow('not_found')
-
-    vi.mocked(getServiceSupabase).mockReturnValue(inviteSupabase({
-      inviteSingle: { data: null, error: null },
-      memberSingle: { data: { role: 'member', is_owner: false }, error: null },
-    }) as never)
-    await expect(acceptInvite('u', 'x@y.z', 'p')).resolves.toBeNull()
-
-    vi.mocked(getServiceSupabase).mockReturnValue(inviteSupabase({ inviteSingle: { data: INVITE, error: null } }) as never)
-    expect(await acceptInvite('u', 'x@y.z', 'p')).toBe('inviter-1')
-
-    vi.mocked(getServiceSupabase).mockReturnValue(inviteSupabase({
-      inviteSingle: { data: INVITE, error: null },
-      memberInsertError: { code: '23505', message: 'dup' },
-    }) as never)
-    expect(await acceptInvite('u', 'x@y.z', 'p')).toBe('inviter-1')
-
-    const failed = inviteSupabase({
-      inviteSingle: { data: INVITE, error: null },
-      memberInsertError: { code: '50000', message: 'boom' },
+  it('acceptInvite delegates the atomic seat conversion and normalizes results', async () => {
+    const client = inviteSupabase({ acceptResult: { data: 'inviter-1', error: null } })
+    vi.mocked(getServiceSupabase).mockReturnValue(client as never)
+    await expect(acceptInvite('u', ' X@Y.Z ', 'p')).resolves.toBe('inviter-1')
+    expect(client.rpc).toHaveBeenCalledWith('accept_project_invite_with_seat', {
+      p_user: 'u', p_email: 'x@y.z', p_project: 'p',
     })
-    vi.mocked(getServiceSupabase).mockReturnValue(failed as never)
-    await expect(acceptInvite('u', 'x@y.z', 'p')).rejects.toThrow('boom')
-    expect(failed.inviteInsert).toHaveBeenCalledWith([{
-      project_key: 'p', email: 'x@y.z', role: 'member', invited_by: 'inviter-1', created_at: 't',
-    }])
+
+    vi.mocked(getServiceSupabase).mockReturnValue(inviteSupabase({ acceptResult: { data: null, error: null } }) as never)
+    await expect(acceptInvite('u', 'x@y.z', 'p')).resolves.toBeNull()
   })
 
   it('declineInvite: not_found / happy', async () => {
@@ -927,55 +913,49 @@ describe('invite helpers', () => {
     expect(await declineInvite('x@y.z', 'p')).toBe('inviter-1')
   })
 
-  it('claim errors and failed invite restoration bubble through accept', async () => {
-    vi.mocked(getServiceSupabase).mockReturnValue(inviteSupabase({
-      inviteSingle: { data: null, error: null },
-      inviteDeleteError: { message: 'claim boom' },
-    }) as never)
-    await expect(acceptInvite('u', 'x@y.z', 'p')).rejects.toThrow('claim boom')
-
-    vi.mocked(getServiceSupabase).mockReturnValue(inviteSupabase({
-      inviteSingle: { data: INVITE, error: null },
-      memberInsertError: { code: '50000', message: 'member boom' },
-      inviteRestoreError: { code: '50000', message: 'restore boom' },
-    }) as never)
-    await expect(acceptInvite('u', 'x@y.z', 'p')).rejects.toThrow('member boom; invite restore failed: Error: restore boom')
-
-    vi.mocked(getServiceSupabase).mockReturnValue(inviteSupabase({
-      inviteSingle: { data: INVITE, error: null },
-      memberInsertError: { code: '50000', message: 'member boom' },
-      inviteRestoreError: { code: '23505', message: 'restored concurrently' },
-    }) as never)
-    await expect(acceptInvite('u', 'x@y.z', 'p')).rejects.toThrow('member boom')
-
-    vi.mocked(getServiceSupabase).mockReturnValue(inviteSupabase({
-      inviteSingle: { data: INVITE, error: null },
-      memberInsertError: { code: '50000', message: 'member boom' },
-      inviteRestoreRejection: 'restore unavailable',
-    }) as never)
-    await expect(acceptInvite('u', 'x@y.z', 'p')).rejects.toThrow('member boom; invite restore failed: restore unavailable')
+  it.each([
+    ['database says not_found', 'not_found detail', 'not_found'],
+    ['database denies the sixth seat', 'agent_seat_limit_reached detail', 'agent_seat_limit_reached'],
+    ['unknown database error', 'boom', 'boom'],
+  ])('acceptInvite maps %s', async (_label, message, expected) => {
+    vi.mocked(getServiceSupabase).mockReturnValue(inviteSupabase({ acceptResult: { data: null, error: { message } } }) as never)
+    await expect(acceptInvite('u', 'x@y.z', 'p')).rejects.toThrow(expected)
   })
 })
 
 describe('findUserIdByEmail', () => {
   const origFetch = globalThis.fetch
-  const origUrl = process.env.SUPABASE_URL
-  const origKey = process.env.SUPABASE_SERVICE_ROLE_KEY
 
   beforeEach(() => {
-    process.env.SUPABASE_URL = 'https://supa.example'
-    process.env.SUPABASE_SERVICE_ROLE_KEY = 'svc-key'
+    vi.stubEnv('SUPABASE_URL', 'https://supa.example')
+    vi.stubEnv('SUPABASE_SECRET_KEY', 'sb_secret_test')
+    vi.stubEnv('SUPABASE_SERVICE_ROLE_KEY', '')
   })
 
   afterEach(() => {
+    vi.unstubAllEnvs()
     globalThis.fetch = origFetch
-    process.env.SUPABASE_URL = origUrl
-    process.env.SUPABASE_SERVICE_ROLE_KEY = origKey
   })
 
-  it('returns null when service role key is missing', async () => {
-    delete process.env.SUPABASE_SERVICE_ROLE_KEY
+  it('returns null when secret key is missing', async () => {
+    delete process.env.SUPABASE_SECRET_KEY
+    vi.stubEnv('SUPABASE_SERVICE_ROLE_KEY', '')
     expect(await findUserIdByEmail('x@y.z')).toBeNull()
+  })
+
+  it('accepts the legacy service-role variable during cutover', async () => {
+    delete process.env.SUPABASE_SECRET_KEY
+    vi.stubEnv('SUPABASE_SERVICE_ROLE_KEY', '')
+    process.env.SUPABASE_SECRET_KEY = ''
+    process.env.SUPABASE_SERVICE_ROLE_KEY = 'header.payload.signature'
+    globalThis.fetch = vi.fn(async () => new Response(JSON.stringify({
+      users: [{ id: 'u-legacy', email: 'x@y.z' }],
+    }), { status: 200 })) as never
+
+    expect(await findUserIdByEmail('x@y.z')).toBe('u-legacy')
+    expect(fetch).toHaveBeenCalledWith(expect.any(String), { headers: {
+      apikey: 'header.payload.signature', Authorization: 'Bearer header.payload.signature',
+    } })
   })
 
   it('returns null when SUPABASE_URL is missing', async () => {
@@ -989,10 +969,15 @@ describe('findUserIdByEmail', () => {
   })
 
   it('returns the matching user id when found', async () => {
-    globalThis.fetch = vi.fn(async () => new Response(JSON.stringify({
+    const fetchMock = vi.fn(async () => new Response(JSON.stringify({
       users: [{ id: 'u-1', email: 'X@Y.Z' }],
     }), { status: 200, headers: { 'content-type': 'application/json' } })) as never
+    globalThis.fetch = fetchMock
     expect(await findUserIdByEmail('x@y.z')).toBe('u-1')
+    expect(fetchMock).toHaveBeenCalledWith(
+      'https://supa.example/auth/v1/admin/users?email=x%40y.z',
+      { headers: { apikey: 'sb_secret_test' } },
+    )
   })
 
   it('returns null when fetch throws', async () => {
@@ -1091,6 +1076,7 @@ describe('comment functions', () => {
 
     const created = await createPublicComment({
       projectKey: 'pk',
+      userId: 'signed-in-user',
       pageUrl: 'https://example.com/pricing',
       x: 10,
       y: 20,
@@ -1106,6 +1092,7 @@ describe('comment functions', () => {
       selectedText: 'términos y condiciones',
     })
     expect((inserts[0] as Record<string, unknown>).visibility).toBe('shared')
+    expect((inserts[0] as Record<string, unknown>).created_by_user_id).toBe('signed-in-user')
     expect(selects[0]).toContain('target_type, anchor')
     expect(created.targetType).toBe('text_range')
     expect(created.anchor).toEqual({ kind: 'text_range', selectedText: 'términos y condiciones' })
@@ -1240,6 +1227,7 @@ describe('comment functions', () => {
 
     await expect(applyAgentFeedbackOperation({
       shareId: 'share-1',
+      tokenHash: 'hash',
       commentId: 'comment-1',
       agentId: 'agent-1',
       idempotencyKey: 'key-1',
@@ -1256,6 +1244,7 @@ describe('comment functions', () => {
 
     await expect(applyAgentFeedbackOperation({
       shareId: 'share-1',
+      tokenHash: 'hash',
       commentId: 'comment-1',
       agentId: 'agent-1',
       idempotencyKey: 'key-2',
@@ -1269,6 +1258,7 @@ describe('comment functions', () => {
 
     await expect(applyAgentFeedbackOperation({
       shareId: 'share-1',
+      tokenHash: 'hash',
       commentId: 'comment-1',
       agentId: 'agent-1',
       idempotencyKey: 'key-3',
@@ -1302,9 +1292,49 @@ describe('comment functions', () => {
       projectId: 'pk',
       scopeType: 'selection',
       scopePageUrl: null,
-    })
+    },'hash')
 
     expect(selects[0]).toContain('target_type, anchor')
     expect(comments[0].anchor).toEqual({ kind: 'text_range', selectedText: 'términos y condiciones' })
   })
+})
+
+it('authorizes the acting user inside the project feedback read RPC', async () => {
+  const rpc = vi.fn(() => { const q: any = { select: () => q, eq: () => q, order: async () => ({ data: [], error: null }) }; return q })
+  vi.mocked(getServiceSupabase).mockReturnValue({ rpc } as never)
+  expect(await listProjectComments('pk', { actorUserId: 'u' })).toEqual([])
+  expect(rpc).toHaveBeenCalledWith('read_project_feedback', { p_project: 'pk', p_actor: 'u' })
+})
+it('fails a share read on an atomic access rejection and handles missing rows', async () => {
+  const share = { id: 's', projectId: 'p', scopeType: 'project' as const, scopePageUrl: null }
+  for (const result of [{ data: null, error: { message: 'share_unavailable' } }, { data: null, error: null }]) {
+    vi.mocked(getServiceSupabase).mockReturnValue({ rpc: () => ({ select: () => ({ order: async () => result }) }) } as never)
+    if (result.error) await expect(listCommentsForShare(share,'hash')).rejects.toThrow('share_unavailable')
+    else expect(await listCommentsForShare(share,'hash')).toEqual([])
+  }
+})
+
+it('paginates project memberships before fetching projects and forwards exact name filters', async () => {
+  const calls: unknown[] = []
+  const result = { data: [], error: null }
+  const query: Record<string, unknown> = { then: (done: (value: unknown) => void) => done(result) }
+  for (const method of ['select', 'eq', 'gt', 'order', 'limit']) query[method] = (...args: unknown[]) => { calls.push([method, ...args]); return query }
+  vi.mocked(getServiceSupabase).mockReturnValue({ from: () => query } as never)
+  expect(await listProjectsForUser('user', { after: 'a', name: 'Acme', limit: 21 })).toEqual([])
+  expect(calls).toContainEqual(['gt', 'project_key', 'a'])
+  expect(calls).toContainEqual(['eq', 'projects.name', 'Acme'])
+  expect(calls).toContainEqual(['limit', 21])
+})
+it('applies feedback keyset pagination and explicit selection at the database boundary', async () => {
+  const calls: unknown[] = []
+  const query: Record<string, unknown> = { then: (done: (value: unknown) => void) => done({ data: [], error: null }) }
+  for (const method of ['select', 'eq', 'in', 'or', 'order', 'limit']) query[method] = (...args: unknown[]) => { calls.push([method, ...args]); return query }
+  vi.mocked(getServiceSupabase).mockReturnValue({ rpc: () => query } as never)
+  expect(await listProjectComments('project', { actorUserId: 'user', readyForAgent: true, ids: ['id'], cursor: { createdAt: '2026-01-01T00:00:00Z', id: 'id' }, limit: 21 })).toEqual([])
+  expect(calls).toContainEqual(['eq', 'status', 'approved'])
+  expect(calls).toContainEqual(['or', 'implementation_status.is.null,implementation_status.not.in.(ready_for_testing,done)'])
+  expect(calls).toContainEqual(['in', 'id', ['id']])
+  expect(calls).toContainEqual(['or', 'created_at.lt.2026-01-01T00:00:00Z,and(created_at.eq.2026-01-01T00:00:00Z,id.lt.id)'])
+  expect(calls).toContainEqual(['order', 'id', { ascending: false }])
+  expect(calls).toContainEqual(['limit', 21])
 })
