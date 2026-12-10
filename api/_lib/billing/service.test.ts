@@ -1,10 +1,12 @@
 import Stripe from 'stripe'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 vi.mock('./config.js', () => ({ billingConfig: vi.fn(), stripeClient: vi.fn() }))
+vi.mock('./entitlements.js', () => ({ ownerEntitlements: vi.fn() }))
 vi.mock('./store.js', () => ({ getAccount: vi.fn(), accountForCustomer: vi.fn(), recordEvent: vi.fn(), withAccount: vi.fn() }))
 import { billingConfig, stripeClient } from './config.js'
 import { accountForCustomer, getAccount, recordEvent, withAccount, type BillingAccount } from './store.js'
-import { billingSummary, checkout, portal, processBillingEvent } from './service.js'
+import { billingSummary, checkout, planRequired, portal, processBillingEvent, trialAvailable } from './service.js'
+import { ownerEntitlements } from './entitlements.js'
 const user = { userId: 'user-a', email: 'a@example.com' }
 const save = vi.fn()
 const sdk = { prices: { retrieve: vi.fn() }, customers: { create: vi.fn() }, subscriptions: { list: vi.fn() }, checkout: { sessions: { list: vi.fn(), create: vi.fn(), retrieve: vi.fn(), expire: vi.fn() } }, billingPortal: { configurations: { retrieve: vi.fn() }, sessions: { create: vi.fn() } } }
@@ -335,13 +337,13 @@ it('preserves the same attempt when delayed first creation is below Stripe minim
 })
 it('prevents charging legacy users for included Pro and allows a Studio upgrade',async()=>{
  vi.stubEnv('CRRT_DEPLOYMENT_MODE','cloud');vi.stubEnv('STRIPE_PRO_PRICE_ID','price_pro');vi.stubEnv('STRIPE_STUDIO_PRICE_ID','price_studio')
- account.is_legacy=true
+ account.included_pro='early_access'
  sdk.prices.retrieve.mockImplementation(async id=>({active:true,currency:'usd',unit_amount:id==='price_studio'?5400:1800,recurring:{interval:'month',interval_count:1},tax_behavior:'exclusive'}))
- await expect(checkout(user,'pro')).rejects.toThrow('included for legacy users')
+ await expect(checkout(user,'pro')).rejects.toThrow('already included with your account')
  expect(sdk.customers.create).not.toHaveBeenCalled();expect(sdk.checkout.sessions.create).not.toHaveBeenCalled()
  await checkout(user,'studio')
  expect(sdk.checkout.sessions.create.mock.lastCall![0].line_items).toEqual([{price:'price_studio',quantity:1}])
- expect(save.mock.calls.every(([values])=>!Object.prototype.hasOwnProperty.call(values,'is_legacy'))).toBe(true)
+ expect(save.mock.calls.every(([values])=>!Object.prototype.hasOwnProperty.call(values,'included_pro'))).toBe(true)
 })
 
 const legacyPortalSettings = {
@@ -352,7 +354,7 @@ function legacyPortalSetup() {
  vi.stubEnv('CRRT_DEPLOYMENT_MODE','cloud')
  vi.stubEnv('STRIPE_PRO_PRICE_ID','price_pro');vi.stubEnv('STRIPE_STUDIO_PRICE_ID','price_studio')
  vi.stubEnv('STRIPE_LEGACY_PORTAL_CONFIGURATION_ID','bpc_legacy')
- account.is_legacy=true;account.customer_id='cus'
+ account.included_pro='early_access';account.customer_id='cus'
  sdk.prices.retrieve.mockImplementation(async id=>({active:true,currency:'usd',unit_amount:id==='price_studio'?5400:1800,recurring:{interval:'month',interval_count:1},tax_behavior:'exclusive'}))
  sdk.billingPortal.configurations.retrieve.mockResolvedValue(legacyPortalSettings)
 }
@@ -394,7 +396,7 @@ it.each([
  expect(sdk.billingPortal.sessions.create).not.toHaveBeenCalled()
 })
 it('preserves the default portal for nonlegacy Cloud customers',async()=>{
- legacyPortalSetup();account.is_legacy=false
+ legacyPortalSetup();account.included_pro=null
  await portal(user.userId)
  expect(sdk.billingPortal.configurations.retrieve).not.toHaveBeenCalled()
  expect(sdk.billingPortal.sessions.create).toHaveBeenCalledWith({customer:'cus',return_url:'https://preview.example/dashboard/'})
@@ -476,4 +478,32 @@ it('returns the same safe defaults before a Cloud billing account exists', async
   const summary = await billingSummary(user.userId)
   expect(summary).toMatchObject({ billingCycle: 'monthly', canManage: false })
   expect(summary).not.toHaveProperty('checkoutPlan')
+})
+
+it('offers the trial only to Cloud accounts that can still start one', async () => {
+  expect(await trialAvailable(user.userId)).toBe(false)
+  vi.stubEnv('CRRT_DEPLOYMENT_MODE', 'cloud')
+  vi.mocked(getAccount).mockResolvedValueOnce(null)
+  expect(await trialAvailable(user.userId)).toBe(true)
+  for (const [values, expected] of [
+    [{}, true], [{ subscription_status: 'canceled' }, true], [{ subscription_status: 'incomplete_expired' }, true],
+    [{ trial_used: true }, false], [{ included_pro: 'early_access' }, false], [{ subscription_status: 'active' }, false], [{ subscription_status: 'trialing' }, false],
+  ] as const) {
+    vi.mocked(getAccount).mockResolvedValueOnce({ ...account, ...values })
+    expect(await trialAvailable(user.userId)).toBe(expected)
+  }
+  vi.mocked(getAccount).mockRejectedValueOnce(new Error('db down'))
+  expect(await trialAvailable(user.userId)).toBe(false)
+  vi.unstubAllEnvs()
+})
+
+it('requires a plan only when Cloud would refuse the owner\'s writes', async () => {
+  expect(await planRequired(user.userId)).toBe(false)
+  vi.stubEnv('CRRT_DEPLOYMENT_MODE', 'cloud')
+  vi.mocked(ownerEntitlements).mockResolvedValueOnce({ canWrite: false } as never)
+  expect(await planRequired(user.userId)).toBe(true)
+  vi.mocked(ownerEntitlements).mockResolvedValueOnce({ canWrite: true } as never)
+  expect(await planRequired(user.userId)).toBe(false)
+  vi.mocked(ownerEntitlements).mockRejectedValueOnce(new Error('rpc down'))
+  expect(await planRequired(user.userId)).toBe(false)
 })

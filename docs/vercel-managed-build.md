@@ -5,11 +5,18 @@ Build Output API v3 output in `.vercel/output`. Automatic API discovery previous
 also compiled every `api/**/*.ts` route, producing 92 functions: 86 per-route API
 functions plus the six functions from our custom packager.
 
-`vercel.json` now selects one explicit `@vercel/static-build@26.0.1` builder for
+`vercel.json` now selects one explicit `@vercel/static-build` builder for
 `package.json`. This is Vercel's legacy `builds` configuration: it is deliberate
 here because it disables default API discovery while retaining Vercel-managed
-builds and variables. The static builder calls the `vercel-build` package script
-and recognizes the generated Build Output API output. The package script uses
+builds and variables. The builder is deliberately unversioned. Each static-build
+release requires one exact `@vercel/build-utils` peer, and Vercel upgrades that
+package in its builder environment on its own schedule. Exact pins (`26.0.1`
+through `31.0.0`) each failed npm peer resolution with `ERESOLVE` once Vercel
+upgraded, before the application build could start. Without a version, Vercel
+resolves the builder that matches its current environment. Do not pin it again.
+
+The static builder calls the `vercel-build` package script and recognizes the
+generated Build Output API output. The package script uses
 the installed Bun binary to run `deploy-build`, avoiding a nested Bun download
 through `npx`/`bun x`. The managed builder selects Bun from the lockfile.
 

@@ -1,3 +1,4 @@
+import posthog from '../posthog'
 import { useKeyboardShortcuts } from '../../src/lib/useKeyboardShortcuts'
 import { useFeedbackMutationError } from './hooks/useFeedbackMutationError'
 import { WidgetAuthPage } from './components/WidgetAuthPage'
@@ -8,28 +9,31 @@ import { InboxMoveUndo } from './components/InboxMoveUndo'
 import type { InboxUndoItem } from './api'
 import { acceptInvite as apiAcceptInvite, beginBillingCheckout, createShare, getPrompt, updateCommentVisibility as apiUpdateVisibility, updateImplementationStatus as apiUpdateImpl, updateReviewStatus as apiUpdateReview } from './api'
 import { useProjects } from './hooks/useProjects'
+import { useStorybookConnected } from './hooks/useStorybookConnected'
 import { useComments } from './hooks/useComments'
 import { useAgentSession } from './hooks/useAgentSession'
 import { useAuth } from './hooks/useAuth'
 import { useSuperAdmin } from './hooks/useSuperAdmin'
 import { getDisplayStatus, isInactive, mapServerComment } from './lib/comment'
 import { applyDashboardTheme, getDashboardTheme } from './lib/theme'
-import { relPath } from './lib/routes'
+import { relPath, route } from './lib/routes'
 import { billingPlanSelection } from './lib/access-review-link'
 import { AGENTS, type Comment, type ImplStatus, type ReviewStatus, type StatusFilter } from './lib/types'
 import { BillingPage } from './components/BillingPage'
 import { UserMenu } from './components/UserMenu'
-import { Header } from './components/Header'
+import { TrialOffer } from './components/TrialOffer'
+import { useProjectGate } from './hooks/useProjectGate'
+import { DashboardShell } from './components/DashboardShell'
 import { CommentList } from './components/CommentList'
 import { CommentDetail } from './components/CommentDetail'
-import { AgentSidebar } from './components/AgentSidebar'
+import { NextStepsPage } from './components/NextStepsPage'
+import { AgentRunsPage } from './components/AgentRunsPage'
 import { AgentLauncher } from './components/AgentLauncher'
 import { StatusBar } from './components/StatusBar'
 import { CommandPalette } from './components/CommandPalette'
 import { LoginPage } from './components/LoginPage'
 import { ResetPasswordPage } from './components/ResetPasswordPage'
-import { WelcomeScreen } from './components/WelcomeScreen'
-import { AddProjectPopover } from './components/AddProjectPopover'
+import { NewProjectPage } from './components/NewProjectPage'
 import { ProjectSettings } from './components/ProjectSettings'
 import { SuperAdminPanel } from './components/SuperAdminPanel'
 import { ExtensionCommentsPage } from './components/ExtensionCommentsPage'
@@ -38,27 +42,20 @@ import { Spinner } from './components/primitives'
 import { ProductAuditPage } from './components/ProductAuditPage'
 import { McpAuthPage } from './components/McpAuthPage'
 import { ExtensionAuthPage } from './components/ExtensionAuthPage'
+import { RecordingSharePage } from './components/RecordingSharePage'
+import { RecordingsPage } from './components/RecordingsPage'
+import { BrainPage } from './components/BrainPage'
+import { DocumentUnlockPage } from './documents/DocumentUnlockPage'
+import { documentRoute } from './documents/DocumentRoute'
+import { DocumentRecoveryProvider } from './documents/DocumentRecovery'
+import { DocumentsPage } from './documents/DocumentsPage'
 
 const API_BASE = import.meta.env.VITE_API_BASE || 'https://crrt.ai/api'
-const ONBOARDED_KEY = 'crrt:dashboard:onboarded'
-
-function isOnboarded() {
-  try {
-    return window.localStorage.getItem(ONBOARDED_KEY) === '1'
-  } catch {
-    return true
-  }
-}
-
-function markOnboarded() {
-  try {
-    window.localStorage.setItem(ONBOARDED_KEY, '1')
-  } catch {
-    /* localStorage unavailable */
-  }
-}
-
 export function App() {
+  return <DocumentRecoveryProvider><AppRoutes /></DocumentRecoveryProvider>
+}
+
+function AppRoutes() {
   const { session, user, loading: authLoading, signOut } = useAuth()
   const [pathname, setPathname] = useState(typeof window === 'undefined' ? '/' : relPath(window.location.pathname))
 
@@ -77,6 +74,10 @@ export function App() {
   // Recovery can fail while another session is still signed in. Let the user
   // request a fresh link without being routed into the dashboard.
   if (pathname === '/forgot-password') return <LoginPage />
+  const sharedDocument = documentRoute(pathname, API_BASE, session?.access_token ?? null, user?.id ?? null, user?.email ?? '')
+  if (sharedDocument) return sharedDocument
+
+  if (pathname === '/recording' && !window.location.search) return <RecordingSharePage apiBase={API_BASE} />
 
   if (authLoading) {
     return (
@@ -86,6 +87,8 @@ export function App() {
     )
   }
 
+  if (pathname === '/document-unlock') return <DocumentUnlockPage apiBase={API_BASE} accessToken={session?.access_token ?? null} />
+
   if (pathname === '/mcp-auth') return <McpAuthPage apiBase={API_BASE} accessToken={session?.access_token ?? null} />
 
   if (pathname === '/widget-auth') return <WidgetAuthPage apiBase={API_BASE} accessToken={session?.access_token ?? null} />
@@ -94,7 +97,18 @@ export function App() {
     return <ExtensionAuthPage apiBase={API_BASE} accessToken={session?.access_token ?? null} />
   }
 
-  if (!session || !user) return <LoginPage />
+  if (!session || !user) {
+    if (pathname === '/billing') {
+      // AppSumo buyers land here from /appsumo; return them to the redeem field.
+      const search = new URLSearchParams(window.location.search)
+      const initialMode = search.get('auth') === 'signup' ? 'signup' : undefined
+      search.delete('auth')
+      const query = search.toString()
+      return <LoginPage initialMode={initialMode} continuationPath={route('/billing') + (query ? `?${query}` : '')} />
+    }
+    return <LoginPage continuationPath={pathname === '/documents' ? route('/documents') + window.location.search : undefined} />
+  }
+  if (pathname === '/documents') return <DocumentsPage key={user.id} userId={user.id} apiBase={API_BASE} session={session.access_token} author={user.email ?? 'Project member'} />
 
   const checkoutState = new URLSearchParams(window.location.search).get('billingState') ?? undefined
   const initialPlan = billingPlanSelection(window.location.search)
@@ -115,10 +129,25 @@ function AuthenticatedApp({ accessToken, user, onSignOut }: { accessToken: strin
   }, [refreshProjects])
   const { superadmin } = useSuperAdmin(API_BASE, accessToken)
   const [selectedProject, setSelectedProject] = useState<string>('')
-  const [view, setView] = useState<'feedback' | 'settings' | 'super-admin' | 'extension-comments'>(() =>
-    new URLSearchParams(window.location.search).get('view') === 'extension-comments' ? 'extension-comments' : 'feedback',
-  )
+  const [view, setView] = useState<'feedback' | 'settings' | 'super-admin' | 'extension-comments' | 'recordings' | 'recording' | 'brain' | 'next-steps' | 'agent-runs'>(() => {
+    if (relPath(window.location.pathname) === '/recording') return 'recording'
+    const requested = new URLSearchParams(window.location.search).get('view')
+    return requested === 'extension-comments' || requested === 'recordings' ? requested : 'feedback'
+  })
+  useEffect(() => {
+    if (view === 'recording' || relPath(window.location.pathname) !== '/recording') return
+    const query = view === 'recordings' ? '?view=recordings' : view === 'extension-comments' ? '?view=extension-comments' : ''
+    window.history.replaceState(null, '', `${route('/')}${query}`)
+    window.dispatchEvent(new PopStateEvent('popstate'))
+  }, [view])
+  // Set only when Settings is opened from the checklist's "Connect Storybook" step.
+  const [connectStorybook, setConnectStorybook] = useState(false)
+  const openStorybookSetup = useCallback(() => {
+    setConnectStorybook(true)
+    setView('settings')
+  }, [])
   const openAccessReview = useCallback((project: string) => {
+    setConnectStorybook(false)
     setSelectedProject(project)
     setView('settings')
   }, [])
@@ -128,7 +157,7 @@ function AuthenticatedApp({ accessToken, user, onSignOut }: { accessToken: strin
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('open')
   const [selectedCommentId, setSelectedCommentId] = useState<string>('')
   const [pendingCommentSelection, setPendingCommentSelection] = useState<{ projectKey: string; commentId: string } | null>(null)
-  const { comments: serverComments, commentsProjectId, loading: commentsLoading, error: commentsError, refresh: refreshComments } = useComments(API_BASE, accessToken, selectedProject || null)
+  const { comments: serverComments, commentsProjectId, loading: commentsLoading, error: commentsError, refresh: refreshComments, refreshInBackground: refreshCommentsInBackground } = useComments(API_BASE, accessToken, selectedProject || null)
   const [comments, setComments] = useState<Comment[]>([])
   const feedbackScopeKey = JSON.stringify([accessToken, selectedProject, view])
   const feedbackWrites = useRef({ key: feedbackScopeKey, version: 0, pending: new Set<Promise<unknown>>() })
@@ -159,9 +188,22 @@ function AuthenticatedApp({ accessToken, user, onSignOut }: { accessToken: strin
     }
   }, [refreshComments])
   const reviewRequests = useRef(new Map<string, symbol>())
-  const [sidebarOpen, setSidebarOpen] = useState(false)
   const [cmdOpen, setCmdOpen] = useState(false)
   const [addProjectOpen, setAddProjectOpen] = useState(false)
+  // Bumped on every New project click so the page starts blank again.
+  const [newProjectRun, setNewProjectRun] = useState(0)
+  const projectGate = useProjectGate(API_BASE, user.id, accessToken)
+  // Without a plan, project creation would fail; send owners to Billing instead.
+  const openNewProject = () => {
+    if (projectGate.planRequired) {
+      window.location.assign(route('/billing'))
+      return
+    }
+    setAddProjectError(null)
+    setView('feedback')
+    setAddProjectOpen(true)
+    setNewProjectRun((run) => run + 1)
+  }
   const [selectedAgent, setSelectedAgent] = useState('claude-code')
   const [agentDropdownOpen, setAgentDropdownOpen] = useState(false)
   const [copyStatus, setCopyStatus] = useState<'idle' | 'copying' | 'copied' | 'error'>('idle')
@@ -176,27 +218,28 @@ function AuthenticatedApp({ accessToken, user, onSignOut }: { accessToken: strin
   const canOperateAgent = !mutation.blocked && activeProject
     ? activeProject.capabilities?.includes('agent:operate') ?? true
     : false
-  const canOpenAgentPanel = view === 'feedback' && Boolean(selectedProject) && activeProject !== null && canOperateAgent
-  const agentUnavailableReason = view !== 'feedback'
-    ? 'Open project feedback to use Agents.'
-    : !selectedProject || activeProject === null
-      ? 'Select a project to use Agents.'
-      : 'Agents are unavailable for your project role.'
+  const canOpenAgentPanel = Boolean(selectedProject) && activeProject !== null && canOperateAgent
+  const agentUnavailableReason = !selectedProject || activeProject === null
+    ? 'Select a project to use Agents.'
+    : 'Agents are unavailable for your project role.'
+  // Next steps and Agent runs belong to the selected project and need agent access.
+  const agentView = canOpenAgentPanel && (view === 'next-steps' || view === 'agent-runs') ? view : null
   const canManageProject = activeProject
     ? activeProject.capabilities?.includes('project:manage') ?? true
     : false
-  const readyAgentCommentIds = useMemo(
+  const readyAgentComments = useMemo(
     () => commentsProjectId === selectedProject
-      ? comments.filter((comment) => getDisplayStatus(comment) === 'ready' && comment.visibility === 'shared').map((comment) => comment.id)
+      ? comments.filter((comment) => getDisplayStatus(comment) === 'ready' && comment.visibility === 'shared')
       : [],
     [comments, commentsProjectId, selectedProject],
   )
+  const readyAgentCommentIds = useMemo(() => readyAgentComments.map((comment) => comment.id), [readyAgentComments])
   const { session: agentSession, shareState: agentShareState, events: agentEvents, error: agentError, errorCode: agentErrorCode, copyPrompt, adoptSession } = useAgentSession(
     API_BASE,
     accessToken,
     canOpenAgentPanel && selectedProject ? selectedProject : null,
     readyAgentCommentIds,
-    sidebarOpen,
+    agentView !== null,
     user.id,
   )
   const activeAgentShare = agentShareState
@@ -230,13 +273,8 @@ function AuthenticatedApp({ accessToken, user, onSignOut }: { accessToken: strin
   const [pendingBulkSelection, setPendingBulkSelection] = useState<{ projectKey: string; commentIds: string[] } | null>(null)
   const [bulkTransitionNotice, setBulkTransitionNotice] = useState('')
   const [addProjectError, setAddProjectError] = useState<string | null>(null)
-  const [addProjectBusy, setAddProjectBusy] = useState(false)
   const [theme, setTheme] = useState(getDashboardTheme)
   const [, setTick] = useState(0)
-
-  useEffect(() => {
-    setSidebarOpen(false)
-  }, [selectedProject, view, canOperateAgent])
 
   useEffect(() => {
     if (!pendingInvite) return
@@ -269,7 +307,7 @@ function AuthenticatedApp({ accessToken, user, onSignOut }: { accessToken: strin
   }, [])
 
   useEffect(() => {
-    if (view !== 'extension-comments' && !selectedProject && projects.length > 0) {
+    if (view !== 'extension-comments' && view !== 'recordings' && view !== 'recording' && view !== 'brain' && !selectedProject && projects.length > 0) {
       setSelectedProject(current => current || projects[0].publicKey)
     }
   }, [projects, selectedProject, view])
@@ -311,6 +349,8 @@ function AuthenticatedApp({ accessToken, user, onSignOut }: { accessToken: strin
   }, [serverComments, commentsProjectId, pendingBulkSelection, pendingCommentSelection, selectedProject])
 
   const projectComments = comments
+  // Only asked while the empty project's checklist is on screen, and only for owners.
+  const storybookConnected = useStorybookConnected(API_BASE, accessToken, selectedProject, activeProject?.role === 'owner' && !commentsLoading && !commentsError && commentsProjectId === selectedProject && projectComments.length === 0)
   const selectedBulkComments = useMemo(
     () => projectComments.filter((comment) => bulkSelectedIds.has(comment.id)),
     [bulkSelectedIds, projectComments],
@@ -348,6 +388,7 @@ function AuthenticatedApp({ accessToken, user, onSignOut }: { accessToken: strin
     setComments((prev) => prev.map((c) => c.id === id ? { ...c, reviewStatus: status, updatedAt: new Date().toISOString() } : c))
     try {
       await trackFeedbackWrite(apiUpdateReview(API_BASE, accessToken, id, status))
+      posthog.capture('feedback_review_status_changed', { review_status: status })
       if (reviewRequests.current.get(id) === request) await refreshComments()
     } catch (err) {
       console.error('Failed to update review status:', err)
@@ -376,6 +417,7 @@ function AuthenticatedApp({ accessToken, user, onSignOut }: { accessToken: strin
       const operation = trackFeedbackWrite(apiUpdateImpl(API_BASE, accessToken, id, nextStatus))
       const version = scope.version
       const updated = await operation
+      if (nextStatus === 'done') posthog.capture('feedback_marked_done')
       if (feedbackWrites.current === scope && scope.version === version) {
         setComments((prev) => prev.map((c) => c.id === id ? {
           ...c,
@@ -603,7 +645,7 @@ function AuthenticatedApp({ accessToken, user, onSignOut }: { accessToken: strin
       await navigator.clipboard.writeText(result.prompt)
       if (generation !== bulkGeneration.current) return
       adoptSession({ shareId: share.shareId, slug: share.slug, token: share.token, docUrl: share.tokenUrl }, commentIds)
-      setSidebarOpen(true)
+      setView('agent-runs')
       setBulkTransitionNotice(`${commentIds.length} selected item${commentIds.length === 1 ? '' : 's'} copied for ${selectedAgentMeta.name}.`)
     } catch (error) {
       if (generation !== bulkGeneration.current) return
@@ -647,7 +689,7 @@ function AuthenticatedApp({ accessToken, user, onSignOut }: { accessToken: strin
 
   useEffect(() => {
     function onKey(e: KeyboardEvent) {
-      if (view === 'extension-comments') return
+      if (view === 'extension-comments' || view === 'recordings' || view === 'brain') return
       // ⌘K must run before the input-focus / palette-open guards below — it's the global escape hatch.
       if (shortcutsEnabled && (e.metaKey || e.ctrlKey) && e.key === 'k') {
         e.preventDefault()
@@ -670,24 +712,28 @@ function AuthenticatedApp({ accessToken, user, onSignOut }: { accessToken: strin
       if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return
       if (cmdOpen) return
 
-      if (e.key === 'j' || e.key === 'ArrowDown') { e.preventDefault(); goNext() }
-      if (e.key === 'k' || e.key === 'ArrowUp') { e.preventDefault(); goPrev() }
-      if (e.key === ' ') { e.preventDefault(); goNext() }
+      // Comment shortcuts act on the selected comment, so only while the feedback list shows it.
+      if (view === 'feedback') {
+        if (e.key === 'j' || e.key === 'ArrowDown') { e.preventDefault(); goNext() }
+        if (e.key === 'k' || e.key === 'ArrowUp') { e.preventDefault(); goPrev() }
+        if (e.key === ' ') { e.preventDefault(); goNext() }
 
-      if (selectedComment && canManageFeedback) {
-        if (e.key === 'a') toggleReview(selectedComment, 'accepted')
-        if (e.key === 'd') toggleReview(selectedComment, 'rejected')
-        if (e.key === 'm') handleToggleDone(selectedComment.id)
+        if (selectedComment && canManageFeedback) {
+          if (e.key === 'a') toggleReview(selectedComment, 'accepted')
+          if (e.key === 'd') toggleReview(selectedComment, 'rejected')
+          if (e.key === 'm') handleToggleDone(selectedComment.id)
+        }
       }
 
-      if (e.key === 's' && canOpenAgentPanel) setSidebarOpen((v) => !v)
+      if (e.key === 's' && canOpenAgentPanel && (view === 'feedback' || agentView !== null)) setView((v) => v === 'next-steps' ? 'feedback' : 'next-steps')
     }
 
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [shortcutsEnabled, goNext, goPrev, selectedComment, toggleReview, handleToggleDone, cmdOpen, bulkMode, exitBulkMode, view, canManageFeedback, canOpenAgentPanel])
+  }, [shortcutsEnabled, goNext, goPrev, selectedComment, toggleReview, handleToggleDone, cmdOpen, bulkMode, exitBulkMode, view, agentView, canManageFeedback, canOpenAgentPanel])
 
   const handleCmdSelect = useCallback((commentId: string) => {
+    setView('feedback')
     setSelectedCommentId(commentId)
     setCmdOpen(false)
   }, [])
@@ -698,23 +744,29 @@ function AuthenticatedApp({ accessToken, user, onSignOut }: { accessToken: strin
   }, [])
 
   const handleCmdAction = useCallback((action: string) => {
-    if (action === 'toggle-sidebar' && canOpenAgentPanel) setSidebarOpen((v) => !v)
+    if (action === 'toggle-sidebar' && canOpenAgentPanel) setView((v) => v === 'next-steps' ? 'feedback' : 'next-steps')
     if (action === 'filter-all') selectFilter('all')
     if (action === 'filter-open') selectFilter('open')
     if (action === 'filter-ready') selectFilter('ready')
     if (action === 'filter-ready-for-testing') selectFilter('ready_for_testing')
     if (action === 'filter-done') selectFilter('done')
-    if (selectedComment && canManageFeedback && action === 'accept') toggleReview(selectedComment, 'accepted')
-    if (selectedComment && canManageFeedback && action === 'reject') toggleReview(selectedComment, 'rejected')
-    if (selectedComment && canManageFeedback && action === 'done') handleToggleDone(selectedComment.id)
+    // A filter or comment picked from another page is shown in the feedback list.
+    if (action.startsWith('filter-')) setView('feedback')
+    // Like A, D and M: act on the selected comment only while the feedback list shows it.
+    if (view === 'feedback' && selectedComment && canManageFeedback) {
+      if (action === 'accept') toggleReview(selectedComment, 'accepted')
+      if (action === 'reject') toggleReview(selectedComment, 'rejected')
+      if (action === 'done') handleToggleDone(selectedComment.id)
+    }
     setCmdOpen(false)
-  }, [selectedComment, toggleReview, handleToggleDone, selectFilter, canManageFeedback, canOpenAgentPanel])
+  }, [view, selectedComment, toggleReview, handleToggleDone, selectFilter, canManageFeedback, canOpenAgentPanel])
 
   const handleCopySessionLink = useCallback(async () => {
     if (!agentSession) return
     setCopyStatus('copying')
     try {
       await copyPrompt(selectedAgentMeta.target)
+      posthog.capture('agent_handoff_copied', { agent: selectedAgentMeta.id })
       setCopyStatus('copied')
       window.setTimeout(() => setCopyStatus('idle'), 1600)
     } catch (err) {
@@ -745,6 +797,16 @@ function AuthenticatedApp({ accessToken, user, onSignOut }: { accessToken: strin
     exitBulkMode()
   }, [exitBulkMode])
 
+  const openWorkspacePage = useCallback((page: 'recordings' | 'brain') => {
+    setView(page)
+    setSelectedCommentId('')
+    setPendingCommentSelection(null)
+    setPendingBulkSelection(null)
+    setBulkTransitionNotice('')
+    setCmdOpen(false)
+    exitBulkMode()
+  }, [exitBulkMode])
+
   const continueMovedInboxSelection = useCallback((projectKey: string, commentIds: string[], skippedCount: number, undoItems?: InboxUndoItem[]) => {
     setSelectedProject(projectKey)
     setView('feedback')
@@ -757,24 +819,27 @@ function AuthenticatedApp({ accessToken, user, onSignOut }: { accessToken: strin
     setBulkTransitionNotice(`${commentIds.length} Inbox item${commentIds.length === 1 ? '' : 's'} moved${skippedCount ? `; ${skippedCount} skipped` : ''}.`)
   }, [user.id])
 
+  // The New project page stays open after creating, so it can show the first pin arriving.
   const handleAddProject = useCallback(async (projectKey: string, name: string) => {
     setAddProjectError(null)
-    setAddProjectBusy(true)
     try {
       const project = await claimProject(projectKey, name)
+      posthog.capture('project_created')
       setSelectedProject(project.publicKey)
       setView('feedback')
       setStatusFilter('open')
       setSelectedCommentId('')
-      setAddProjectOpen(false)
+      setAddProjectOpen(true)
+      return true
     } catch (err) {
       setAddProjectError(err instanceof Error ? err.message : 'Failed to create project')
-    } finally {
-      setAddProjectBusy(false)
+      return false
     }
   }, [claimProject])
 
   const handleOpenCommentActivity = useCallback((payload: { projectKey: string; latestCommentId?: string }) => {
+    // Opening a comment from the bell leaves the New project page, like the sidebar does.
+    setAddProjectOpen(false)
     setSelectedProject(payload.projectKey)
     setView('feedback')
     setStatusFilter('open')
@@ -786,46 +851,22 @@ function AuthenticatedApp({ accessToken, user, onSignOut }: { accessToken: strin
     }
   }, [refreshComments])
 
-  // Onboarding gate: show the welcome screen when this account has no
-  // projects and hasn't been onboarded before. Once they click the CTA we
-  // mark the flag so the welcome doesn't reappear if they cancel out of
-  // the create-project modal.
-  const [onboarded, setOnboarded] = useState(() => (typeof window === 'undefined' ? true : isOnboarded()))
-  const showWelcome = !projectsLoading && projects.length === 0 && !onboarded && view !== 'extension-comments'
+  const checkFirstPin = useCallback(() => { void refreshComments() }, [refreshComments])
+  // Opens a comment from Next steps or Agent runs in the project's feedback list.
+  const openComment = useCallback((commentId: string) => {
+    setView('feedback')
+    setStatusFilter('all')
+    setSelectedCommentId(commentId)
+  }, [])
 
-  if (showWelcome) {
-    return (
-      <>
-        {accessReviewNotice}
-        <div className="absolute top-4 right-5 z-50"><UserMenu user={user} onSignOut={onSignOut} apiBase={API_BASE} accessToken={accessToken} /></div>
-        <WelcomeScreen
-          suggestedProjects={<SuggestedProjects apiBase={API_BASE} accessToken={accessToken} onProjectsChanged={refreshProjects} />}
-          onOpenExtensionComments={openExtensionComments}
-          onCreateProject={() => {
-            markOnboarded()
-            setOnboarded(true)
-            setAddProjectOpen(true)
-          }}
-        />
-        {addProjectOpen && (
-          <AddProjectPopover
-            suggestedProjects={<SuggestedProjects apiBase={API_BASE} accessToken={accessToken} onProjectsChanged={refreshProjects} />}
-            onAdd={handleAddProject}
-            onClose={() => setAddProjectOpen(false)}
-            checkAvailability={checkAvailability}
-            busy={addProjectBusy}
-            error={addProjectError}
-          />
-        )}
-      </>
-    )
-  }
+  // An account without projects lands on the New project page instead of an empty project.
+  const noProjects = !projectsLoading && !projectsError && projects.length === 0
+  const newProjectOpen = view === 'feedback' && (addProjectOpen || noProjects)
 
   return (
-    <div className="dashboard-shell">
-      <Header
+    <DashboardShell
         agentAction={canOpenAgentPanel
-          ? <AgentLauncher readyCount={readyAgentCommentIds.length} open={sidebarOpen} onOpen={() => setSidebarOpen(true)} />
+          ? <AgentLauncher readyCount={readyAgentCommentIds.length} open={agentView === 'next-steps'} onOpen={() => setView('next-steps')} />
           : <AgentLauncher readyCount={readyAgentCommentIds.length} open={false} disabled unavailableReason={agentUnavailableReason} />}
         projects={projects}
         projectsLoading={projectsLoading}
@@ -836,18 +877,26 @@ function AuthenticatedApp({ accessToken, user, onSignOut }: { accessToken: strin
         setSelectedProject={selectProject}
         setStatusFilter={setStatusFilter}
         setSelectedCommentId={setSelectedCommentId}
-        addProjectOpen={addProjectOpen}
-        setAddProjectOpen={setAddProjectOpen}
-        onAddProject={handleAddProject}
-        onCheckAvailability={checkAvailability}
-        addProjectBusy={addProjectBusy}
-        addProjectError={addProjectError}
+        newProjectActive={newProjectOpen}
+        onNewProject={openNewProject}
+        onLeaveNewProject={() => setAddProjectOpen(false)}
         onOpenCmd={() => setCmdOpen(true)}
-        onOpenSettings={() => setView((v) => (v === 'settings' ? 'feedback' : 'settings'))}
+        onOpenSettings={() => { setConnectStorybook(false); setView('settings') }}
+        agentNav={canOpenAgentPanel ? {
+          readyCount: readyAgentCommentIds.length,
+          live: agentConnected,
+          active: agentView,
+          onOpenNextSteps: () => setView('next-steps'),
+          onOpenAgentRuns: () => setView('agent-runs'),
+        } : undefined}
         canManageProject={canManageProject}
         settingsActive={view === 'settings'}
         onOpenExtensionComments={openExtensionComments}
         extensionCommentsActive={view === 'extension-comments'}
+        onOpenRecordings={() => openWorkspacePage('recordings')}
+        onOpenBrain={() => openWorkspacePage('brain')}
+        brainActive={view === 'brain'}
+        recordingsActive={view === 'recordings' || view === 'recording'}
         apiBase={API_BASE}
         accessToken={accessToken}
         onProjectsChanged={refreshProjects}
@@ -858,14 +907,61 @@ function AuthenticatedApp({ accessToken, user, onSignOut }: { accessToken: strin
         onSignOut={onSignOut}
         superadmin={superadmin}
         superAdminActive={view === 'super-admin'}
-        onOpenSuperAdmin={() => setView((v) => (v === 'super-admin' ? 'feedback' : 'super-admin'))}
-      />
-
-      <main className="dashboard-main">
+        onOpenSuperAdmin={() => setView('super-admin')}
+        footer={<StatusBar personal={view === 'extension-comments' || newProjectOpen} agentAvailable={canOpenAgentPanel} />}
+      >
+      <TrialOffer apiBase={API_BASE} accessToken={accessToken} userId={user.id} />
       {accessReviewNotice}
       {mutation.error && <p role="alert" className="border-b border-border bg-card p-4 text-sm">{mutation.error}</p>}
-      {view === 'extension-comments' ? (
+      {newProjectOpen ? (
+        <NewProjectPage
+          key={newProjectRun}
+          apiBase={API_BASE}
+          first={noProjects}
+          checkAvailability={checkAvailability}
+          onCreate={handleAddProject}
+          error={addProjectError}
+          planRequired={projectGate.planRequired ? { label: projectGate.trialAvailable ? 'Start free trial' : 'Choose a plan' } : undefined}
+          firstPin={commentsProjectId === selectedProject && serverComments.length > 0}
+          onOpenProject={() => setAddProjectOpen(false)}
+          onCheckFirstPin={checkFirstPin}
+          suggestedProjects={<SuggestedProjects apiBase={API_BASE} accessToken={accessToken} onProjectsChanged={refreshProjects} />}
+        />
+      ) : view === 'recording' ? (
+        <div className="min-h-0 flex-1 overflow-y-auto"><RecordingSharePage apiBase={API_BASE} ownerToken={accessToken} /></div>
+      ) : view === 'extension-comments' ? (
         <ExtensionCommentsPage apiBase={API_BASE} accessToken={accessToken} projects={projects} onMovedToProject={continueMovedInboxSelection} />
+      ) : view === 'recordings' ? (
+        <RecordingsPage apiBase={API_BASE} accessToken={accessToken} />
+      ) : view === 'brain' ? (
+        <BrainPage />
+      ) : agentView === 'next-steps' ? (
+        <NextStepsPage
+          projectName={activeProject!.name}
+          comments={readyAgentComments}
+          handoff={{ sessionReady: agentSession !== null, selectedAgent, setSelectedAgent, selectedAgentMeta, agentDropdownOpen, setAgentDropdownOpen, copyStatus, onCopySessionLink: handleCopySessionLink }}
+          agentError={agentError}
+          agentErrorCode={agentErrorCode}
+          agentConnected={agentConnected}
+          onUpgrade={openAgentUpgrade}
+          onOpenComment={openComment}
+          onOpenRuns={() => setView('agent-runs')}
+        />
+      ) : agentView === 'agent-runs' ? (
+        <AgentRunsPage
+          projectName={activeProject!.name}
+          agentName={selectedAgentMeta.name}
+          connected={agentConnected}
+          queue={agentQueueComments}
+          events={agentEvents}
+          agentError={agentError}
+          agentErrorCode={agentErrorCode}
+          notice={bulkTransitionNotice}
+          selectedCommentId={selectedCommentId}
+          onUpgrade={openAgentUpgrade}
+          onOpenComment={openComment}
+          onOpenNextSteps={() => setView('next-steps')}
+        />
       ) : view === 'super-admin' && superadmin ? (
         <SuperAdminPanel apiBase={API_BASE} accessToken={accessToken} />
       ) : view === 'settings' && activeProject ? (
@@ -875,8 +971,9 @@ function AuthenticatedApp({ accessToken, user, onSignOut }: { accessToken: strin
           apiBase={API_BASE}
           accessToken={accessToken}
           currentUserId={user.id}
-          onBack={() => setView('feedback')}
+          onBack={() => { setConnectStorybook(false); setView('feedback') }}
           onProjectsChanged={refreshProjects}
+          connectStorybook={connectStorybook}
         />
       ) : (
       <>
@@ -909,7 +1006,8 @@ function AuthenticatedApp({ accessToken, user, onSignOut }: { accessToken: strin
 
         <CommentDetail
           readOnly={!canManageFeedback}
-          canManageStorybook={activeProject?.role === 'owner'}
+          onConnectStorybook={activeProject?.role === 'owner' ? openStorybookSetup : undefined}
+          storybookConnected={storybookConnected === true}
           selectedComment={selectedComment}
           selectedProject={selectedProject}
           commentsLoading={commentsLoading}
@@ -922,34 +1020,11 @@ function AuthenticatedApp({ accessToken, user, onSignOut }: { accessToken: strin
           toggleReview={toggleReview}
           handleToggleDone={handleToggleDone}
           onVisibilityChange={handleVisibilityChange}
+          onScreenshotRetry={refreshCommentsInBackground}
           apiBase={API_BASE}
           accessToken={accessToken}
         />
 
-        {sidebarOpen && canOpenAgentPanel && (
-          <AgentSidebar
-            selectedProject={selectedProject}
-            projectComments={agentQueueComments}
-            readyCount={readyAgentCommentIds.length}
-            filtered={statusFilter === 'ready'}
-            selectedCommentId={selectedCommentId}
-            onSelectComment={setSelectedCommentId}
-            agentSession={agentSession}
-            agentEvents={agentEvents}
-            agentError={agentError}
-            agentErrorCode={agentErrorCode}
-            agentConnected={agentConnected}
-            selectedAgent={selectedAgent}
-            setSelectedAgent={setSelectedAgent}
-            selectedAgentMeta={selectedAgentMeta}
-            agentDropdownOpen={agentDropdownOpen}
-            setAgentDropdownOpen={setAgentDropdownOpen}
-            copyStatus={copyStatus}
-            onCopySessionLink={handleCopySessionLink}
-            onUpgrade={openAgentUpgrade}
-            onClose={() => setSidebarOpen(false)}
-          />
-        )}
 
         {bulkMode && canManageFeedback && (
           <BulkActionBar selectedCount={bulkSelectedIds.size} busy={bulkActionBusy} onClose={exitBulkMode}>
@@ -976,9 +1051,6 @@ function AuthenticatedApp({ accessToken, user, onSignOut }: { accessToken: strin
       </>
       )}
 
-      </main>
-      <StatusBar personal={view === 'extension-comments'} agentAvailable={canOpenAgentPanel} />
-
       {cmdOpen && (
         <CommandPalette
           onClose={() => setCmdOpen(false)}
@@ -990,6 +1062,6 @@ function AuthenticatedApp({ accessToken, user, onSignOut }: { accessToken: strin
           canOperateAgent={canOpenAgentPanel}
         />
       )}
-    </div>
+    </DashboardShell>
   )
 }

@@ -2,11 +2,11 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 vi.mock('../../_lib/billing/cloud-summary.js',()=>({cloudBillingSummary:vi.fn()}))
 vi.mock('../../_lib/auth.js', () => ({ requireUser: vi.fn() }))
 vi.mock('../../_lib/billing/config.js', () => ({ stripeEnabled: vi.fn(), billingConfig: vi.fn() }))
-vi.mock('../../_lib/billing/service.js', () => ({ billingSummary: vi.fn(), checkout: vi.fn(), portal: vi.fn() }))
+vi.mock('../../_lib/billing/service.js', () => ({ billingSummary: vi.fn(), checkout: vi.fn(), portal: vi.fn(), trialAvailable: vi.fn(), planRequired: vi.fn() }))
 import { cloudBillingSummary } from '../../_lib/billing/cloud-summary.js'
 import { requireUser } from '../../_lib/auth.js'
 import { stripeEnabled, billingConfig } from '../../_lib/billing/config.js'
-import { billingSummary, checkout, portal } from '../../_lib/billing/service.js'
+import { billingSummary, checkout, planRequired, portal, trialAvailable } from '../../_lib/billing/service.js'
 import { BillingBusyError } from '../../_lib/billing/store.js'
 import handler from './index.js'
 import { createCheckoutState, readCheckoutState } from '../../_lib/billing/checkout-state.js'
@@ -63,10 +63,14 @@ it('reports contention separately from configuration/provider failures without l
   const response = await call('GET'); expect(response.statusCode).toBe(503); expect(response.body).toEqual({ error: 'Billing is temporarily unavailable' })
 })
 
-it('checks navigation availability without touching configuration or account state', async () => {
+it('checks navigation availability and the trial hint without touching configuration or Stripe', async () => {
+  vi.mocked(trialAvailable).mockResolvedValue(true)
+  vi.mocked(planRequired).mockResolvedValue(true)
   const response = res()
   await handler({ method: 'GET', headers: { authorization: 'Bearer session' }, query: { availability: '1' } } as never, response as never)
-  expect(response.body).toEqual({ enabled: true })
+  expect(response.body).toEqual({ enabled: true, trialAvailable: true, planRequired: true })
+  expect(trialAvailable).toHaveBeenCalledWith('authenticated-user')
+  expect(planRequired).toHaveBeenCalledWith('authenticated-user')
   expect(billingConfig).not.toHaveBeenCalled()
   expect(billingSummary).not.toHaveBeenCalled()
 })
@@ -127,4 +131,19 @@ it('passes only validated plan and cycle into direct checkout', async () => {
   vi.mocked(checkout).mockClear()
   expect((await call('POST', { action: 'checkout', plan: 'pro', cycle: 'weekly' })).statusCode).toBe(400)
   expect(checkout).not.toHaveBeenCalled()
+})
+
+it('redeems AppSumo codes for the session user only and maps failures', async () => {
+  const appsumo = await import('../../_lib/billing/appsumo.js')
+  const redeem = vi.spyOn(appsumo, 'redeemAppsumoCode')
+  redeem.mockResolvedValueOnce({ redeemed: true })
+  const ok = await call('POST', { action: 'redeem_appsumo', code: 'AS-1', userId: 'victim' })
+  expect(ok.statusCode).toBe(200); expect(ok.body).toEqual({ redeemed: true })
+  expect(redeem).toHaveBeenCalledWith(user.userId, 'AS-1'); expect(billingConfig).not.toHaveBeenCalled()
+  redeem.mockRejectedValueOnce(new appsumo.AppsumoRedemptionError(409, 'already_redeemed', 'That AppSumo code has already been redeemed.'))
+  expect(await call('POST', { action: 'redeem_appsumo', code: 'AS-1' })).toMatchObject({ statusCode: 409, body: { error: 'That AppSumo code has already been redeemed.' } })
+  redeem.mockRejectedValueOnce(new Error('boom'))
+  expect((await call('POST', { action: 'redeem_appsumo', code: 'AS-1' })).statusCode).toBe(503)
+  expect((await call('POST', { action: 'redeem_appsumo', code: 'AS-1' }, {})).statusCode).toBe(401)
+  redeem.mockRestore()
 })

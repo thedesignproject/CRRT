@@ -121,7 +121,7 @@ it('uses Stripe Portal for plan changes on the current legacy contract', async (
 
 it('keeps legacy Pro included and starts a Studio checkout', async () => {
   vi.mocked(getBillingSummary).mockResolvedValue(summary({
-    isLegacy: true, plan: 'pro', lifecycle: 'active', canManageSubscription: false,
+    includedPro: 'early_access', plan: 'pro', lifecycle: 'active', canManageSubscription: false,
     actions: { checkoutState: false, changePlan: false },
   }))
   vi.mocked(runBillingAction).mockResolvedValueOnce({ url: 'https://checkout.stripe.com/c/studio' })
@@ -140,7 +140,7 @@ it.each([
   { periodEnd: '2026-11-01T00:00:00Z' },
 ])('explains that legacy Pro continues after Studio cancellation %#', async (period) => {
   vi.mocked(getBillingSummary).mockResolvedValue(summary({
-    isLegacy: true, plan: 'studio', lifecycle: 'active', canManageSubscription: true,
+    includedPro: 'early_access', plan: 'studio', lifecycle: 'active', canManageSubscription: true,
     cancelAtPeriodEnd: true, ...period,
   }))
   render(<BillingSettings {...props} />)
@@ -150,7 +150,7 @@ it.each([
 
 it('shows the normal renewal state while legacy Studio remains active', async () => {
   vi.mocked(getBillingSummary).mockResolvedValue(summary({
-    isLegacy: true, plan: 'studio', lifecycle: 'active', canManageSubscription: true,
+    includedPro: 'early_access', plan: 'studio', lifecycle: 'active', canManageSubscription: true,
     currentPeriodEnd: '2026-11-01T00:00:00Z',
   }))
   render(<BillingSettings {...props} />)
@@ -338,4 +338,12 @@ it('restores the last annual Checkout selection after returning without subscrib
   expect(runBillingAction).not.toHaveBeenCalled()
   fireEvent.click(screen.getByRole('button',{name:'Start 14-day trial'}))
   await waitFor(()=>expect(runBillingAction).toHaveBeenCalledWith('/api','token','checkout','studio',undefined,'yearly'))
+})
+
+it('offers a plain subscription once the free trial is used', async () => {
+  vi.mocked(getBillingSummary).mockResolvedValueOnce(summary({ trialUsed: true }))
+  render(<BillingSettings {...props} />)
+  expect(await screen.findByText('Choose a plan to subscribe. Your free trial has been used.')).toBeInTheDocument()
+  expect(screen.getByRole('button', { name: 'Subscribe to Pro' })).toBeInTheDocument()
+  expect(screen.queryByRole('button', { name: 'Start 14-day trial' })).not.toBeInTheDocument()
 })

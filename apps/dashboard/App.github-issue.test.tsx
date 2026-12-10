@@ -1,8 +1,9 @@
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import type { ReactNode } from 'react'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 
 const fixtures = vi.hoisted(() => ({
+  storybookConnected: vi.fn((..._args: unknown[]) => null as boolean | null),
   projects: [{
     publicKey: 'project-1',
     slug: 'project-1',
@@ -13,6 +14,7 @@ const fixtures = vi.hoisted(() => ({
   }] as Array<Record<string, unknown>>,
   comments: [] as Array<Record<string, unknown>>,
   commentsProjectId: 'project-1' as string | null,
+  capture: vi.fn(),
   claimProject: vi.fn(),
   acceptInvite: vi.fn(),
   restoreInbox: vi.fn(),
@@ -32,6 +34,8 @@ const fixtures = vi.hoisted(() => ({
   superadmin: false,
   signedIn: true,
 }))
+
+vi.mock('../posthog', () => ({ default: { capture: fixtures.capture, logger: { info: vi.fn() } } }))
 
 vi.mock('./api', () => ({
   restoreInboxComments: fixtures.restoreInbox,
@@ -62,6 +66,7 @@ vi.mock('./hooks/useProjects', () => ({
     refresh: fixtures.fn,
   }),
 }))
+vi.mock('./hooks/useStorybookConnected', () => ({ useStorybookConnected: fixtures.storybookConnected }))
 vi.mock('./hooks/useComments', () => ({
   useComments: () => ({
     comments: fixtures.comments,
@@ -95,16 +100,19 @@ vi.mock('./components/CommentDetail', () => ({
     accessToken: string
     selectedComment?: { id: string; visibility?: 'shared' | 'internal' } | null
     onVisibilityChange?: (id: string, visibility: 'shared' | 'internal') => void
-  }) => <div data-testid="detail" data-read-only={props.readOnly}>
+    onConnectStorybook?: () => void
+    storybookConnected?: boolean
+  }) => <div data-storybook-connected={props.storybookConnected} data-testid="detail" data-read-only={props.readOnly} data-comment-id={props.selectedComment?.id}>
     {props.apiBase}:{props.accessToken}:{props.selectedComment?.visibility ?? 'none'}
     {props.selectedComment && <button onClick={() => props.onVisibilityChange?.(
       props.selectedComment!.id,
       props.selectedComment!.visibility === 'internal' ? 'shared' : 'internal',
     )}>change audience</button>}
     <button onClick={() => props.onVisibilityChange?.('missing-comment', 'internal')}>change missing audience</button>
+    {props.onConnectStorybook && <button onClick={props.onConnectStorybook}>connect storybook</button>}
   </div>,
 }))
-vi.mock('./components/Header', () => ({ Header: (props: { agentAction?: ReactNode; onAddProject: (key: string, name: string) => void; onOpenExtensionComments: () => void; onOpenSuperAdmin: () => void; selectedProject: string; extensionCommentsActive: boolean; setSelectedProject: (id: string) => void; onOpenCmd: () => void; toggleTheme: () => void; onOpenCommentActivity: (payload: { projectKey: string; latestCommentId: string }) => void }) => <>{props.agentAction}<button aria-pressed={props.extensionCommentsActive} onClick={props.onOpenExtensionComments}>my comments</button><button aria-pressed={props.selectedProject === 'project-1'} onClick={() => props.setSelectedProject('project-1')}>project</button><button onClick={() => props.setSelectedProject('project-2')}>other project</button><button onClick={() => props.onAddProject('new-project', 'New project')}>create project</button><button onClick={props.onOpenSuperAdmin}>super admin</button><button onClick={props.onOpenCmd}>search</button><button onClick={props.toggleTheme}>theme</button><button onClick={() => props.onOpenCommentActivity({ projectKey: 'project-1', latestCommentId: 'comment-1' })}>activity</button></> }))
+vi.mock('./components/DashboardShell', () => ({ DashboardShell: (props: { agentAction?: ReactNode; onNewProject: () => void; onOpenExtensionComments: () => void; onOpenRecordings?: () => void; recordingsActive?: boolean; onOpenSuperAdmin: () => void; selectedProject: string; extensionCommentsActive: boolean; setSelectedProject: (id: string) => void; onOpenCmd: () => void; onOpenSettings: () => void; toggleTheme: () => void; onOpenCommentActivity: (payload: { projectKey: string; latestCommentId: string }) => void; children?: ReactNode; footer?: ReactNode; agentNav?: { readyCount: number; live: boolean; active: string | null; onOpenNextSteps: () => void; onOpenAgentRuns: () => void } }) => <>{props.agentAction}{props.agentNav && <><button aria-pressed={props.agentNav.active === 'next-steps'} onClick={props.agentNav.onOpenNextSteps}>nav next steps {props.agentNav.readyCount}</button><button aria-pressed={props.agentNav.active === 'agent-runs'} onClick={props.agentNav.onOpenAgentRuns}>{props.agentNav.live ? 'nav agent runs live' : 'nav agent runs'}</button></>}<button aria-pressed={props.extensionCommentsActive} onClick={props.onOpenExtensionComments}>my comments</button><button aria-pressed={props.recordingsActive} onClick={props.onOpenRecordings}>recordings</button><button aria-pressed={props.selectedProject === 'project-1'} onClick={() => props.setSelectedProject('project-1')}>project</button><button onClick={() => props.setSelectedProject('project-2')}>other project</button><button onClick={props.onNewProject}>create project</button><button onClick={props.onOpenSuperAdmin}>super admin</button><button onClick={props.onOpenCmd}>search</button><button onClick={props.onOpenSettings}>settings</button><button onClick={props.toggleTheme}>theme</button><button onClick={() => props.onOpenCommentActivity({ projectKey: 'project-1', latestCommentId: 'comment-1' })}>activity</button>{props.children}{props.footer}</> }))
 vi.mock('./components/CommentList', () => ({
   CommentList: (props: { statusFilter: string; filteredComments: Array<{ claimedByAgentId: string | null; updatedAt: string }>; selectFilter: (filter: 'all') => void; enterBulkMode: () => void; toggleBulkSelect: (id: string) => void; toggleSelectAllVisible: () => void; setSelectedCommentId: (id: string) => void; bulkMode: boolean; bulkSelectedIds: Set<string> }) => <>
     <span data-testid="status-filter">{props.statusFilter}</span>
@@ -118,21 +126,23 @@ vi.mock('./components/CommentList', () => ({
     <button onClick={() => props.setSelectedCommentId('comment-1')}>select test comment</button>
   </>,
 }))
-vi.mock('./components/AgentSidebar', () => ({ AgentSidebar: (props: { onClose: () => void; projectComments: Array<{id:string;implementationStatus:string}>; agentConnected:boolean }) => <aside data-testid="agent-sidebar"><span data-testid="agent-queue">{props.agentConnected ? props.projectComments.map(c => `${c.id}:${c.implementationStatus}`).join(',') : 'disconnected'}</span><button onClick={props.onClose}>close agent sidebar</button></aside> }))
+vi.mock('./components/NextStepsPage', () => ({ NextStepsPage: (props: { handoff: { onCopySessionLink: () => void }; onOpenComment: (id: string) => void; onOpenRuns: () => void }) => <section data-testid="next-steps"><button onClick={props.handoff.onCopySessionLink}>copy session prompt</button><button onClick={() => props.onOpenComment('comment-1')}>open next step</button><button onClick={props.onOpenRuns}>see run</button></section> }))
+vi.mock('./components/AgentRunsPage', () => ({ AgentRunsPage: (props: { queue: Array<{id:string;implementationStatus:string}>; connected: boolean; notice?: string; onOpenNextSteps: () => void }) => <section data-testid="agent-runs"><span data-testid="agent-queue">{props.connected ? props.queue.map(c => `${c.id}:${c.implementationStatus}`).join(',') : 'disconnected'}</span>{props.notice && <p role="status">{props.notice}</p>}<button onClick={props.onOpenNextSteps}>go to next steps</button></section> }))
 vi.mock('./components/StatusBar', () => ({ StatusBar: (props: { personal: boolean }) => <div>{props.personal ? 'personal footer' : 'project footer'}</div> }))
 vi.mock('./components/LoginPage', () => ({ LoginPage: () => <div>sign in first</div> }))
 vi.mock('./components/ResetPasswordPage', () => ({ ResetPasswordPage: () => null }))
-vi.mock('./components/WelcomeScreen', () => ({ WelcomeScreen: (props: { onOpenExtensionComments: () => void }) => <button onClick={props.onOpenExtensionComments}>welcome comments</button> }))
-vi.mock('./components/AddProjectPopover', () => ({ AddProjectPopover: () => null }))
-vi.mock('./components/ProjectSettings', () => ({ ProjectSettings: ({ project }: { project: { publicKey: string } }) => <div>Settings for {project.publicKey}</div> }))
+vi.mock('./components/NewProjectPage', () => ({ NewProjectPage: (props: { first: boolean; error?: string | null; onCreate: (key: string, name: string) => Promise<boolean>; onOpenProject: () => void; onCheckFirstPin?: () => void }) => <section aria-label={props.first ? 'first project' : 'new project'}>{props.error && <p>{props.error}</p>}<button onClick={() => { void props.onCreate('new-project', 'New project') }}>copy prompt</button><button onClick={props.onOpenProject}>open project</button><button onClick={props.onCheckFirstPin}>check first pin</button></section> }))
+vi.mock('./components/ProjectSettings', () => ({ ProjectSettings: ({ project, connectStorybook, onBack }: { project: { publicKey: string }; connectStorybook?: boolean; onBack: () => void }) => <div>Settings for {project.publicKey}{connectStorybook && ' at Storybook'}<button onClick={onBack}>back to feedback</button></div> }))
 vi.mock('./components/SuperAdminPanel', () => ({ SuperAdminPanel: () => null }))
 vi.mock('./components/ExtensionCommentsPage', () => ({ ExtensionCommentsPage: (props: { onMovedToProject?: (project: string, ids: string[], skipped: number, undo?: Array<{id:string;updatedAt:string}>) => void }) => <div>extension page<button onClick={() => props.onMovedToProject?.('project-1', ['moved-1'], 0, [{id:'moved-1',updatedAt:'2026-10-30T12:00:00Z'}])}>continue undoable move</button><button onClick={() => props.onMovedToProject?.('project-1', ['moved-1'], 1)}>continue moved Inbox</button><button onClick={() => props.onMovedToProject?.('project-1', ['moved-1', 'moved-2'], 0)}>continue two moved Inbox</button><button onClick={() => props.onMovedToProject?.('project-1', fixtures.comments.map(c => c.id as string), 0)}>continue oversized moved Inbox</button></div> }))
-vi.mock('./components/CommandPalette', () => ({ CommandPalette: (props: { onAction: (action: string) => void; canOperateAgent: boolean }) => <div>
+vi.mock('./components/RecordingsPage', () => ({ RecordingsPage: () => <div>recordings page</div> }))
+vi.mock('./components/CommandPalette', () => ({ CommandPalette: (props: { onAction: (action: string) => void; onSelect: (id: string) => void; canOperateAgent: boolean }) => <div>
   command palette
   <button onClick={() => props.onAction('accept')}>command accept</button>
   <button onClick={() => props.onAction('reject')}>command reject</button>
   <button onClick={() => props.onAction('done')}>command done</button>
   <button onClick={() => props.onAction('filter-ready-for-testing')}>command testing filter</button>
+  <button onClick={() => props.onSelect('comment-1')}>command select comment</button>
   {props.canOperateAgent && <button onClick={() => props.onAction('toggle-sidebar')}>command agent panel</button>}
 </div> }))
 
@@ -160,6 +170,7 @@ beforeEach(() => {
   fixtures.createShare.mockReset().mockResolvedValue({ shareId: 'share-1', commentCount: 1 })
   fixtures.getPrompt.mockReset().mockResolvedValue({ prompt: 'Fix selected feedback' })
   fixtures.beginCheckout.mockReset().mockResolvedValue({ url: 'https://checkout.example/session' })
+  fixtures.capture.mockReset()
   fixtures.fn.mockReset()
   fixtures.agentSession = null
   fixtures.agentShareState = null
@@ -171,7 +182,7 @@ beforeEach(() => {
   fixtures.comments.splice(0)
   fixtures.projects.splice(0, fixtures.projects.length, { publicKey: 'project-1', slug: 'project-1', name: 'Project', allowedOrigins: [], createdAt: '', updatedAt: '' })
   fixtures.superadmin = false
-  Object.defineProperty(window, 'localStorage', { configurable: true, value: { getItem: vi.fn((key: string) => key === 'dashboard-theme' ? 'dark' : '1'), setItem: vi.fn() } })
+  Object.defineProperty(window, 'localStorage', { configurable: true, value: { getItem: vi.fn((key: string) => key === 'crrt-dashboard-theme' ? 'dark' : '1'), setItem: vi.fn() } })
 })
 afterEach(() => {
   vi.restoreAllMocks()
@@ -190,9 +201,84 @@ it('deselects a directly selected feedback item without opening it', async () =>
 })
 
 describe('<App /> GitHub issue wiring', () => {
+  it('opens the project-independent recordings library', async () => {
+    render(<App />)
+    fireEvent.click(await screen.findByRole('button', { name: 'recordings' }))
+    expect(screen.getByText('recordings page')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'recordings' })).toHaveAttribute('aria-pressed', 'true')
+  })
+  it('opens recordings directly without selecting a project or handling feedback shortcuts', async () => {
+    window.history.replaceState({}, '', '/?view=recordings')
+    render(<App />)
+    expect(await screen.findByText('recordings page')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'project' })).toHaveAttribute('aria-pressed', 'false')
+    fireEvent.keyDown(window, { key: 'k', metaKey: true })
+    fireEvent.keyDown(window, { key: 'j' })
+    expect(screen.queryByText('command palette')).not.toBeInTheDocument()
+    expect(screen.getByText('recordings page')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'recordings' })).toHaveAttribute('aria-pressed', 'true')
+  })
   it('opens the feedback list on Open', async () => {
     render(<App />)
     expect(await screen.findByTestId('status-filter')).toHaveTextContent('open')
+  })
+
+  it('navigates backwards through feedback and stays on the first comment at the boundary', async () => {
+    fixtures.comments.push(...['comment-1', 'comment-2'].map((id) => ({
+      id, projectId: 'project-1', body: id, reviewStatus: 'open', implementationStatus: 'unassigned',
+      claimedByAgentId: null, createdAt: '2026-01-01', updatedAt: '2026-01-01',
+    })))
+    render(<App />)
+    await waitFor(() => expect(screen.getByRole('button', { name: 'project' })).toHaveAttribute('aria-pressed', 'true'))
+    fireEvent.click(screen.getByRole('button', { name: 'select test comment' }))
+    await waitFor(() => expect(screen.getByTestId('detail')).toHaveAttribute('data-comment-id', 'comment-1'))
+    fireEvent.keyDown(document.body, { key: 'ArrowDown' })
+    expect(screen.getByTestId('detail')).toHaveAttribute('data-comment-id', 'comment-2')
+    fireEvent.keyDown(document.body, { key: 'ArrowUp' })
+    expect(screen.getByTestId('detail')).toHaveAttribute('data-comment-id', 'comment-1')
+    fireEvent.keyDown(document.body, { key: 'k' })
+    expect(screen.getByTestId('detail')).toHaveAttribute('data-comment-id', 'comment-1')
+  })
+
+  it('opens project settings from the nav and returns to feedback from the project', async () => {
+    render(<App />)
+    await waitFor(() => expect(screen.getByRole('button', { name: 'project' })).toHaveAttribute('aria-pressed', 'true'))
+    fireEvent.click(screen.getByRole('button', { name: 'settings' }))
+    expect(screen.getByText('Settings for project-1')).toBeInTheDocument()
+    expect(screen.queryByTestId('status-filter')).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'settings' }))
+    expect(screen.getByText('Settings for project-1')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'project' }))
+    expect(screen.queryByText('Settings for project-1')).not.toBeInTheDocument()
+    expect(screen.getByTestId('status-filter')).toHaveTextContent('open')
+  })
+
+  it('opens Settings at the Storybook source from the checklist, but not from the header', async () => {
+    const projects = fixtures.projects
+    fixtures.projects = [{ ...projects[0], role: 'owner' }]
+    onTestFinished(() => { fixtures.projects = projects })
+    render(<App />)
+    await waitFor(() => expect(screen.getByRole('button', { name: 'project' })).toHaveAttribute('aria-pressed', 'true'))
+    fireEvent.click(screen.getByRole('button', { name: 'connect storybook' }))
+    expect(screen.getByText('Settings for project-1 at Storybook')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'settings' }))
+    expect(screen.getByText('Settings for project-1')).toBeInTheDocument()
+  })
+
+  it('forgets the Storybook jump after going back, and asks whether Storybook is connected for an empty owned project', async () => {
+    const projects = fixtures.projects
+    const comments = fixtures.comments.splice(0)
+    fixtures.projects = [{ ...projects[0], role: 'owner' }]
+    fixtures.storybookConnected.mockReturnValue(true)
+    onTestFinished(() => { fixtures.projects = projects; fixtures.comments.push(...comments); fixtures.storybookConnected.mockReturnValue(null) })
+    render(<App />)
+    await waitFor(() => expect(screen.getByTestId('detail')).toHaveAttribute('data-storybook-connected', 'true'))
+    expect(fixtures.storybookConnected).toHaveBeenLastCalledWith('https://crrt.ai/api', 'session-token', 'project-1', true)
+    fireEvent.click(screen.getByRole('button', { name: 'connect storybook' }))
+    expect(screen.getByText('Settings for project-1 at Storybook')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'back to feedback' }))
+    fireEvent.click(screen.getByRole('button', { name: 'settings' }))
+    expect(screen.getByText('Settings for project-1')).toBeInTheDocument()
   })
 
   it('opens the reviewer testing queue from the command palette', async () => {
@@ -207,8 +293,34 @@ describe('<App /> GitHub issue wiring', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'show all' }))
     expect(screen.getByTestId('status-filter')).toHaveTextContent('all')
     fireEvent.click(screen.getByRole('button', { name: 'create project' }))
+    fireEvent.click(screen.getByRole('button', { name: 'copy prompt' }))
     await waitFor(() => expect(fixtures.claimProject).toHaveBeenCalledWith('new-project', 'New project'))
-    await waitFor(() => expect(screen.getByTestId('status-filter')).toHaveTextContent('open'))
+    expect(screen.queryByTestId('status-filter')).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'open project' }))
+    expect(screen.getByTestId('status-filter')).toHaveTextContent('open')
+  })
+
+  it('looks for the first pin and leaves the page when a notification opens a comment', async () => {
+    render(<App />)
+    fireEvent.click(await screen.findByRole('button', { name: 'create project' }))
+    fireEvent.click(screen.getByRole('button', { name: 'copy prompt' }))
+    await waitFor(() => expect(fixtures.claimProject).toHaveBeenCalled())
+    fixtures.fn.mockClear()
+    fireEvent.click(screen.getByRole('button', { name: 'check first pin' }))
+    expect(fixtures.fn).toHaveBeenCalled()
+    fireEvent.click(screen.getByRole('button', { name: 'activity' }))
+    expect(screen.queryByRole('region', { name: 'new project' })).toBeNull()
+  })
+
+  it('keeps the New project page open with the reason when creating fails', async () => {
+    fixtures.claimProject.mockRejectedValueOnce(new Error('Key taken')).mockRejectedValueOnce('boom')
+    render(<App />)
+    fireEvent.click(await screen.findByRole('button', { name: 'create project' }))
+    fireEvent.click(screen.getByRole('button', { name: 'copy prompt' }))
+    expect(await screen.findByText('Key taken')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'copy prompt' }))
+    expect(await screen.findByText('Failed to create project')).toBeInTheDocument()
+    expect(screen.getByRole('region', { name: 'new project' })).toBeInTheDocument()
   })
 
   it('accepts a pending invitation and removes its continuation parameters', async () => {
@@ -581,20 +693,39 @@ describe('<App /> GitHub issue wiring', () => {
     expect(fixtures.agentEnabled).toHaveBeenLastCalledWith(false)
 
     fireEvent.click(launcher)
-    await waitFor(() => expect(fixtures.agentProject).toHaveBeenCalledWith('project-1'))
-    expect(screen.getByTestId('agent-sidebar')).toBeInTheDocument()
-    expect(launcher).toHaveAttribute('aria-expanded', 'true')
-    fireEvent.click(screen.getByRole('button', { name: 'close agent sidebar' }))
-    expect(screen.queryByTestId('agent-sidebar')).toBeNull()
+    await waitFor(() => expect(fixtures.agentEnabled).toHaveBeenLastCalledWith(true))
+    expect(screen.getByTestId('next-steps')).toBeInTheDocument()
+    expect(launcher).toHaveAttribute('aria-current', 'page')
+    expect(screen.getByRole('button', { name: 'nav next steps 0' })).toHaveAttribute('aria-pressed', 'true')
+    fireEvent.click(screen.getByRole('button', { name: 'see run' }))
+    expect(screen.getByTestId('agent-runs')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'nav agent runs' })).toHaveAttribute('aria-pressed', 'true')
+    fireEvent.click(screen.getByRole('button', { name: 'go to next steps' }))
+    expect(screen.getByTestId('next-steps')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'open next step' }))
+    expect(screen.queryByTestId('next-steps')).toBeNull()
+    expect(screen.getByTestId('status-filter')).toHaveTextContent('all')
 
     fireEvent.keyDown(window, { key: 's' })
-    expect(screen.getByTestId('agent-sidebar')).toBeInTheDocument()
+    expect(screen.getByTestId('next-steps')).toBeInTheDocument()
     fireEvent.keyDown(window, { key: 's' })
-    expect(screen.queryByTestId('agent-sidebar')).toBeNull()
+    expect(screen.queryByTestId('next-steps')).toBeNull()
 
     fireEvent.click(screen.getByRole('button', { name: 'search' }))
     fireEvent.click(screen.getByRole('button', { name: 'command agent panel' }))
-    expect(screen.getByTestId('agent-sidebar')).toBeInTheDocument()
+    expect(screen.getByTestId('next-steps')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'search' }))
+    fireEvent.click(screen.getByRole('button', { name: 'command agent panel' }))
+    expect(screen.queryByTestId('next-steps')).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'search' }))
+    fireEvent.click(screen.getByRole('button', { name: 'command agent panel' }))
+    expect(screen.getByTestId('next-steps')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'nav agent runs' }))
+    expect(screen.getByTestId('agent-runs')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'nav next steps 0' }))
+    expect(screen.getByTestId('next-steps')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'nav agent runs' }))
+    expect(screen.getByTestId('agent-runs')).toBeInTheDocument()
   })
 
   it('keeps Agents visible but closes and disables every opening path outside authorized feedback', async () => {
@@ -606,21 +737,70 @@ describe('<App /> GitHub issue wiring', () => {
     const launcher = await screen.findByRole('button', { name: 'Agents unavailable: Agents are unavailable for your project role.' })
     expect(launcher).toBeDisabled()
     await waitFor(() => expect(fixtures.agentProject).toHaveBeenCalledWith(null))
+    expect(screen.queryByRole('button', { name: /^nav / })).toBeNull()
     fireEvent.keyDown(window, { key: 's' })
-    expect(screen.queryByTestId('agent-sidebar')).toBeNull()
+    expect(screen.queryByTestId('next-steps')).toBeNull()
     fireEvent.click(screen.getByRole('button', { name: 'search' }))
     expect(screen.queryByRole('button', { name: 'command agent panel' })).toBeNull()
     expect(screen.queryByRole('button', { name: 'project footer' })).toBeNull()
     expect(screen.getByText('project footer')).toBeInTheDocument()
   })
 
-  it('closes the Agent sidebar when leaving project feedback', async () => {
+  it('keeps comment shortcuts on the feedback list and S off Settings', async () => {
+    fixtures.comments.push({
+      id: 'comment-1', projectId: 'project-1', pageUrl: 'https://example.com', selector: 'body', x: 10, y: 20,
+      body: 'Managed feedback', reviewStatus: 'open', implementationStatus: 'unassigned', claimedByAgentId: null,
+      imageUrl: null, authorName: 'Member', targetType: 'element_point', anchor: null, githubIssue: null,
+      createdAt: '2026-01-01', updatedAt: '2026-01-01',
+    })
+    render(<App />)
+    fireEvent.click(await screen.findByRole('button', { name: 'select test comment' }))
+    // The selected comment is hidden on the agent pages, so its shortcuts and palette actions must not touch it there.
+    fireEvent.click(screen.getByRole('button', { name: 'nav next steps 0' }))
+    for (const key of ['a', 'd', 'm']) fireEvent.keyDown(window, { key })
+    // J, K and Space call preventDefault only when they move the selection.
+    for (const key of ['j', 'k', ' ']) expect(fireEvent.keyDown(window, { key })).toBe(true)
+    for (const name of ['command accept', 'command reject', 'command done']) {
+      fireEvent.click(screen.getByRole('button', { name: 'search' }))
+      fireEvent.click(screen.getByRole('button', { name }))
+    }
+    fireEvent.click(screen.getByRole('button', { name: 'nav agent runs' }))
+    for (const key of ['a', 'd', 'm']) fireEvent.keyDown(window, { key })
+    expect(fixtures.updateReview).not.toHaveBeenCalled()
+    expect(fixtures.updateImpl).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByRole('button', { name: 'search' }))
+    fireEvent.click(screen.getByRole('button', { name: 'command select comment' }))
+    expect(screen.queryByTestId('agent-runs')).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'nav next steps 0' }))
+    fireEvent.click(screen.getByRole('button', { name: 'search' }))
+    fireEvent.click(screen.getByRole('button', { name: 'command testing filter' }))
+    expect(screen.queryByTestId('next-steps')).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'show all' }))
+    fireEvent.click(screen.getByRole('button', { name: 'select test comment' }))
+    fireEvent.click(screen.getByRole('button', { name: 'nav agent runs' }))
+
+    fireEvent.keyDown(window, { key: 's' })
+    expect(screen.getByTestId('next-steps')).toBeInTheDocument()
+    fireEvent.keyDown(window, { key: 's' })
+    expect(fireEvent.keyDown(window, { key: ' ' })).toBe(false)
+    fireEvent.keyDown(window, { key: 'a' })
+    await waitFor(() => expect(fixtures.updateReview).toHaveBeenCalledOnce())
+    fireEvent.click(screen.getByRole('button', { name: 'search' }))
+    fireEvent.click(screen.getByRole('button', { name: 'command reject' }))
+    await waitFor(() => expect(fixtures.updateReview).toHaveBeenCalledTimes(2))
+
+    fireEvent.click(screen.getByRole('button', { name: 'settings' }))
+    fireEvent.keyDown(window, { key: 's' })
+    expect(screen.getByText('Settings for project-1')).toBeInTheDocument()
+  })
+
+  it('leaves Next steps and disables Agents when the Inbox clears the project', async () => {
     render(<App />)
     fireEvent.click(await screen.findByRole('button', { name: 'Agents, 0 ready' }))
-    expect(screen.getByTestId('agent-sidebar')).toBeInTheDocument()
+    expect(screen.getByTestId('next-steps')).toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: 'my comments' }))
-    expect(screen.queryByTestId('agent-sidebar')).toBeNull()
-    expect(screen.getByRole('button', { name: 'Agents unavailable: Open project feedback to use Agents.' })).toBeDisabled()
+    expect(screen.queryByTestId('next-steps')).toBeNull()
+    expect(screen.getByRole('button', { name: 'Agents unavailable: Select a project to use Agents.' })).toBeDisabled()
     await waitFor(() => expect(fixtures.agentProject).toHaveBeenLastCalledWith(null))
   })
 
@@ -674,7 +854,7 @@ describe('<App /> GitHub issue wiring', () => {
     expect(screen.getByText('sign in first')).toBeInTheDocument()
     fixtures.signedIn = true; view.rerender(<App />)
     expect(screen.getByText('extension page')).toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: 'welcome comments' })).toBeNull()
+    expect(screen.queryByRole('region', { name: 'first project' })).toBeNull()
   })
 
   it('continues a moved Inbox selection in its destination project', async () => {
@@ -722,11 +902,11 @@ describe('<App /> GitHub issue wiring', () => {
     expect(screen.getByRole('button', { name: 'my comments' })).toHaveAttribute('aria-pressed', 'false')
   })
 
-  it('opens extension comments from zero-project onboarding', async () => {
+  it('lands a zero-project account on the first project page and still reaches the Inbox', async () => {
     fixtures.projects.splice(0)
-    vi.mocked(window.localStorage.getItem).mockImplementation((key) => key === 'dashboard-theme' ? 'dark' : null)
     render(<App />)
-    fireEvent.click(await screen.findByRole('button', { name: 'welcome comments' }))
+    expect(await screen.findByRole('region', { name: 'first project' })).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'my comments' }))
     expect(screen.getByText('extension page')).toBeInTheDocument()
   })
 
@@ -781,6 +961,7 @@ it('excludes internal feedback from Agent discovery and explains an internal bul
  render(<App />)
  fireEvent.click(await screen.findByRole('button', { name: 'Agents, 1 ready' }))
  expect(fixtures.agentComments).toHaveBeenLastCalledWith(['comment-1'])
+ fireEvent.keyDown(window, { key: 's' })
  fireEvent.click(screen.getByRole('button', { name: 'show all' }))
  fireEvent.click(screen.getByRole('button', { name: 'enter bulk' }))
  fireEvent.click(screen.getByRole('button', { name: 'select visible test comments' }))
@@ -967,7 +1148,7 @@ it('refuses oversized Select all without silently selecting a subset', async () 
  expect(fixtures.createShare).not.toHaveBeenCalled()
 })
 
-it('adopts a completed bulk handoff into the Agent sidebar',async()=>{
+it('opens Agent runs after a completed bulk handoff',async()=>{
  fixtures.comments=[readyFeedback('comment-1')]
  render(<App />)
  fireEvent.click(await screen.findByRole('button',{name:'show all'}))
@@ -976,7 +1157,7 @@ it('adopts a completed bulk handoff into the Agent sidebar',async()=>{
  fireEvent.click(screen.getByRole('button',{name:'Send to Claude Code'}))
  await screen.findByText('1 selected item copied for Claude Code.')
  expect(fixtures.adoptSession).toHaveBeenCalledWith(expect.objectContaining({shareId:'share-1'}),['comment-1'])
- expect(screen.getByTestId('agent-sidebar')).toBeInTheDocument()
+ expect(screen.getByTestId('agent-runs')).toBeInTheDocument()
 })
 
 
@@ -1027,7 +1208,7 @@ it('renders only active handoff feedback and its live progress, excluding unsele
    {...readyFeedback('internal'),visibility:'internal'},
  ]}
  const view = render(<App />)
- fireEvent.click(await screen.findByRole('button',{name:'Agents, 3 ready'}))
+ fireEvent.click(await screen.findByRole('button',{name:'nav agent runs live'}))
  expect(screen.getByTestId('agent-queue')).toHaveTextContent('selected-1:in_progress,selected-2:ready_for_testing')
  expect(screen.getByTestId('agent-queue')).not.toHaveTextContent('unselected')
  expect(screen.getByTestId('agent-queue')).not.toHaveTextContent('internal')
@@ -1041,7 +1222,7 @@ it.each(['loading','missing session','stale share','wrong project','empty state'
  fixtures.agentSession=context==='missing session'?null:{shareId:'active-share'}
  fixtures.agentShareState=context==='loading'?null:{share:{id:context==='stale share'?'old-share':'active-share'},project:{publicKey:context==='wrong project'?'other-project':'project-1'},presence:[{agentId:'local'}],comments:context==='empty state'?[]:[readyFeedback('comment-1')]}
  render(<App />)
- fireEvent.click(await screen.findByRole('button',{name:'Agents, 1 ready'}))
+ fireEvent.click(await screen.findByRole('button',{name:/^nav agent runs/}))
  expect(screen.getByTestId('agent-queue')).toHaveTextContent(context==='empty state'?'':'disconnected')
  expect(screen.getByTestId('agent-queue')).not.toHaveTextContent('comment-1')
 })
@@ -1518,4 +1699,14 @@ it('refreshes project feedback after a partial Inbox Undo while retaining the co
  await waitFor(()=>expect(fixtures.fn.mock.calls.length).toBeGreaterThanOrEqual(refreshCalls+2))
  expect(screen.queryByText('extension page')).not.toBeInTheDocument()
  expect(screen.getByRole('button',{name:'Back to Inbox'})).toBeInTheDocument()
+})
+
+it('records an agent handoff only after copying the session prompt succeeds', async () => {
+  fixtures.comments = [readyFeedback('comment-1')]
+  fixtures.agentSession = { shareId: 'active-share' }
+  render(<App />)
+  fireEvent.click(await screen.findByRole('button', { name: 'Agents, 1 ready' }))
+  expect(fixtures.capture).not.toHaveBeenCalledWith('agent_handoff_copied', expect.anything())
+  fireEvent.click(screen.getByRole('button', { name: 'copy session prompt' }))
+  await waitFor(() => expect(fixtures.capture).toHaveBeenCalledWith('agent_handoff_copied', { agent: expect.any(String) }))
 })
