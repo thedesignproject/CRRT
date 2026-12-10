@@ -106,6 +106,51 @@ export const resourcePages = [
     "description": "Turn a UI observation into a copyable feedback brief with the target, observed problem, expected outcome, constraints, and verification steps."
   },
   {
+    "path": "/resources/how-to-separate-design-preference-from-a-usability-problem",
+    "title": "How to separate design preference from a usability problem | CRRT",
+    "description": "Separate design preference from a usability problem by recording what happened, which task it affected, and what evidence supports the concern. A…"
+  },
+  {
+    "path": "/resources/when-should-feedback-include-video-instead-of-screenshots",
+    "title": "When should feedback include video instead of screenshots? | CRRT",
+    "description": "Use a screenshot for a static appearance problem and video when sequence, timing, motion, or changing state is necessary to understand the issue. Add a…"
+  },
+  {
+    "path": "/resources/how-to-report-a-bug-that-appears-only-after-interaction",
+    "title": "How to report a bug that appears only after interaction | CRRT",
+    "description": "Report an interaction-only UI bug as a state transition: starting conditions, the exact actions, the unexpected state, and the expected result. Include…"
+  },
+  {
+    "path": "/resources/how-to-turn-conflicting-stakeholder-comments-into-a-decision",
+    "title": "How to turn conflicting stakeholder comments into a decision | CRRT",
+    "description": "Resolve conflicting stakeholder comments by connecting each request to its goal, evidence, and decision owner. Separate incompatible solutions from…"
+  },
+  {
+    "path": "/resources/how-to-triage-a-large-feedback-batch",
+    "title": "How to triage a large feedback batch | CRRT",
+    "description": "Triage a feedback batch by separating unresolved decisions, reproducible blockers, shared causes, and lower-impact polish. Assign an owner and next…"
+  },
+  {
+    "path": "/resources/how-to-keep-feedback-attached-to-the-right-prototype-version",
+    "title": "How to keep feedback attached to the right prototype version | CRRT",
+    "description": "Attach feedback to a specific build or version and record when a later build changes the relevant state. Keep the original reference so reviewers can…"
+  },
+  {
+    "path": "/resources/how-to-collect-asynchronous-review-without-a-long-meeting",
+    "title": "How to collect asynchronous review without a long meeting | CRRT",
+    "description": "Collect asynchronous prototype feedback with a stable build, a bounded task, a common feedback format, and a named decision owner. Make assumptions and…"
+  },
+  {
+    "path": "/resources/how-to-define-review-rounds-without-endless-revisions",
+    "title": "How to define review rounds without endless revisions | CRRT",
+    "description": "Define review rounds with a named build, decision scope, response window, owner, and completion criteria. Preserve new requests without silently…"
+  },
+  {
+    "path": "/resources/how-to-distinguish-product-feedback-from-new-project-scope",
+    "title": "How to distinguish product feedback from new project scope | CRRT",
+    "description": "Distinguish product feedback from new project scope by comparing the request with the accepted task, behavior, and review criteria. A newly discovered…"
+  },
+  {
     "path": "/resources/hex-rgb-converter",
     "title": "HEX vs RGB: convert colors without changing appearance | CRRT",
     "description": "Convert opaque HEX and RGB colors by preserving the same three sRGB channel values. Changing notation does not change appearance; changing color space,…"

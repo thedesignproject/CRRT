@@ -174,6 +174,78 @@ export const resourceCatalog: ResourceSummary[] = [
     "minutes": 3
   },
   {
+    "slug": "how-to-separate-design-preference-from-a-usability-problem",
+    "track": "agentic-workflows",
+    "title": "How to separate design preference from a usability problem",
+    "description": "Separate design preference from a usability problem by recording what happened, which task it affected, and what evidence supports the concern. A…",
+    "takeaway": "Write the observation without a judgment. Accept one outcome before handing it off.",
+    "minutes": 2
+  },
+  {
+    "slug": "when-should-feedback-include-video-instead-of-screenshots",
+    "track": "agentic-workflows",
+    "title": "When should feedback include video instead of screenshots?",
+    "description": "Use a screenshot for a static appearance problem and video when sequence, timing, motion, or changing state is necessary to understand the issue. Add a…",
+    "takeaway": "Decide what evidence the issue needs. Retest the behavior with equivalent evidence.",
+    "minutes": 2
+  },
+  {
+    "slug": "how-to-report-a-bug-that-appears-only-after-interaction",
+    "track": "agentic-workflows",
+    "title": "How to report a bug that appears only after interaction",
+    "description": "Report an interaction-only UI bug as a state transition: starting conditions, the exact actions, the unexpected state, and the expected result. Include…",
+    "takeaway": "Reset to a known starting state. Verify the original path and recovery.",
+    "minutes": 2
+  },
+  {
+    "slug": "how-to-turn-conflicting-stakeholder-comments-into-a-decision",
+    "track": "agentic-workflows",
+    "title": "How to turn conflicting stakeholder comments into a decision",
+    "description": "Resolve conflicting stakeholder comments by connecting each request to its goal, evidence, and decision owner. Separate incompatible solutions from…",
+    "takeaway": "Keep the original comments intact. Publish the accepted direction.",
+    "minutes": 2
+  },
+  {
+    "slug": "how-to-triage-a-large-feedback-batch",
+    "track": "agentic-workflows",
+    "title": "How to triage a large feedback batch",
+    "description": "Triage a feedback batch by separating unresolved decisions, reproducible blockers, shared causes, and lower-impact polish. Assign an owner and next…",
+    "takeaway": "Normalize the evidence. Create a reviewable next batch.",
+    "minutes": 2
+  },
+  {
+    "slug": "how-to-keep-feedback-attached-to-the-right-prototype-version",
+    "track": "agentic-workflows",
+    "title": "How to keep feedback attached to the right prototype version",
+    "description": "Attach feedback to a specific build or version and record when a later build changes the relevant state. Keep the original reference so reviewers can…",
+    "takeaway": "Name the reviewed artifact. Review with a stable comparison.",
+    "minutes": 2
+  },
+  {
+    "slug": "how-to-collect-asynchronous-review-without-a-long-meeting",
+    "track": "agentic-workflows",
+    "title": "How to collect asynchronous review without a long meeting",
+    "description": "Collect asynchronous prototype feedback with a stable build, a bounded task, a common feedback format, and a named decision owner. Make assumptions and…",
+    "takeaway": "Prepare an independent starting point. Publish a compact handback.",
+    "minutes": 2
+  },
+  {
+    "slug": "how-to-define-review-rounds-without-endless-revisions",
+    "track": "ai-prototyping",
+    "title": "How to define review rounds without endless revisions",
+    "description": "Define review rounds with a named build, decision scope, response window, owner, and completion criteria. Preserve new requests without silently…",
+    "takeaway": "Set the round’s purpose. Close and hand back.",
+    "minutes": 2
+  },
+  {
+    "slug": "how-to-distinguish-product-feedback-from-new-project-scope",
+    "track": "ai-prototyping",
+    "title": "How to distinguish product feedback from new project scope",
+    "description": "Distinguish product feedback from new project scope by comparing the request with the accepted task, behavior, and review criteria. A newly discovered…",
+    "takeaway": "Recover the agreement. Record and verify the accepted work.",
+    "minutes": 2
+  },
+  {
     "slug": "hex-rgb-converter",
     "track": "design-systems",
     "title": "HEX / RGB converter",
