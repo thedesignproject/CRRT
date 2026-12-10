@@ -230,6 +230,102 @@ export const resourceCatalog: ResourceSummary[] = [
     "minutes": 2
   },
   {
+    "slug": "how-to-find-typography-mismatches-in-a-prototype",
+    "track": "design-systems",
+    "title": "How to find typography mismatches in a prototype",
+    "description": "Find typography mismatches by comparing the loaded family, weight, size, line height, letter spacing, container width, and text content. Check the…",
+    "takeaway": "Confirm the font actually loaded. Stress the corrected text.",
+    "minutes": 2
+  },
+  {
+    "slug": "how-to-fix-spacing-drift-without-random-pixel-tweaks",
+    "track": "design-systems",
+    "title": "How to fix spacing drift without random pixel tweaks",
+    "description": "Fix spacing drift by identifying the relationship being spaced, checking the layout constraint, and mapping recurring values to the approved spacing…",
+    "takeaway": "Name the relationship. Review content changes.",
+    "minutes": 2
+  },
+  {
+    "slug": "how-to-translate-auto-layout-intent-into-browser-constraints",
+    "track": "design-systems",
+    "title": "How to translate Auto Layout intent into browser constraints",
+    "description": "Translate Auto Layout intent by identifying direction, wrapping, intrinsic sizing, alignment, and constraints before choosing browser layout rules.…",
+    "takeaway": "Describe the intended relationship. Test the constraint with real content.",
+    "minutes": 2
+  },
+  {
+    "slug": "why-do-shadows-borders-and-radii-feel-wrong-in-code",
+    "track": "design-systems",
+    "title": "Why do shadows, borders, and radii feel wrong in code?",
+    "description": "Borders, shadows, and radii can look wrong because the wrong semantic role, surface, size, or clipping rule is applied. Compare the complete surface…",
+    "takeaway": "Match the surface context. Review states and neighboring surfaces.",
+    "minutes": 2
+  },
+  {
+    "slug": "how-to-move-raw-colors-into-semantic-design-tokens",
+    "track": "design-systems",
+    "title": "How to move raw colors into semantic design tokens",
+    "description": "Move raw colors into semantic tokens by inventorying actual uses, grouping them by purpose, naming stable roles, and migrating a bounded set of…",
+    "takeaway": "Inventory values and uses. Verify meaning across themes.",
+    "minutes": 2
+  },
+  {
+    "slug": "how-to-choose-line-height-for-dense-product-interfaces",
+    "track": "design-systems",
+    "title": "How to choose line height for dense product interfaces",
+    "description": "Choose line height by reviewing readable multiline content, density, and component constraints together. Inspect the line box and surrounding spacing…",
+    "takeaway": "Use the real content shape. Stress the surrounding layout.",
+    "minutes": 2
+  },
+  {
+    "slug": "how-to-decide-whether-two-buttons-need-one-component",
+    "track": "design-systems",
+    "title": "How to decide whether two buttons need one component",
+    "description": "Decide whether two buttons should share a component by comparing their purpose, behavior, states, accessibility contract, and styling rules. Similar…",
+    "takeaway": "Compare the action contract. Verify both consumers.",
+    "minutes": 2
+  },
+  {
+    "slug": "how-to-audit-component-drift-across-product-screens",
+    "track": "design-systems",
+    "title": "How to audit component drift across product screens",
+    "description": "Audit component drift by comparing the same roles and states across real consumers. Record deviations, distinguish intentional exceptions, and fix the…",
+    "takeaway": "Choose representative consumers. Verify the consolidation.",
+    "minutes": 2
+  },
+  {
+    "slug": "how-to-keep-design-and-code-token-names-aligned",
+    "track": "design-systems",
+    "title": "How to keep design and code token names aligned",
+    "description": "Keep design and code token names aligned through a shared role vocabulary, an explicit mapping, and ownership of changes. Do not assume a matching…",
+    "takeaway": "Inventory names and roles. Check the rendered consumers.",
+    "minutes": 2
+  },
+  {
+    "slug": "how-to-review-a-shared-component-change-across-consumers",
+    "track": "design-systems",
+    "title": "How to review a shared-component change across consumers",
+    "description": "Review a shared-component change by identifying its consumers, choosing representative states, and checking the accepted contract in each relevant…",
+    "takeaway": "Find known consumers. Record migration and gaps.",
+    "minutes": 2
+  },
+  {
+    "slug": "how-to-retire-duplicate-components-safely",
+    "track": "design-systems",
+    "title": "How to retire duplicate components safely",
+    "description": "Retire duplicate components by confirming a replacement contract, migrating consumers in bounded groups, and removing the old implementation only after…",
+    "takeaway": "Compare the real contracts. Confirm removal conditions.",
+    "minutes": 2
+  },
+  {
+    "slug": "how-to-turn-repeated-ui-feedback-into-system-improvements",
+    "track": "design-systems",
+    "title": "How to turn repeated UI feedback into system improvements",
+    "description": "Turn repeated UI feedback into system improvements by identifying the recurring rule, checking independent consumers, and deciding whether the cause…",
+    "takeaway": "Group the underlying observation. Review adoption.",
+    "minutes": 2
+  },
+  {
     "slug": "how-to-define-review-rounds-without-endless-revisions",
     "track": "ai-prototyping",
     "title": "How to define review rounds without endless revisions",

@@ -47,6 +47,18 @@ A human must create the handoff and provide its share slug and scoped token. Ann
 - [How to triage a large feedback batch](https://crrt.ai/resources/how-to-triage-a-large-feedback-batch): Normalize the evidence. Create a reviewable next batch.
 - [How to keep feedback attached to the right prototype version](https://crrt.ai/resources/how-to-keep-feedback-attached-to-the-right-prototype-version): Name the reviewed artifact. Review with a stable comparison.
 - [How to collect asynchronous review without a long meeting](https://crrt.ai/resources/how-to-collect-asynchronous-review-without-a-long-meeting): Prepare an independent starting point. Publish a compact handback.
+- [How to find typography mismatches in a prototype](https://crrt.ai/resources/how-to-find-typography-mismatches-in-a-prototype): Confirm the font actually loaded. Stress the corrected text.
+- [How to fix spacing drift without random pixel tweaks](https://crrt.ai/resources/how-to-fix-spacing-drift-without-random-pixel-tweaks): Name the relationship. Review content changes.
+- [How to translate Auto Layout intent into browser constraints](https://crrt.ai/resources/how-to-translate-auto-layout-intent-into-browser-constraints): Describe the intended relationship. Test the constraint with real content.
+- [Why do shadows, borders, and radii feel wrong in code?](https://crrt.ai/resources/why-do-shadows-borders-and-radii-feel-wrong-in-code): Match the surface context. Review states and neighboring surfaces.
+- [How to move raw colors into semantic design tokens](https://crrt.ai/resources/how-to-move-raw-colors-into-semantic-design-tokens): Inventory values and uses. Verify meaning across themes.
+- [How to choose line height for dense product interfaces](https://crrt.ai/resources/how-to-choose-line-height-for-dense-product-interfaces): Use the real content shape. Stress the surrounding layout.
+- [How to decide whether two buttons need one component](https://crrt.ai/resources/how-to-decide-whether-two-buttons-need-one-component): Compare the action contract. Verify both consumers.
+- [How to audit component drift across product screens](https://crrt.ai/resources/how-to-audit-component-drift-across-product-screens): Choose representative consumers. Verify the consolidation.
+- [How to keep design and code token names aligned](https://crrt.ai/resources/how-to-keep-design-and-code-token-names-aligned): Inventory names and roles. Check the rendered consumers.
+- [How to review a shared-component change across consumers](https://crrt.ai/resources/how-to-review-a-shared-component-change-across-consumers): Find known consumers. Record migration and gaps.
+- [How to retire duplicate components safely](https://crrt.ai/resources/how-to-retire-duplicate-components-safely): Compare the real contracts. Confirm removal conditions.
+- [How to turn repeated UI feedback into system improvements](https://crrt.ai/resources/how-to-turn-repeated-ui-feedback-into-system-improvements): Group the underlying observation. Review adoption.
 - [How to define review rounds without endless revisions](https://crrt.ai/resources/how-to-define-review-rounds-without-endless-revisions): Set the round’s purpose. Close and hand back.
 - [How to distinguish product feedback from new project scope](https://crrt.ai/resources/how-to-distinguish-product-feedback-from-new-project-scope): Recover the agreement. Record and verify the accepted work.
 - [HEX / RGB converter](https://crrt.ai/resources/hex-rgb-converter): Convert opaque sRGB color notation while preserving channel values.
