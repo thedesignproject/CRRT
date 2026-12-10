@@ -289,9 +289,5 @@
 .resource-tool button:disabled { cursor: not-allowed; opacity: .5; }
 @media (max-width: 960px) { .resource-search { max-width: none; } }
 
-/* Keep every resource link in the HTML while deferring off-screen row layout. */
-.resource-guide-list > .resource-guide { content-visibility: auto; contain-intrinsic-block-size: auto 144px; }
-@media (max-width: 620px) { .resource-guide-list > .resource-guide { contain-intrinsic-block-size: auto 192px; } }
-
 .resources-shell .landing-footer a { display: inline-flex; align-items: center; min-height: 44px; min-width: 44px; }
 .resources-shell .landing-footer-social > div > a { width: 44px; height: 44px; justify-content: center; }
