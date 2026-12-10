@@ -60,7 +60,9 @@ it('selects and highlights host elements without capturing typing or clicking th
   const focus = vi.spyOn(frame, 'focus')
   fireEvent.mouseMove(element); fireEvent.click(element, { clientX: 20, clientY: 30 })
   expect(focus).toHaveBeenCalledWith({ preventScroll: true })
-  expect(channel.send).toHaveBeenLastCalledWith(2, { kind: 'target', target: expect.objectContaining({ selector: '#target', url: location.href }) })
+  expect(channel.send).toHaveBeenLastCalledWith(2, { kind: 'target', target: expect.objectContaining({
+    selector: '#target', url: location.href, targetType: 'element_point', elementX: .1, elementY: .2,
+  }) })
   expect(element).toHaveStyle({ outlineWidth: '1px', outlineColor: 'blue' })
   for (const modifier of ['ctrlKey', 'altKey', 'metaKey', 'repeat']) fireEvent.keyDown(element, { key: 'c', [modifier]: true })
   const input = document.createElement('input'); element.append(input)
@@ -69,6 +71,33 @@ it('selects and highlights host elements without capturing typing or clicking th
   await receive({ kind: 'highlight', selector: '#target' }); await vi.advanceTimersByTimeAsync(1400)
   await receive({ kind: 'highlight', selector: '#missing' })
   await receive({ kind: 'highlight', selector: '[' })
+})
+
+it('keeps a tracked pin hidden when its selector exists but the target is hidden', async () => {
+  await receive({ kind: 'ready' })
+  await receive({ kind: 'track', targets: [{ id: 'relative-page', selector: '#target', x: 25, y: 25 }] })
+  expect(channel.send).toHaveBeenLastCalledWith(2, expect.objectContaining({ liveIds: ['relative-page'] }))
+  element.style.visibility = 'hidden'
+  await vi.advanceTimersByTimeAsync(600)
+  expect(channel.send).toHaveBeenLastCalledWith(2, expect.objectContaining({ liveIds: [] }))
+  element.style.visibility = 'visible'
+  await vi.advanceTimersByTimeAsync(600)
+  expect(channel.send).toHaveBeenLastCalledWith(2, expect.objectContaining({ liveIds: ['relative-page'] }))
+})
+it('judges an extension pin by its element, not by a page-percent point outside its clip', async () => {
+  const clip = document.createElement('div')
+  Object.assign(clip.style, { overflowX: 'hidden', overflowY: 'hidden' })
+  clip.append(element); document.body.append(clip)
+  vi.spyOn(clip, 'getBoundingClientRect').mockReturnValue(new DOMRect(5, 10, 400, 120))
+  Object.defineProperties(clip, { clientWidth: { value: 400 }, clientHeight: { value: 120 } })
+  Object.defineProperty(document, 'elementsFromPoint', { configurable: true, value: () => [] })
+  try {
+    await receive({ kind: 'ready' })
+    await receive({ kind: 'track', targets: [{ id: 'drifted', selector: '#target', x: 0, y: 0 }] })
+    expect(channel.send).toHaveBeenLastCalledWith(2, expect.objectContaining({ liveIds: ['drifted'] }))
+  } finally {
+    Reflect.deleteProperty(document, 'elementsFromPoint'); clip.remove()
+  }
 })
 it('never clips a newly opening surface to stale bounds, while keeping its transparent margins click-through', async () => {
   await receive({ kind: 'ready' })
@@ -85,27 +114,53 @@ it('never clips a newly opening surface to stale bounds, while keeping its trans
   fireEvent.mouseMove(element); expect(frame.style.pointerEvents).toBe('none')
   expect(frame.style.clipPath).toBe('none')
 })
-it('keeps pins live for height-only targets and valid fallback coordinates', async () => {
+it('measures element-offset pins on the page and leaves legacy pins to the frame', async () => {
+  await receive({ kind: 'ready' })
+  await receive({ kind: 'track', targets: [
+    { id: 'offset', selector: '#target', x: 5, y: 5, elementX: .5, elementY: .2 },
+    { id: 'legacy', selector: '#target', x: 5, y: 5 },
+  ] })
+  // #target spans left 10, top 20, 100 x 50.
+  expect(channel.send).toHaveBeenLastCalledWith(2, expect.objectContaining({ liveIds: ['offset', 'legacy'], positions: { offset: [60, 30] } }))
+})
+it('keeps height-only targets live and hides pins whose element is missing', async () => {
   await receive({ kind: 'ready' })
   vi.mocked(element.getBoundingClientRect).mockReturnValue({ width: 0, height: 10 } as DOMRect)
   await receive({ kind: 'track', targets: [
     { id: 'height', selector: '#target', x: Number.NaN, y: Number.NaN },
-    { id: 'coords', selector: '#missing', x: 0, y: 100 },
-    { id: 'bad-x', selector: '#missing', x: -1, y: 50 },
-    { id: 'high-x', selector: '#missing', x: 101, y: 50 },
-    { id: 'nan-x', selector: '#missing', x: Number.NaN, y: 50 },
-    { id: 'bad-y', selector: '#missing', x: 50, y: -1 },
-    { id: 'high-y', selector: '#missing', x: 50, y: 101 },
-    { id: 'nan-y', selector: '#missing', x: 50, y: Number.NaN },
-    { id: 'caught', selector: '[', x: 0, y: 100 },
-    { id: 'caught-bad-x', selector: '[', x: -1, y: 50 },
-    { id: 'caught-high-x', selector: '[', x: 101, y: 50 },
-    { id: 'caught-nan-x', selector: '[', x: Number.NaN, y: 50 },
-    { id: 'caught-bad-y', selector: '[', x: 50, y: -1 },
-    { id: 'caught-high-y', selector: '[', x: 50, y: 101 },
-    { id: 'caught-nan-y', selector: '[', x: 50, y: Number.NaN },
+    { id: 'missing', selector: '#missing', x: 0, y: 100 },
+    { id: 'invalid', selector: '[', x: 50, y: 50 },
   ] })
-  expect(channel.send).toHaveBeenLastCalledWith(2, expect.objectContaining({ liveIds: ['height', 'coords', 'caught'] }))
+  expect(channel.send).toHaveBeenLastCalledWith(2, expect.objectContaining({ liveIds: ['height'] }))
+  // A pin stays live only while its element exists.
+  element.remove(); await vi.advanceTimersByTimeAsync(600)
+  expect(channel.send).toHaveBeenLastCalledWith(2, expect.objectContaining({ liveIds: [] }))
+})
+it('keeps link presses from the page and lets a drag move a carousel without picking it', async () => {
+  await receive({ kind: 'ready' })
+  const link = document.createElement('a'); link.href = '#next'; const label = document.createElement('span'); link.append(label)
+  const role = document.createElement('div'); role.setAttribute('role', 'link')
+  document.body.append(link, role)
+  const page = vi.fn(); for (const type of ['pointerdown', 'mousedown', 'touchstart']) document.addEventListener(type, page)
+  fireEvent.pointerDown(label); expect(page).toHaveBeenCalledTimes(1)
+  await receive({ kind: 'selecting', value: true })
+  for (const target of [label, role]) { fireEvent.pointerDown(target); fireEvent.mouseDown(target); fireEvent.touchStart(target) }
+  expect(page).toHaveBeenCalledTimes(1)
+  fireEvent.pointerDown(element, { clientX: 20, clientY: 30 }); fireEvent.mouseDown(element)
+  expect(page).toHaveBeenCalledTimes(3)
+  // Presses on CRRT's own controls are left alone, even on links.
+  const controls = document.createElement('div'); controls.dataset.crrtRecording = 'true'
+  const help = document.createElement('a'); help.href = '#help'; controls.append(help); document.body.append(controls)
+  fireEvent.pointerDown(help); expect(page).toHaveBeenCalledTimes(4); controls.remove()
+  channel.send.mockClear()
+  // A drag release is swallowed and comment mode stays on; a tap still picks.
+  expect(fireEvent.click(element, { clientX: 60, clientY: 30 })).toBe(false)
+  expect(channel.send).not.toHaveBeenCalledWith(2, expect.objectContaining({ kind: 'target' }))
+  fireEvent.pointerDown(element, { clientX: 20, clientY: 30 })
+  fireEvent.click(element, { clientX: 26, clientY: 36 })
+  expect(channel.send).toHaveBeenCalledWith(2, expect.objectContaining({ kind: 'target' }))
+  for (const type of ['pointerdown', 'mousedown', 'touchstart']) document.removeEventListener(type, page)
+  link.remove(); role.remove()
 })
 it('uses shared text anchors and focused screenshot capture across the private channel', async () => {
   await receive({ kind: 'ready' }); await receive({ kind: 'selecting', value: true })
@@ -116,7 +171,8 @@ it('uses shared text anchors and focused screenshot capture across the private c
     element.dataset.fw = ''; expect(options.isExcluded!(element)).toBe(true)
     return { anchor: { containerSelector: '#quote' }, midpointClient: { x: 30, y: 40 } } as never
   })
-  fireEvent.click(element)
+  // Selecting text is a drag too; it still comments on the selection.
+  fireEvent.pointerDown(element, { clientX: 0, clientY: 0 }); fireEvent.click(element, { clientX: 100, clientY: 0 })
   expect(channel.send).toHaveBeenLastCalledWith(2, { kind: 'target', target: expect.objectContaining({ targetType: 'text_range', selector: '#quote' }) })
   vi.mocked(captureNativeScreenshot).mockResolvedValue('data:image/png;base64,aW1hZ2U=')
   const capture = receive({ kind: 'capture' }); await vi.advanceTimersByTimeAsync(64)
@@ -271,4 +327,36 @@ it('rejects nested scrolling between measuring the target and requesting native 
   await vi.advanceTimersByTimeAsync(16); await failure
   expect(captureNativeScreenshot).not.toHaveBeenCalled()
   expect(frame.style.opacity).toBe('')
+})
+it('returns keyboard focus to the comment frame after hiding it for a screenshot', async () => {
+  await receive({ kind: 'ready' })
+  document.body.append(frame)
+  frame.focus()
+  expect(document.activeElement).toBe(frame)
+  vi.mocked(captureNativeScreenshot).mockImplementationOnce(async () => {
+    // Chrome blurs a frame once it becomes hidden.
+    frame.blur(); document.body.focus()
+    return 'data:image/png;base64,eA=='
+  })
+  const focus = vi.spyOn(frame, 'focus')
+  const capture = receive({ kind: 'capture' })
+  await vi.advanceTimersByTimeAsync(32); await capture
+  expect(focus).toHaveBeenCalledWith({ preventScroll: true })
+  focus.mockClear(); frame.blur()
+  vi.mocked(captureNativeScreenshot).mockResolvedValueOnce('data:image/png;base64,eA==')
+  const unfocused = receive({ kind: 'capture' })
+  await vi.advanceTimersByTimeAsync(32); await unfocused
+  expect(focus).not.toHaveBeenCalled()
+  frame.remove()
+})
+it('never treats clicks on the Record controls as comment targets', async () => {
+  await receive({ kind: 'ready' })
+  await receive({ kind: 'selecting', value: true })
+  const recording = document.createElement('div'); recording.dataset.crrtRecording = 'true'
+  const start = document.createElement('button'); recording.append(start); document.body.append(recording)
+  channel.send.mockClear()
+  fireEvent.mouseMove(start); expect(start.style.outline).toBe('')
+  expect(fireEvent.click(start)).toBe(true)
+  expect(channel.send).not.toHaveBeenCalledWith(2, expect.objectContaining({ kind: 'target' }))
+  recording.remove()
 })

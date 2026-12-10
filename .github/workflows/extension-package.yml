@@ -32,6 +32,7 @@ jobs:
     env:
       WXT_API_BASE: https://crrt.ai/api
       WXT_DASHBOARD_URL: https://crrt.ai/dashboard
+      WXT_RECORD_STORAGE_ORIGIN: ${{ github.event_name == 'pull_request' && 'https://ci-account.r2.cloudflarestorage.com' || vars.CRRT_RECORD_STORAGE_ORIGIN }}
       WXT_SUPABASE_URL: ${{ github.event_name == 'pull_request' && 'https://ci-project.supabase.co' || vars.CRRT_SUPABASE_URL }}
       # Nonfunctional publishable-format fixture for PR build validation only.
       WXT_SUPABASE_ANON_KEY: ${{ github.event_name == 'pull_request' && 'sb_publishable_ci_build_fixture_not_a_real_key' || secrets.CRRT_SUPABASE_ANON_KEY }}
@@ -64,9 +65,9 @@ jobs:
           test "$FIRST" = "$SECOND"
       - name: Upload reviewed release artifacts
         if: github.event_name != 'pull_request'
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
-          name: crrt-extension-${{ github.ref_name }}
+          name: crrt-extension-${{ github.run_id }}
           path: artifacts/
           if-no-files-found: error
           retention-days: 30
@@ -99,10 +100,10 @@ jobs:
           : "${CWS_EXTENSION_ID:?Set CWS_EXTENSION_ID in Actions variables}"
           : "${CWS_SERVICE_ACCOUNT:?Set CWS_SERVICE_ACCOUNT in Actions variables}"
           : "${CWS_SERVICE_ACCOUNT_KEY:?Set CWS_SERVICE_ACCOUNT_KEY in Actions secrets}"
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         if: github.event_name == 'push'
         with:
-          name: crrt-extension-${{ github.ref_name }}
+          name: crrt-extension-${{ github.run_id }}
           path: artifacts/
       - id: auth
         name: Authenticate with service account JSON

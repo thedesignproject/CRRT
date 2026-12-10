@@ -5,13 +5,26 @@ import {
   fetchProjectComments,
   fetchWidgetAgentEligibility,
   mutateWidgetFeedback,
+  normalizeCommentAnchor,
   patchReviewStatus,
   postComment,
+  deleteComment,
   startWidgetAgentUpgrade,
 } from '../components/FeedbackWidget/api'
 
 const API = 'https://api.example.com'
 const widgetSession = { accessToken: `crrt_widget_${'a'.repeat(43)}`, displayName: 'Ada', expiresAt: '2099-01-01T00:00:00Z' }
+
+it('normalizes only anchors that match the comment target type', () => {
+  const base = { id: 'point', projectId: 'project', pageUrl: API, selector: '#buy', x: 1, y: 2, body: 'Note', reviewStatus: 'open' as const, createdAt: '2026-11-27' }
+  const anchor = { elementX: .2, elementY: .8 }
+  expect(normalizeCommentAnchor({ ...base, targetType: 'element_point', anchor }))
+    .toEqual({ ...base, targetType: 'element_point', ...anchor, anchor: null })
+  expect(normalizeCommentAnchor({ ...base, targetType: 'text_range', anchor }))
+    .toEqual({ ...base, targetType: 'text_range', anchor: null })
+  expect(normalizeCommentAnchor({ ...base, targetType: 'text_range', anchor: null }))
+    .toEqual({ ...base, targetType: 'text_range', anchor: null })
+})
 
 function mockFetch(impl: (url: string, init?: RequestInit) => Promise<Response> | Response) {
   const spy = vi.fn(impl)
@@ -38,7 +51,7 @@ describe('fetchProjectComments', () => {
   it('GETs the comments endpoint with URL-encoded projectId', async () => {
     const spy = mockFetch(() => jsonResponse([]))
     await fetchProjectComments(API, 'acme/internal')
-    expect(spy).toHaveBeenCalledWith(`${API}/v1/public/comments?projectKey=acme%2Finternal`)
+    expect(spy).toHaveBeenCalledWith(`${API}/v1/public/comments?projectKey=acme%2Finternal&elementPointAnchors=1`)
   })
 
   it('normalizes reviewStatus on each comment', async () => {
@@ -189,11 +202,10 @@ describe('postComment', () => {
     expect(JSON.parse(init.body as string)).toEqual({ body: 'hi' })
   })
 
-  it('returns null and warns on non-OK response', async () => {
-    mockFetch(() => new Response('nope', { status: 422 }))
-    const result = await postComment(API, { body: 'hi' })
-    expect(result).toBeNull()
-    expect(console.warn).toHaveBeenCalled()
+  it('throws a user-facing error and warns on non-OK response', async () => {
+    mockFetch(() => new Response('nope', { status: 500 }))
+    await expect(postComment(API, { body: 'hi' })).rejects.toThrow('Could not send feedback. Try again.')
+    expect(console.warn).toHaveBeenCalledOnce()
   })
 })
 
@@ -215,10 +227,42 @@ describe('patchReviewStatus', () => {
     expect(JSON.parse(init!.body as string)).toEqual({ id: 'abc', reviewStatus: 'accepted' })
   })
 
-  it('swallows fetch errors and warns', async () => {
+  it('throws a user-facing error when the request fails or the server refuses', async () => {
     mockFetch(() => { throw new Error('boom') })
-    await expect(patchReviewStatus(API, 'abc', 'accepted')).resolves.toBeUndefined()
-    expect(console.warn).toHaveBeenCalled()
+    await expect(patchReviewStatus(API, 'abc', 'accepted')).rejects.toThrow('Could not update feedback. Try again.')
+    mockFetch(() => new Response('{}', { status: 500 }))
+    await expect(patchReviewStatus(API, 'abc', 'accepted')).rejects.toThrow('Could not update feedback. Try again.')
+    expect(console.warn).toHaveBeenCalledTimes(2)
+  })
+})
+
+describe('deleteComment', () => {
+  beforeEach(() => {
+    vi.unstubAllGlobals()
+    vi.spyOn(console, 'warn').mockImplementation(() => {})
+  })
+  afterEach(() => {
+    vi.unstubAllGlobals()
+    vi.restoreAllMocks()
+  })
+
+  it('DELETEs by id and projectKey and resolves on success or when already gone', async () => {
+    for (const status of [204, 404]) {
+      const spy = mockFetch(() => new Response(null, { status }))
+      await expect(deleteComment(API, 'abc', 'proj')).resolves.toBeUndefined()
+      const [url, init] = spy.mock.calls[0]!
+      expect(init!.method).toBe('DELETE')
+      expect(String(url)).toContain('id=abc')
+      expect(String(url)).toContain('projectKey=proj')
+    }
+  })
+
+  it('throws a user-facing error when the request fails or the server refuses', async () => {
+    mockFetch(() => { throw new Error('boom') })
+    await expect(deleteComment(API, 'abc', 'proj')).rejects.toThrow('Could not delete feedback. Try again.')
+    mockFetch(() => new Response('{}', { status: 500 }))
+    await expect(deleteComment(API, 'abc', 'proj')).rejects.toThrow('Could not delete feedback. Try again.')
+    expect(console.warn).toHaveBeenCalledTimes(2)
   })
 })
 
@@ -239,6 +283,6 @@ it('surfaces Cloud plan errors from public widgets instead of silently dropping 
   }
   mockFetch(() => new Response(JSON.stringify({code:'plan_limit'}),{status:409}))
   await expect(postComment(API,{})).rejects.toThrow('Cloud plan limit')
-  mockFetch(() => new Response('{}',{status:409}));expect(await postComment(API,{})).toBeNull()
-  mockFetch(() => new Response('invalid',{status:409}));expect(await postComment(API,{})).toBeNull()
+  mockFetch(() => new Response('{}',{status:409}));await expect(postComment(API,{})).rejects.toThrow('Could not send feedback')
+  mockFetch(() => new Response('invalid',{status:409}));await expect(postComment(API,{})).rejects.toThrow('Could not send feedback')
 })

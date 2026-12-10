@@ -4,6 +4,7 @@ import type { AuthenticatedUser } from '../auth.js'
 import { assertCloudPrice } from './cloud-prices.js'
 import { billingConfig, stripeClient } from './config.js'
 import { accountForCustomer, getAccount, recordEvent, withAccount, type BillingAccount } from './store.js'
+import { ownerEntitlements } from './entitlements.js'
 
 import { cloudPriceCatalog, isCloud, planForPrice, selectionForPrice, type BillingCycle, type CloudPlan } from './plans.js'
 
@@ -14,7 +15,7 @@ type Save = (values: Partial<BillingAccount>) => Promise<void>
 // checkout recovery redirects. Never fall back to the default configuration.
 async function portalSession(stripe: Stripe, account: BillingAccount, customerId: string, returnUrl: string) {
   let configuration: string | undefined
-  if (isCloud() && account.is_legacy) {
+  if (isCloud() && account.included_pro) {
     configuration = process.env.STRIPE_LEGACY_PORTAL_CONFIGURATION_ID
     if (!configuration || !/^bpc_[A-Za-z0-9]+$/.test(configuration)) throw new Error('Legacy billing portal is not configured')
     const settings = await stripe.billingPortal.configurations.retrieve(configuration)
@@ -81,6 +82,23 @@ export async function billingSummary(userId: string) {
   }
 }
 
+// Cheap hint for the dashboard's trial offer: one account read, no Stripe
+// calls. Checkout re-checks Stripe history before granting the trial.
+export async function trialAvailable(userId: string) {
+  if (!isCloud()) return false
+  let account
+  try { account = await getAccount(userId) } catch { return false }
+  if (!account) return true
+  return !account.included_pro && !account.trial_used && (!account.subscription_status || terminal.has(account.subscription_status))
+}
+
+// Whether this user must start a plan before creating projects (Cloud limits
+// on and no usable subscription). A UI hint only; writes are still enforced.
+export async function planRequired(userId: string) {
+  if (!isCloud()) return false
+  try { return !(await ownerEntitlements(userId)).canWrite } catch { return false }
+}
+
 export async function checkout(user: AuthenticatedUser, plan: CloudPlan = 'pro', cycle: BillingCycle = 'monthly') {
   const config = billingConfig()
   const stripe = stripeClient()
@@ -88,7 +106,7 @@ export async function checkout(user: AuthenticatedUser, plan: CloudPlan = 'pro',
   const price = cloud ? cloudPriceCatalog(process.env, cycle)[plan] : config.price
   if (cloud) assertCloudPrice(plan, await stripe.prices.retrieve(price), cycle)
   return withAccount(user.userId, async (account, save) => {
-    if (cloud && account.is_legacy && plan === 'pro') throw new Error('Cloud Pro is included for legacy users. Choose Cloud Studio to upgrade.')
+    if (cloud && account.included_pro && plan === 'pro') throw new Error('Cloud Pro is already included with your account. Choose Cloud Studio to upgrade.')
     let customerId = account.customer_id
     if (!customerId) {
       const customer = await stripe.customers.create({ metadata: { crrt_user_id: user.userId } }, { idempotencyKey: `crrt-customer-${user.userId}` })
@@ -138,14 +156,13 @@ export async function checkout(user: AuthenticatedUser, plan: CloudPlan = 'pro',
       pending=null
     }
     const payload: Stripe.Checkout.SessionCreateParams = pending ?? {
-      managed_payments: { enabled: false },
+      managed_payments: { enabled: cloud },
       customer: customerId, mode: 'subscription', line_items: [{ price, quantity: 1 }],
       client_reference_id: user.userId, subscription_data: { metadata: { crrt_user_id: user.userId },
         ...(cloud && !account.trial_used ? { trial_period_days: 14 } : {}),
       },
-      ...(cloud ? { payment_method_collection: 'always' as const, automatic_tax: { enabled: true },
-        billing_address_collection: 'required' as const, customer_update: { address: 'auto' as const },
-      } : {}),
+      // Managed Payments owns tax, payment-method collection and address updates.
+      // Keep persisted attempts above unchanged: retries must use their exact request/key.
       success_url: config.returnUrl, cancel_url: config.returnUrl,
       // Fixed on admission, never recomputed by a recovering worker. Thirty-five
       // minutes leaves room for Stripe's minimum thirty-minute creation window.

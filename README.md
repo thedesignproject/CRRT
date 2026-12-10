@@ -55,6 +55,8 @@ Install:
 bun add @thedesignproject/crrt
 ```
 
+For scheduled update PRs in your GitHub repository, ask your agent to follow the [widget update skill](apps/landing/public/widget-updates/SKILL.md). Human review is the default; installation alone does not enable automatic updates.
+
 Usage:
 
 ```tsx
@@ -75,6 +77,9 @@ Props:
 | `apiBase` | `string` | no | Base URL of the backend that serves the widget API. Defaults to `https://crrt.ai/api`. Override to point at a self-hosted deployment. |
 | `theme` | `'light' \| 'dark' \| 'system'` | no | Widget appearance. Defaults to `dark`; `system` follows `prefers-color-scheme`. |
 | `disabled` | `boolean` | no | When `true`, the widget renders nothing — no UI, no listeners, no API calls. Defaults to `false`. Useful for turning the widget off per environment (e.g. production). |
+| `conversation` | `FeedbackConversationProps` | no | Connect host-owned feedback, replies, review actions, and draft recovery to the standard CRRT launcher, pins, composer, and sidebar. Skips project API requests. |
+
+Hosted documents import `FeedbackWidget` directly from this repository's `src/index.ts`, the same entry point built for npm. Documents use the standard widget UI from `src/components/FeedbackWidget/index.tsx`; changes to that implementation apply here too. The dashboard's `DocumentThreads` is only a data and revision adapter; it must not grow its own feedback UI. See [hosted conversation integration](docs/widget-conversations.md).
 
 ### Guest feedback and CRRT login
 
@@ -447,3 +452,14 @@ We tag widget releases on npm but the OSS server-side moves on `trunk`. Pull per
 ## License
 
 Licensed under the Apache License, Version 2.0. See [LICENSE](LICENSE).
+
+### Keyboard shortcut preferences
+
+Use **Keyboard shortcuts** in the widget's carrot menu or the dashboard's user menu
+to turn CRRT action and navigation shortcuts off or back on. Shortcuts start enabled.
+The two preferences are independent and saved in this browser; the widget preference
+applies to the current website, not every site where CRRT is installed. Changes sync
+across tabs on the same origin. If storage is blocked, the setting lasts for this page.
+
+Mouse controls, Tab navigation, Enter/Space on focused buttons, and Escape to close or
+cancel remain available. No project permission or account change is required.

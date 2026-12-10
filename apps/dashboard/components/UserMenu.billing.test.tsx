@@ -2,14 +2,17 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-libra
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { UserMenu } from './UserMenu'
 import { route } from '../lib/routes'
+import type { User } from '@supabase/supabase-js'
 const fetchMock = vi.fn()
-const props = { apiBase: '/api', accessToken: 'session', user: { email: 'owner@example.com' } as never, onSignOut: vi.fn() }
-beforeEach(() => { vi.stubGlobal('fetch', fetchMock); fetchMock.mockReset() })
+let userSequence = 0
+const props = { apiBase: '/api', accessToken: 'session', user: { id: 'owner', email: 'owner@example.com' } as User, onSignOut: vi.fn() }
+beforeEach(() => { vi.stubGlobal('fetch', fetchMock); fetchMock.mockReset(); props.user = { ...props.user, id: `owner-${++userSequence}` } })
 afterEach(() => { cleanup(); vi.unstubAllGlobals() })
 it('offers account billing without any project and preserves sign out', async () => {
   fetchMock.mockResolvedValue({ ok: true, json: async () => ({ enabled: true }) })
   render(<UserMenu {...props} />)
-  expect(fetchMock).not.toHaveBeenCalled()
+  expect(fetchMock).toHaveBeenCalledTimes(1)
+  await act(async () => {})
   fireEvent.click(screen.getByTitle('owner@example.com'))
   expect(screen.getByRole('link', { name: 'MCP connections' })).toHaveAttribute('href', route('/mcp-auth'))
   expect(await screen.findByRole('link', { name: 'Billing' })).toHaveAttribute('href', route('/billing'))
@@ -24,7 +27,7 @@ it.each(['disabled', 'invalid', 'http', 'network'])('hides billing when availabi
   await act(async () => fireEvent.click(screen.getByTitle('owner@example.com')))
   expect(screen.queryByRole('link', { name: 'Billing' })).not.toBeInTheDocument()
 })
-it('ignores stale availability after the menu closes', async () => {
+it('keeps the availability result when a closed menu is opened again', async () => {
   let resolve!: (value: unknown) => void
   fetchMock.mockReturnValue(new Promise((done) => { resolve = done }))
   render(<UserMenu {...props} />)
@@ -33,5 +36,96 @@ it('ignores stale availability after the menu closes', async () => {
   await act(async () => resolve({ ok: true, json: async () => ({ enabled: true }) }))
   expect(screen.queryByText('Billing')).not.toBeInTheDocument()
   fireEvent.click(screen.getByTitle('owner@example.com'))
-  await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2))
+  expect(screen.getByRole('link', { name: 'Billing' })).toBeInTheDocument()
+  expect(fetchMock).toHaveBeenCalledTimes(1)
+})
+
+it('reuses availability across remounts and token refresh without another request', async () => {
+  fetchMock.mockResolvedValue({ ok: true, json: async () => ({ enabled: true }) })
+  const first = render(<UserMenu {...props} />)
+  await act(async () => {})
+  first.unmount()
+  const second = render(<UserMenu {...props} />)
+  await act(async () => {})
+  second.rerender(<UserMenu {...props} accessToken="refreshed-session" />)
+  await act(async () => {})
+  fireEvent.click(screen.getByTitle('owner@example.com'))
+  expect(screen.getByRole('link', { name: 'Billing' })).toBeInTheDocument()
+  fireEvent.click(screen.getByTitle('owner@example.com'))
+  fireEvent.click(screen.getByTitle('owner@example.com'))
+  expect(screen.getByRole('link', { name: 'Billing' })).toBeInTheDocument()
+  expect(fetchMock).toHaveBeenCalledTimes(1)
+})
+
+it('retries a failed check on token refresh but not on menu opens', async () => {
+  fetchMock.mockResolvedValueOnce({ ok: false })
+  const menu = render(<UserMenu {...props} />)
+  await act(async () => {})
+  fireEvent.click(screen.getByTitle('owner@example.com'))
+  fireEvent.click(screen.getByTitle('owner@example.com'))
+  fireEvent.click(screen.getByTitle('owner@example.com'))
+  expect(fetchMock).toHaveBeenCalledTimes(1)
+  expect(screen.queryByRole('link', { name: 'Billing' })).not.toBeInTheDocument()
+  fetchMock.mockResolvedValue({ ok: true, json: async () => ({ enabled: true }) })
+  menu.rerender(<UserMenu {...props} accessToken="refreshed-session" />)
+  expect(await screen.findByRole('link', { name: 'Billing' })).toBeInTheDocument()
+  expect(fetchMock).toHaveBeenCalledTimes(2)
+  expect(fetchMock).toHaveBeenLastCalledWith('/api/v1/billing?availability=1', { headers: { Authorization: 'Bearer refreshed-session' } })
+})
+
+it('ignores stale results from an unmounted menu and isolates another account or API', async () => {
+  let resolve!: (value: unknown) => void
+  fetchMock.mockReturnValueOnce(new Promise(done => { resolve = done }))
+  const first = render(<UserMenu {...props} />)
+  first.unmount()
+  fetchMock.mockResolvedValue({ ok: true, json: async () => ({ enabled: false }) })
+  const second = render(<UserMenu {...props} user={{ ...props.user, id: 'other' }} />)
+  await act(async () => resolve({ ok: true, json: async () => ({ enabled: true }) }))
+  fireEvent.click(screen.getByTitle('owner@example.com'))
+  expect(screen.queryByRole('link', { name: 'Billing' })).not.toBeInTheDocument()
+  second.rerender(<UserMenu {...props} apiBase="/other-api" />)
+  await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(3))
+  expect(fetchMock).toHaveBeenLastCalledWith('/other-api/v1/billing?availability=1', { headers: { Authorization: 'Bearer session' } })
+})
+
+it('toggles and persists the dashboard keyboard preference', async () => {
+  fetchMock.mockResolvedValue({ ok: true, json: async () => ({ enabled: false }) })
+  const getItem = vi.fn(() => null)
+  const setItem = vi.fn()
+  vi.stubGlobal('localStorage', { getItem, setItem })
+  render(<UserMenu {...props} />)
+  fireEvent.click(screen.getByTitle('owner@example.com'))
+  const toggle = screen.getByRole('switch', { name: 'Keyboard shortcuts' })
+  expect(toggle).toHaveAttribute('aria-checked', 'true')
+  fireEvent.click(toggle)
+  expect(toggle).toHaveAttribute('aria-checked', 'false')
+  expect(setItem).toHaveBeenCalledWith('crrt:keyboard-shortcuts:dashboard', 'disabled')
+  fireEvent.click(toggle)
+  expect(toggle).toHaveAttribute('aria-checked', 'true')
+})
+
+it('holds the project tools, theme and super admin that left the shell', async () => {
+  fetchMock.mockResolvedValue({ ok: true, json: async () => ({ enabled: false }) })
+  const toggleTheme = vi.fn()
+  const onOpenSuperAdmin = vi.fn()
+  const menu = render(<UserMenu {...props} theme="dark" toggleTheme={toggleTheme} auditHref="/a" documentsHref="/d" onOpenSuperAdmin={onOpenSuperAdmin} />)
+  await act(async () => {})
+  const trigger = screen.getByRole('button', { name: 'Account menu' })
+  expect(trigger).toHaveAttribute('aria-expanded', 'false')
+  fireEvent.click(trigger)
+  expect(trigger).toHaveAttribute('aria-expanded', 'true')
+  expect(screen.getByRole('link', { name: 'Run audit' })).toHaveAttribute('href', '/a')
+  expect(screen.getByRole('link', { name: 'Documents' })).toHaveAttribute('href', '/d')
+  fireEvent.click(screen.getByRole('button', { name: 'Switch to light mode' }))
+  expect(toggleTheme).toHaveBeenCalledOnce()
+  expect(screen.queryByRole('button', { name: 'Super admin' })).toBeNull()
+  fireEvent.click(trigger)
+  fireEvent.click(screen.getByRole('button', { name: 'Super admin' }))
+  expect(onOpenSuperAdmin).toHaveBeenCalledOnce()
+  menu.rerender(<UserMenu {...props} theme="light" toggleTheme={toggleTheme} />)
+  fireEvent.click(trigger)
+  expect(screen.getByRole('button', { name: 'Switch to dark mode' })).toBeInTheDocument()
+  expect(screen.queryByRole('link', { name: 'Run audit' })).toBeNull()
+  expect(screen.queryByRole('link', { name: 'Documents' })).toBeNull()
+  expect(screen.queryByRole('button', { name: 'Super admin' })).toBeNull()
 })

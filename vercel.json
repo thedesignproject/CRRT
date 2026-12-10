@@ -7,13 +7,11 @@
   "git": {
     "deploymentEnabled": false
   },
-  "functions": {
-    "api/**/*.ts": {
-      "memory": 128,
-      "maxDuration": 60
-    }
-  },
+  "builds": [
+    { "src": "package.json", "use": "@vercel/static-build" }
+  ],
   "crons": [
+    { "path": "/api/v1/internal/record-worker", "schedule": "* * * * *" },
     { "path": "/api/v1/internal/mcp-cleanup", "schedule": "23 3 * * *" },
     { "path": "/api/v1/internal/extension-image-cleanup", "schedule": "* * * * *" },
     {
@@ -29,6 +27,8 @@
     { "source": "/d/:slug", "destination": "/index.html" },
     { "source": "/privacy", "destination": "/index.html" },
     { "source": "/support", "destination": "/index.html" },
+    { "source": "/terms", "destination": "/index.html" },
+    { "source": "/appsumo", "destination": "/index.html" },
     { "source": "/dashboard", "destination": "/dashboard/index.html" },
     { "source": "/dashboard/:path*", "destination": "/dashboard/index.html" }
   ],

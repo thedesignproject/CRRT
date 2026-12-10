@@ -1,3 +1,4 @@
+import { createHash, timingSafeEqual } from 'node:crypto'
 import type { VercelRequest, VercelResponse } from '@vercel/node'
 import { parsePlanFailure, PLAN_MESSAGES } from './billing/plan-errors.js'
 
@@ -76,6 +77,11 @@ export function firstHeaderValue(value: string | string[] | undefined) {
   const raw = Array.isArray(value) ? value[0] : value
   if (!raw) return undefined
   return raw.split(',')[0]?.trim() || undefined
+}
+
+export function isBearerSecret(header: string | string[] | undefined, secret: string) {
+  const digest = (value: string) => createHash('sha256').update(value).digest()
+  return timingSafeEqual(digest(firstHeaderValue(header) ?? ''), digest(`Bearer ${secret}`))
 }
 
 export function getAppUrl(req: VercelRequest): string {
