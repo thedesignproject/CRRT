@@ -141,6 +141,66 @@ export const resourcePages = [
     "description": "Collect asynchronous prototype feedback with a stable build, a bounded task, a common feedback format, and a named decision owner. Make assumptions and…"
   },
   {
+    "path": "/resources/how-to-find-typography-mismatches-in-a-prototype",
+    "title": "How to find typography mismatches in a prototype | CRRT",
+    "description": "Find typography mismatches by comparing the loaded family, weight, size, line height, letter spacing, container width, and text content. Check the…"
+  },
+  {
+    "path": "/resources/how-to-fix-spacing-drift-without-random-pixel-tweaks",
+    "title": "How to fix spacing drift without random pixel tweaks | CRRT",
+    "description": "Fix spacing drift by identifying the relationship being spaced, checking the layout constraint, and mapping recurring values to the approved spacing…"
+  },
+  {
+    "path": "/resources/how-to-translate-auto-layout-intent-into-browser-constraints",
+    "title": "How to translate Auto Layout intent into browser constraints | CRRT",
+    "description": "Translate Auto Layout intent by identifying direction, wrapping, intrinsic sizing, alignment, and constraints before choosing browser layout rules.…"
+  },
+  {
+    "path": "/resources/why-do-shadows-borders-and-radii-feel-wrong-in-code",
+    "title": "Why do shadows, borders, and radii feel wrong in code? | CRRT",
+    "description": "Borders, shadows, and radii can look wrong because the wrong semantic role, surface, size, or clipping rule is applied. Compare the complete surface…"
+  },
+  {
+    "path": "/resources/how-to-move-raw-colors-into-semantic-design-tokens",
+    "title": "How to move raw colors into semantic design tokens | CRRT",
+    "description": "Move raw colors into semantic tokens by inventorying actual uses, grouping them by purpose, naming stable roles, and migrating a bounded set of…"
+  },
+  {
+    "path": "/resources/how-to-choose-line-height-for-dense-product-interfaces",
+    "title": "How to choose line height for dense product interfaces | CRRT",
+    "description": "Choose line height by reviewing readable multiline content, density, and component constraints together. Inspect the line box and surrounding spacing…"
+  },
+  {
+    "path": "/resources/how-to-decide-whether-two-buttons-need-one-component",
+    "title": "How to decide whether two buttons need one component | CRRT",
+    "description": "Decide whether two buttons should share a component by comparing their purpose, behavior, states, accessibility contract, and styling rules. Similar…"
+  },
+  {
+    "path": "/resources/how-to-audit-component-drift-across-product-screens",
+    "title": "How to audit component drift across product screens | CRRT",
+    "description": "Audit component drift by comparing the same roles and states across real consumers. Record deviations, distinguish intentional exceptions, and fix the…"
+  },
+  {
+    "path": "/resources/how-to-keep-design-and-code-token-names-aligned",
+    "title": "How to keep design and code token names aligned | CRRT",
+    "description": "Keep design and code token names aligned through a shared role vocabulary, an explicit mapping, and ownership of changes. Do not assume a matching…"
+  },
+  {
+    "path": "/resources/how-to-review-a-shared-component-change-across-consumers",
+    "title": "How to review a shared-component change across consumers | CRRT",
+    "description": "Review a shared-component change by identifying its consumers, choosing representative states, and checking the accepted contract in each relevant…"
+  },
+  {
+    "path": "/resources/how-to-retire-duplicate-components-safely",
+    "title": "How to retire duplicate components safely | CRRT",
+    "description": "Retire duplicate components by confirming a replacement contract, migrating consumers in bounded groups, and removing the old implementation only after…"
+  },
+  {
+    "path": "/resources/how-to-turn-repeated-ui-feedback-into-system-improvements",
+    "title": "How to turn repeated UI feedback into system improvements | CRRT",
+    "description": "Turn repeated UI feedback into system improvements by identifying the recurring rule, checking independent consumers, and deciding whether the cause…"
+  },
+  {
     "path": "/resources/how-to-define-review-rounds-without-endless-revisions",
     "title": "How to define review rounds without endless revisions | CRRT",
     "description": "Define review rounds with a named build, decision scope, response window, owner, and completion criteria. Preserve new requests without silently…"
