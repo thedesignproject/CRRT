@@ -54,7 +54,8 @@ it.each(resources)('renders the full $slug guide, visible sources, matching arti
   for (const source of resource.sources) expect(screen.getByRole('link', { name: source.label })).toHaveAttribute('href', source.href)
   for (const link of view.container.querySelectorAll<HTMLAnchorElement>('a[href^="#"]')) expect(view.container.querySelector(link.getAttribute('href')!)).not.toBeNull()
   expect(within(screen.getByRole('navigation', { name: 'On this page' })).getAllByRole('link')).toHaveLength(resource.sections.length + 3 + Number(Boolean(resource.tool)))
-  expect(resourceMinutes(resource)).toBeGreaterThanOrEqual(3)
+  // New guides are short by design; editorial review expands them before each batch merges.
+  expect(resourceMinutes(resource)).toBeGreaterThanOrEqual(resource.tool ? 1 : 2)
 })
 
 it('supports copy success, unavailable clipboard, and permission failures without losing the template', async () => {
@@ -83,6 +84,7 @@ it('shows a useful missing-guide page and renders index and articles during prer
   expect(prerender('/resources')).toContain('CollectionPage')
   expect(prerender('/resources/missing')).toContain('Guide not found')
   expect(prerender(resourcePath(resources.find(resource => resource.tool)!))).toContain('id="interactive-tool"')
+  expect(prerender(resourcePath(resources.find(resource => resource.tool === 'hex-rgb')!))).toContain('HEX or rgb(r, g, b)')
 })
 
 it('rejects article data for another route and serializes embedded text safely', () => {

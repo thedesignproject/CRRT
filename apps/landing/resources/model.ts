@@ -1,3 +1,6 @@
+export type ResourceToolKind = 'contrast' | 'units' | 'feedback' | 'hex-rgb' | 'similar-colors' | 'type-scale' | 'spacing' | 'token-diff' | 'overlay' | 'crop' | 'state-matrix' | 'stress-text' | 'annotator'
+/** The original three tools live in ResourceTool; every other kind renders through ExtendedResourceTools. */
+export const isCoreTool = (kind: ResourceToolKind) => kind === 'contrast' || kind === 'units' || kind === 'feedback'
 export const resourceTracks = [
   { id: 'design-systems', label: 'Design systems', description: 'Give every screen the same set of rules.', detail: 'Tokens, components, and consistency as your product grows.', figure: 'Exploded' },
   { id: 'agentic-workflows', label: 'Agentic workflows', description: 'Turn a sharp eye into a shipped fix.', detail: 'Clear feedback, bounded changes, and a review you can trust.', figure: 'Branches' },
@@ -12,6 +15,12 @@ export type ResourceSection = {
   items?: string[]
   code?: string
 }
+export type ResourceToolConfig = {
+  name: string
+  purpose: string
+  limit: string
+  table?: { title: string; columns: string[]; rows: string[][] }
+}
 export type Resource = {
   slug: string
   track: ResourceTrack
@@ -24,13 +33,16 @@ export type Resource = {
   questions: { question: string; answer: string }[]
   sources: { label: string; href: string }[]
   related: string[]
-  tool?: 'contrast' | 'units' | 'feedback'
+  tool?: ResourceToolKind
+  briefId?: number
+  utilityId?: number
+  toolConfig?: ResourceToolConfig
 }
 
 export const resourceDate = '2026-11-02'
 export const resourceAuthor = { '@type': 'Organization', name: 'CRRT', url: 'https://crrt.ai/' }
 
-export type ResourceSummary = Omit<Resource, 'answer' | 'sections' | 'questions' | 'sources' | 'related' | 'seoTitle'> & { minutes: number }
+export type ResourceSummary = Omit<Resource, 'answer' | 'sections' | 'questions' | 'sources' | 'related' | 'seoTitle' | 'briefId' | 'utilityId' | 'toolConfig'> & { minutes: number }
 
 export const resourcePath = (resource: Pick<Resource, 'slug'>) => `/resources/${resource.slug}`
 

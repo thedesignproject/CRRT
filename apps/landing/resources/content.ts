@@ -1,8 +1,12 @@
 import type { Resource } from './model.ts'
+import { fullBriefArticles } from './fullBriefArticles.ts'
+import { utilityResources } from './utilityContent.ts'
+import { utilityDefinitions } from './utilityDefinitions.ts'
+import { briefTopics } from './brief.generated.ts'
 import { additionalResources } from './additionalContent.ts'
 export * from './model.ts'
 
-export const resources: Resource[] = [
+const initialResources: Resource[] = [
   {
     slug: 'design-tokens-for-ai-prototypes', track: 'design-systems',
     title: 'Design tokens for AI prototypes: start with one screen',
@@ -197,3 +201,18 @@ export const resources: Resource[] = [
   },
   ...additionalResources,
 ]
+
+// Guides whose text is published on a tool page instead of their own URL.
+const foldedGuideIds = new Set(utilityDefinitions.map(item => item.guideId))
+const authored = [...initialResources, ...fullBriefArticles.filter(article => !foldedGuideIds.has(article.briefId!)), ...utilityResources]
+const published = new Set(authored.map(resource => resource.slug))
+
+export const resources: Resource[] = authored.map(resource => {
+  const topic = briefTopics.find(topic => topic.slug === resource.slug)
+  const utilityId = resource.tool === 'contrast' ? 2 : resource.tool === 'units' ? 6 : resource.tool === 'feedback' ? 18 : resource.utilityId
+  // Related candidates can name cut or not-yet-released pages; link only pages in this build.
+  const candidates = resource.related.filter(slug => published.has(slug) && slug !== resource.slug)
+  const sameTrack = authored.filter(other => other.track === resource.track && other.slug !== resource.slug && !candidates.includes(other.slug)).map(other => other.slug)
+  const related = [...candidates, ...sameTrack].slice(0, 2)
+  return { ...resource, related, ...(topic ? { briefId: topic.id } : {}), ...(utilityId ? { utilityId } : {}) }
+})

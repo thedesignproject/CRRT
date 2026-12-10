@@ -1,0 +1,53 @@
+URL,Title,Type,Release batch,Planned merge,Editorial status,Human reviewer,Review date,Claim checks and sources,Original evidence or example review,Publish decision
+https://crrt.ai/resources/hex-rgb-converter,HEX / RGB converter,Tool,1,2026-12-15,Needs human review,,,,,Pending
+https://crrt.ai/resources/similar-color-finder,Similar-color finder,Tool,1,2026-12-15,Needs human review,,,,,Pending
+https://crrt.ai/resources/type-scale-playground,Type-scale playground,Tool,1,2026-12-15,Needs human review,,,,,Pending
+https://crrt.ai/resources/spacing-scale-mapper,Spacing-scale mapper,Tool,1,2026-12-15,Needs human review,,,,,Pending
+https://crrt.ai/resources/token-file-diff,Token-file diff,Tool,1,2026-12-15,Needs human review,,,,,Pending
+https://crrt.ai/resources/screenshot-overlay,Screenshot overlay,Tool,1,2026-12-15,Needs human review,,,,,Pending
+https://crrt.ai/resources/image-crop-playground,Image-crop playground,Tool,1,2026-12-15,Needs human review,,,,,Pending
+https://crrt.ai/resources/component-state-matrix,Component-state matrix,Tool,1,2026-12-15,Needs human review,,,,,Pending
+https://crrt.ai/resources/text-stress-test-generator,Text stress-test generator,Tool,1,2026-12-15,Needs human review,,,,,Pending
+https://crrt.ai/resources/screenshot-annotator,Screenshot annotator,Tool,1,2026-12-15,Needs human review,,,,,Pending
+https://crrt.ai/resources/how-to-separate-design-preference-from-a-usability-problem,How to separate design preference from a usability problem,Guide,2,2027-01-05,Needs human review,,,,,Pending
+https://crrt.ai/resources/when-should-feedback-include-video-instead-of-screenshots,When should feedback include video instead of screenshots?,Guide,2,2027-01-05,Needs human review,,,,,Pending
+https://crrt.ai/resources/how-to-report-a-bug-that-appears-only-after-interaction,How to report a bug that appears only after interaction,Guide,2,2027-01-05,Needs human review,,,,,Pending
+https://crrt.ai/resources/how-to-turn-conflicting-stakeholder-comments-into-a-decision,How to turn conflicting stakeholder comments into a decision,Guide,2,2027-01-05,Needs human review,,,,,Pending
+https://crrt.ai/resources/how-to-triage-a-large-feedback-batch,How to triage a large feedback batch,Guide,2,2027-01-05,Needs human review,,,,,Pending
+https://crrt.ai/resources/how-to-keep-feedback-attached-to-the-right-prototype-version,How to keep feedback attached to the right prototype version,Guide,2,2027-01-05,Needs human review,,,,,Pending
+https://crrt.ai/resources/how-to-collect-asynchronous-review-without-a-long-meeting,How to collect asynchronous review without a long meeting,Guide,2,2027-01-05,Needs human review,,,,,Pending
+https://crrt.ai/resources/how-to-find-typography-mismatches-in-a-prototype,How to find typography mismatches in a prototype,Guide,3,2027-01-19,Needs human review,,,,,Pending
+https://crrt.ai/resources/how-to-fix-spacing-drift-without-random-pixel-tweaks,How to fix spacing drift without random pixel tweaks,Guide,3,2027-01-19,Needs human review,,,,,Pending
+https://crrt.ai/resources/how-to-translate-auto-layout-intent-into-browser-constraints,How to translate Auto Layout intent into browser constraints,Guide,3,2027-01-19,Needs human review,,,,,Pending
+https://crrt.ai/resources/why-do-shadows-borders-and-radii-feel-wrong-in-code,"Why do shadows, borders, and radii feel wrong in code?",Guide,3,2027-01-19,Needs human review,,,,,Pending
+https://crrt.ai/resources/how-to-move-raw-colors-into-semantic-design-tokens,How to move raw colors into semantic design tokens,Guide,3,2027-01-19,Needs human review,,,,,Pending
+https://crrt.ai/resources/how-to-choose-line-height-for-dense-product-interfaces,How to choose line height for dense product interfaces,Guide,3,2027-01-19,Needs human review,,,,,Pending
+https://crrt.ai/resources/how-to-decide-whether-two-buttons-need-one-component,How to decide whether two buttons need one component,Guide,3,2027-01-19,Needs human review,,,,,Pending
+https://crrt.ai/resources/how-to-audit-component-drift-across-product-screens,How to audit component drift across product screens,Guide,3,2027-01-19,Needs human review,,,,,Pending
+https://crrt.ai/resources/how-to-keep-design-and-code-token-names-aligned,How to keep design and code token names aligned,Guide,3,2027-01-19,Needs human review,,,,,Pending
+https://crrt.ai/resources/how-to-review-a-shared-component-change-across-consumers,How to review a shared-component change across consumers,Guide,3,2027-01-19,Needs human review,,,,,Pending
+https://crrt.ai/resources/how-to-retire-duplicate-components-safely,How to retire duplicate components safely,Guide,3,2027-01-19,Needs human review,,,,,Pending
+https://crrt.ai/resources/how-to-turn-repeated-ui-feedback-into-system-improvements,How to turn repeated UI feedback into system improvements,Guide,3,2027-01-19,Needs human review,,,,,Pending
+https://crrt.ai/resources/how-to-make-an-agent-reuse-components-instead-of-inventing-them,How to make an agent reuse components instead of inventing them,Guide,4,2027-02-02,Needs human review,,,,,Pending
+https://crrt.ai/resources/which-design-rules-belong-in-linters-versus-human-review,Which design rules belong in linters versus human review?,Guide,4,2027-02-02,Needs human review,,,,,Pending
+https://crrt.ai/resources/how-to-evaluate-whether-design-system-context-improves-agent-output,How to evaluate whether design-system context improves agent output,Guide,4,2027-02-02,Needs human review,,,,,Pending
+https://crrt.ai/resources/how-to-break-a-large-design-change-into-reviewable-tasks,How to break a large design change into reviewable tasks,Guide,4,2027-02-02,Needs human review,,,,,Pending
+https://crrt.ai/resources/how-to-pass-screenshots-and-element-context-to-an-agent,How to pass screenshots and element context to an agent,Guide,4,2027-02-02,Needs human review,,,,,Pending
+https://crrt.ai/resources/how-to-handle-ambiguous-feedback-before-an-agent-starts,How to handle ambiguous feedback before an agent starts,Guide,4,2027-02-02,Needs human review,,,,,Pending
+https://crrt.ai/resources/how-to-report-an-unsuccessful-agent-fix,How to report an unsuccessful agent fix,Guide,4,2027-02-02,Needs human review,,,,,Pending
+https://crrt.ai/resources/how-to-distinguish-a-convincing-mockup-from-a-working-flow,How to distinguish a convincing mockup from a working flow,Guide,4,2027-02-02,Needs human review,,,,,Pending
+https://crrt.ai/resources/how-to-review-generated-tables-with-realistic-data,How to review generated tables with realistic data,Guide,4,2027-02-02,Needs human review,,,,,Pending
+https://crrt.ai/resources/how-to-check-navigation-and-back-button-behavior-in-a-prototype,How to check navigation and back-button behavior in a prototype,Guide,4,2027-02-02,Needs human review,,,,,Pending
+https://crrt.ai/resources/how-to-review-component-interactions-as-well-as-visuals,How to review component interactions as well as visuals,Guide,5,2027-02-16,Needs human review,,,,,Pending
+https://crrt.ai/resources/what-can-screenshot-comparison-prove-and-what-can-it-miss,What can screenshot comparison prove—and what can it miss?,Guide,5,2027-02-16,Needs human review,,,,,Pending
+https://crrt.ai/resources/how-to-distinguish-intentional-visual-changes-from-regressions,How to distinguish intentional visual changes from regressions,Guide,5,2027-02-16,Needs human review,,,,,Pending
+https://crrt.ai/resources/how-to-stabilize-screenshots-for-reliable-comparisons,How to stabilize screenshots for reliable comparisons,Guide,5,2027-02-16,Needs human review,,,,,Pending
+https://crrt.ai/resources/how-to-review-keyboard-access-after-an-agent-ui-change,How to review keyboard access after an agent UI change,Guide,5,2027-02-16,Needs human review,,,,,Pending
+https://crrt.ai/resources/how-to-verify-error-messages-help-users-recover,How to verify error messages help users recover,Guide,5,2027-02-16,Needs human review,,,,,Pending
+https://crrt.ai/resources/how-to-check-layout-after-text-zoom-and-content-expansion,How to check layout after text zoom and content expansion,Guide,5,2027-02-16,Needs human review,,,,,Pending
+https://crrt.ai/resources/how-to-define-review-rounds-without-endless-revisions,How to define review rounds without endless revisions,Guide,2,2027-01-05,Needs human review,,,,,Pending
+https://crrt.ai/resources/how-to-distinguish-product-feedback-from-new-project-scope,How to distinguish product feedback from new project scope,Guide,2,2027-01-05,Needs human review,,,,,Pending
+https://crrt.ai/resources/screenshot-comments-versus-element-pinned-feedback,Screenshot comments versus element-pinned feedback,Guide,5,2027-02-16,Needs human review,,,,,Pending
+https://crrt.ai/resources/slack-only-review-versus-feedback-attached-to-a-prototype,Slack-only review versus feedback attached to a prototype,Guide,5,2027-02-16,Needs human review,,,,,Pending
+https://crrt.ai/resources/manual-prompts-versus-mcp-feedback-handoff,Manual prompts versus MCP feedback handoff,Guide,4,2027-02-02,Needs human review,,,,,Pending
+https://crrt.ai/resources/inflight-and-crrt-which-prototype-review-workflow-fits,Inflight and CRRT: which prototype review workflow fits?,Guide,5,2027-02-16,Needs human review,,,,,Pending

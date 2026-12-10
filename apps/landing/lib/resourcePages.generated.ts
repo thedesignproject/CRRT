@@ -104,5 +104,55 @@ export const resourcePages = [
     "path": "/resources/visual-feedback-brief-builder",
     "title": "Visual feedback brief builder for UI changes | CRRT",
     "description": "Turn a UI observation into a copyable feedback brief with the target, observed problem, expected outcome, constraints, and verification steps."
+  },
+  {
+    "path": "/resources/hex-rgb-converter",
+    "title": "HEX vs RGB: convert colors without changing appearance | CRRT",
+    "description": "Convert opaque HEX and RGB colors by preserving the same three sRGB channel values. Changing notation does not change appearance; changing color space,…"
+  },
+  {
+    "path": "/resources/similar-color-finder",
+    "title": "How to find near-duplicate colors in a token set | CRRT",
+    "description": "Find near-duplicate colors as review candidates, then compare their semantic roles and consumers before consolidating them. Numerical similarity alone…"
+  },
+  {
+    "path": "/resources/type-scale-playground",
+    "title": "How to preview a type scale on real UI content | CRRT",
+    "description": "Preview a type scale on realistic headings, labels, and paragraphs before accepting it. Review hierarchy, wrapping, control fit, and long-form reading…"
+  },
+  {
+    "path": "/resources/spacing-scale-mapper",
+    "title": "How to map inconsistent spacing onto a shared scale | CRRT",
+    "description": "Map spacing values to a shared scale by identifying their roles, proposing nearby values, and reviewing the visual result. Keep deliberate exceptions…"
+  },
+  {
+    "path": "/resources/token-file-diff",
+    "title": "How to review design-token changes before release | CRRT",
+    "description": "Review a design-token change as a change to roles and consumers, not only a file diff. Identify added, removed, and changed tokens, inspect aliases,…"
+  },
+  {
+    "path": "/resources/screenshot-overlay",
+    "title": "Why does my prototype look different from my design? | CRRT",
+    "description": "A prototype can differ from its design because the comparison uses different fonts, viewport constraints, content, states, assets, or component rules.…"
+  },
+  {
+    "path": "/resources/image-crop-playground",
+    "title": "How to preserve image crop and aspect ratio from design | CRRT",
+    "description": "Preserve image treatment by matching the asset, container aspect ratio, fit mode, and focal position. Decide which part of the image must remain…"
+  },
+  {
+    "path": "/resources/component-state-matrix",
+    "title": "How to design empty, loading, error, and success states together | CRRT",
+    "description": "Design empty, loading, error, and success states around the same user task. State coverage should explain what the person knows and can do at each…"
+  },
+  {
+    "path": "/resources/text-stress-test-generator",
+    "title": "How to catch text overflow before components reach production | CRRT",
+    "description": "Catch text overflow by reviewing components with long labels, expanded messages, empty values, and narrow containers. Preserve the content needed for…"
+  },
+  {
+    "path": "/resources/screenshot-annotator",
+    "title": "How to point to the right element on a crowded screen | CRRT",
+    "description": "Point to an element with its label, surrounding container, interaction state, and visual evidence. When a screen contains repeated controls, identify…"
   }
 ]

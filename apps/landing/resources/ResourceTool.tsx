@@ -80,7 +80,7 @@ function FeedbackBuilder() {
   </>
 }
 
-function ToolCopy({ text, label = 'Copy result' }: { text: string; label?: string }) {
+export function ToolCopy({ text, label = 'Copy result' }: { text: string; label?: string }) {
   const [feedback, setFeedback] = useState({ text: '', kind: 'idle' })
   const status = feedback.text === text ? feedback.kind : 'idle'
   async function copy() {

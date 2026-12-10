@@ -17,7 +17,7 @@ it.each(resources.filter(resource => resource.tool))('hydrates the prerendered $
   document.body.append(data)
   render(await loadLandingApp(resourcePath(resource)))
   expect(screen.getByRole('region', { name: 'Interactive tool' })).toBeInTheDocument()
-  expect(screen.queryAllByRole('textbox').length + screen.queryAllByRole('spinbutton').length).toBeGreaterThan(0)
+  expect(screen.getByRole('region', { name: 'Interactive tool' }).querySelector('input, select, textarea')).not.toBeNull()
 })
 
 it.each(['/resources', '/resources/', '/resources/design-tokens-for-ai-prototypes', '/resources/missing'])('loads only the resource surface for %s', async path => {

@@ -12,6 +12,8 @@ import { AppsumoPage } from './legal/AppsumoPage'
 import { ThemeProvider } from '../../src/design-system'
 import { ResourcesPage } from './resources/ResourcesPage'
 import { ResourceTool } from './resources/ResourceTool'
+import { ExtendedResourceTools } from './resources/ExtendedResourceTools'
+import { isCoreTool } from './resources/model'
 import { ResourceArticle } from './resources/ResourceArticle'
 import { ResourcesIndex } from './resources/ResourcesIndex'
 import { readResourceData } from './resources/readResourceData'
@@ -42,7 +44,7 @@ function RoutedApp() {
 
   if (publicPath === '/resources' || publicPath.startsWith('/resources/')) {
     const article = readResourceData(initialPath)
-    return <ResourcesPage pathname={initialPath} article={article}>{publicPath === '/resources' ? <ResourcesIndex /> : article && <ResourceArticle resource={article} tool={article.tool && <ResourceTool kind={article.tool} />} />}</ResourcesPage>
+    return <ResourcesPage pathname={initialPath} article={article}>{publicPath === '/resources' ? <ResourcesIndex /> : article && <ResourceArticle resource={article} tool={article.tool && (isCoreTool(article.tool) ? <ResourceTool kind={article.tool} /> : <ExtendedResourceTools kind={article.tool} config={article.toolConfig} />)} />}</ResourcesPage>
   }
 
   if (publicPath === '/privacy') {
