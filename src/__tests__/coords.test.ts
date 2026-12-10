@@ -1,6 +1,12 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { clientToPagePercent, elementOffset, findPinElement, fromPagePercent, fromPagePercentFixed, pinTargetVisible, toPagePercent } from '../components/FeedbackWidget/coords'
 
+// happy-dom's scrollX/scrollY are getters, so tests pin them as own values.
+function scrollWindow(x: number, y: number) {
+  Object.defineProperty(window, 'scrollX', { configurable: true, value: x })
+  Object.defineProperty(window, 'scrollY', { configurable: true, value: y })
+}
+
 describe('coords', () => {
   let originalScrollWidth: PropertyDescriptor | undefined
   let originalScrollHeight: PropertyDescriptor | undefined
@@ -10,13 +16,14 @@ describe('coords', () => {
     originalScrollHeight = Object.getOwnPropertyDescriptor(document.documentElement, 'scrollHeight')
     Object.defineProperty(document.documentElement, 'scrollWidth', { configurable: true, value: 1000 })
     Object.defineProperty(document.documentElement, 'scrollHeight', { configurable: true, value: 2000 })
-    window.scrollX = 0
-    window.scrollY = 0
+    scrollWindow(0, 0)
   })
 
   afterEach(() => {
     if (originalScrollWidth) Object.defineProperty(document.documentElement, 'scrollWidth', originalScrollWidth)
     if (originalScrollHeight) Object.defineProperty(document.documentElement, 'scrollHeight', originalScrollHeight)
+    Reflect.deleteProperty(window, 'scrollX')
+    Reflect.deleteProperty(window, 'scrollY')
   })
 
   it('toPagePercent converts pixels to percent of document', () => {
@@ -34,16 +41,14 @@ describe('coords', () => {
   })
 
   it('fromPagePercentFixed subtracts current scroll offsets', () => {
-    window.scrollX = 100
-    window.scrollY = 200
+    scrollWindow(100, 200)
     expect(fromPagePercentFixed(50, 50)).toEqual({ fixedX: 400, fixedY: 800 })
   })
 
   it('round-trips client coordinates relative to the layout viewport on Safari', () => {
     const viewport = { offsetLeft: 30, offsetTop: 45, pageLeft: 130, pageTop: 445 } as VisualViewport
     vi.stubGlobal('visualViewport', viewport)
-    window.scrollX = 130
-    window.scrollY = 445
+    scrollWindow(130, 445)
     try {
       expect(clientToPagePercent(150, 100)).toEqual({ x: 25, y: 25 })
       expect(fromPagePercentFixed(25, 25)).toEqual({ fixedX: 150, fixedY: 100 })
