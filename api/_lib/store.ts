@@ -1,4 +1,5 @@
-import { getServiceSupabase } from './supabase.js'
+import { getPrivilegedHeaders, getServiceSupabase } from './supabase.js'
+import { issueScreenshotUrl } from './issue-screenshot.js'
 import {
   AdminQueryError,
   decodeAdminCursor,
@@ -6,18 +7,19 @@ import {
   type AdminPage,
 } from './admin-pagination.js'
 import { fromLegacyStatus, toLegacyStatus, type ImplementationStatus, type ReviewStatus } from './status.js'
-import { effectiveProjectRole, projectCapabilities, type FeedbackVisibility, type ProjectRole, type StoredProjectRole } from './project-capabilities.js'
+import { effectiveProjectRole, projectCapabilities, projectFeedbackAllowed, type FeedbackVisibility, type ProjectRole, type StoredProjectRole } from './project-capabilities.js'
 
-// Every table/storage operation in this module goes through the service-role
+// Every table/storage operation in this module goes through the secret-key
 // client. Every public table has RLS enabled with no permissive policy
 // (migration 0004), so the anon key — which ships in the dashboard bundle —
-// can't reach them directly. The service-role client bypasses RLS; each
+// can't reach them directly. The secret-key client bypasses RLS; each
 // function below enforces its own scoping (project membership, user_id, project
 // key) and callers gate access via `requireUser` / `requireProjectMembership`
 // in `api/`.
 const getSupabase = getServiceSupabase
 
 type CommentRow = {
+  created_by_user_id?: string | null
   id: string
   project_id: string
   url: string | null
@@ -49,7 +51,7 @@ type CommentRow = {
 // Single source of truth for comment selects — an omission here (or a
 // hand-rolled select list elsewhere) silently drops fields from responses.
 const COMMENT_COLUMNS =
-  'id, project_id, url, x, y, element, comment, status, implementation_status, claimed_by_agent_id, image_url, source, visibility, screenshot_storage_path, author_name, target_type, anchor, created_at, updated_at'
+  'id, project_id, created_by_user_id, url, x, y, element, comment, status, implementation_status, claimed_by_agent_id, image_url, source, visibility, screenshot_storage_path, author_name, target_type, anchor, created_at, updated_at'
 const COMMENT_GITHUB_ISSUE_COLUMNS =
   `${COMMENT_COLUMNS}, github_issue_number, github_issue_url, github_issue_created_at, github_issue_lease_token, github_issue_lease_expires_at, github_issue_uncertain_at`
 const COMMENT_PROJECT_EXTERNAL_WORK_COLUMNS =
@@ -59,12 +61,14 @@ type ProjectRow = {
   public_key: string
   slug: string
   name: string
+  widget_private?: boolean
+  feedback_access?: string
   allowed_origins: string[] | null
   created_at: string
   updated_at: string
 }
 
-const PROJECT_COLUMNS = 'public_key, slug, name, allowed_origins, created_at, updated_at'
+const PROJECT_COLUMNS = 'public_key, slug, name, allowed_origins, widget_private, feedback_access, created_at, updated_at'
 
 type ProjectMemberRow = {
   project_key: string
@@ -278,6 +282,7 @@ type EventRow = {
 }
 
 export type StoredComment = {
+  createdByUserId?: string | null
   id: string
   projectId: string
   pageUrl: string | null
@@ -313,8 +318,9 @@ export type StoredComment = {
   }>
 }
 
-function mapComment(row: CommentRow): StoredComment {
+export function mapComment(row: CommentRow): StoredComment {
   return {
+    createdByUserId: row.created_by_user_id,
     id: row.id,
     projectId: row.project_id,
     pageUrl: row.url,
@@ -382,18 +388,20 @@ async function mapProjectCommentWithPrivateImage(
   includeExternalWork = true,
 ) {
   const comment = includeExternalWork ? mapProjectComment(row) : mapComment(row)
-  if (row.source !== 'extension' || !row.screenshot_storage_path) return comment
+  if (!row.screenshot_storage_path) return comment
   const { data, error } = await client.storage.from('extension-feedback-images').createSignedUrl(row.screenshot_storage_path, 300)
   if (error && error.message !== 'Object not found') throw new Error(`Screenshot signing failed: ${error.message}`)
   return { ...comment, imageUrl: data?.signedUrl ?? null }
 }
 
-function mapProject(row: ProjectRow) {
+function mapProject(row: ProjectRow): { publicKey: string; slug: string; name: string; allowedOrigins: string[]; widgetPrivate?: boolean; feedbackAccess?: 'team' | 'admins'; createdAt: string; updatedAt: string } {
   return {
     publicKey: row.public_key,
     slug: row.slug,
     name: row.name,
     allowedOrigins: row.allowed_origins ?? [],
+    widgetPrivate: row.widget_private === true,
+    feedbackAccess: row.feedback_access === 'admins' ? 'admins' as const : 'team' as const,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
   }
@@ -461,12 +469,16 @@ function mapEvent(row: EventRow) {
   }
 }
 
-export async function listProjectsForUser(userId: string) {
+export async function listProjectsForUser(userId: string, options: { after?: string; limit?: number; name?: string } = {}) {
   const supabase = getSupabase()
-  const { data: memberRows, error: memberError } = await supabase
+  let membershipQuery = supabase
     .from('project_members')
-    .select('project_key, role, is_owner')
+    .select('project_key, user_id, role, is_owner, projects!inner(name)')
     .eq('user_id', userId)
+  if (options.after) membershipQuery = membershipQuery.gt('project_key', options.after)
+  if (options.name) membershipQuery = membershipQuery.eq('projects.name', options.name)
+  if (options.limit) membershipQuery = membershipQuery.order('project_key').limit(options.limit)
+  const { data: memberRows, error: memberError } = await membershipQuery
 
   if (memberError) throw new Error(memberError.message)
   const memberships = (memberRows || []) as ProjectMemberRow[]
@@ -487,17 +499,18 @@ export async function listProjectsForUser(userId: string) {
   return (data || []).map((row) => ({
     ...mapProject(row as ProjectRow),
     ...accessByProject.get((row as ProjectRow).public_key),
+    capabilities: projectFeedbackAllowed(accessByProject.get((row as ProjectRow).public_key)!.role, (row as ProjectRow).widget_private, (row as ProjectRow).feedback_access) ? accessByProject.get((row as ProjectRow).public_key)!.capabilities : ['feedback:create'],
   }))
 }
 
 export async function getProjectMember(
   userId: string,
   projectKey: string,
-): Promise<{ role: StoredProjectRole; isOwner?: boolean } | null> {
+): Promise<{ role: StoredProjectRole; isOwner?: boolean; feedbackAllowed?: boolean } | null> {
   const supabase = getSupabase()
   const { data, error } = await supabase
     .from('project_members')
-    .select('project_key, user_id, role, is_owner')
+    .select('project_key, user_id, role, is_owner, projects(widget_private,feedback_access)')
     .eq('user_id', userId)
     .eq('project_key', projectKey)
     .maybeSingle()
@@ -505,7 +518,8 @@ export async function getProjectMember(
   if (error) throw new Error(error.message)
   if (!data) return null
   const member = data as ProjectMemberRow
-  return { role: member.role, isOwner: member.is_owner }
+  const project = (data as unknown as { projects: { widget_private: boolean; feedback_access: string } }).projects
+  return { role: member.role, isOwner: member.is_owner, feedbackAllowed: projectFeedbackAllowed(effectiveProjectRole(member.role, member.is_owner), project?.widget_private, project?.feedback_access) }
 }
 
 export async function isProjectMember(userId: string, projectKey: string): Promise<boolean> {
@@ -524,16 +538,16 @@ type ProjectMemberDetailRow = {
  * only stores user ids; emails come from the auth admin API (see
  * `getUserEmailsByIds`), and degrade to null when the service key is absent.
  */
-export async function listProjectMembers(projectKey: string) {
+export async function listProjectMembers(projectKey: string, feedbackOnly = false) {
   const supabase = getSupabase()
   const { data, error } = await supabase
     .from('project_members')
-    .select('user_id, role, is_owner, created_at')
+    .select('user_id, role, is_owner, created_at, projects(widget_private,feedback_access)')
     .eq('project_key', projectKey)
     .order('created_at', { ascending: true })
 
   if (error) throw new Error(error.message)
-  const rows = (data || []) as ProjectMemberDetailRow[]
+  const rows = ((data || []) as unknown as Array<ProjectMemberDetailRow & { projects?: { widget_private: boolean; feedback_access: string } }>).filter((row) => !feedbackOnly || projectFeedbackAllowed(effectiveProjectRole(row.role, row.is_owner), row.projects?.widget_private, row.projects?.feedback_access))
   const emails = await getUserEmailsByIds(rows.map((r) => r.user_id))
   return rows.map((r) => ({
     userId: r.user_id,
@@ -547,11 +561,11 @@ export async function listProjectMemberIds(projectKey: string) {
   const supabase = getSupabase()
   const { data, error } = await supabase
     .from('project_members')
-    .select('user_id')
+    .select('user_id, role, is_owner, projects(widget_private,feedback_access)')
     .eq('project_key', projectKey)
 
   if (error) throw new Error(error.message)
-  return ((data || []) as Array<{ user_id: string }>).map((row) => row.user_id)
+  return ((data || []) as unknown as Array<{ user_id: string; role: StoredProjectRole; is_owner: boolean; projects?: { widget_private: boolean; feedback_access: string } }>).filter((row) => projectFeedbackAllowed(effectiveProjectRole(row.role, row.is_owner), row.projects?.widget_private, row.projects?.feedback_access)).map((row) => row.user_id)
 }
 
 /**
@@ -643,7 +657,7 @@ export async function changeProjectMemberRole(input: {
 }
 
 /**
- * Resolve auth.users ids to emails via the service-role admin API. Mirrors
+ * Resolve auth.users ids to emails via the secret-key admin API. Mirrors
  * `findUserIdByEmail`'s graceful fallback: returns an empty map (all emails
  * null at the call site) when the service key / URL is missing or a lookup
  * fails, rather than throwing.
@@ -652,15 +666,15 @@ export async function getUserEmailsByIds(ids: string[]): Promise<Record<string, 
   const result: Record<string, string | null> = {}
   const unique = Array.from(new Set(ids))
   if (unique.length === 0) return result
-  const serviceKey = process.env.SUPABASE_SERVICE_ROLE_KEY
+  const secretKey = process.env.SUPABASE_SECRET_KEY || process.env.SUPABASE_SERVICE_ROLE_KEY
   const url = process.env.SUPABASE_URL
-  if (!serviceKey || !url) return result
+  if (!secretKey || !url) return result
 
   await Promise.all(
     unique.map(async (id) => {
       try {
         const res = await fetch(`${url}/auth/v1/admin/users/${encodeURIComponent(id)}`, {
-          headers: { apikey: serviceKey, Authorization: `Bearer ${serviceKey}` },
+          headers: getPrivilegedHeaders(secretKey),
         })
         if (!res.ok) return
         const body = (await res.json()) as { email?: string }
@@ -1081,21 +1095,22 @@ export async function getProject(projectKey: string) {
  * public_key and slug are immutable). Returns the updated project, or null
  * when no project matched the key so the caller can map that to a 404.
  */
-export async function updateProject(projectKey: string, patch: { name?: string; allowedOrigins?: string[] }) {
+export async function updateProject(projectKey: string, patch: { name?: string; allowedOrigins?: string[]; widgetPrivate?: boolean; feedbackAccess?: 'team' | 'admins' }, actorUserId: string) {
   const supabase = getSupabase()
   const update: Record<string, unknown> = { updated_at: new Date().toISOString() }
   if (patch.name !== undefined) update.name = patch.name
   if (patch.allowedOrigins !== undefined) update.allowed_origins = patch.allowedOrigins
+  if (patch.widgetPrivate !== undefined) update.widget_private = patch.widgetPrivate
+  if (patch.feedbackAccess !== undefined) update.feedback_access = patch.feedbackAccess
 
-  const { data, error } = await supabase
-    .from('projects')
-    .update(update)
-    .eq('public_key', projectKey)
-    .select(PROJECT_COLUMNS)
+  const { data, error } = await supabase.rpc('update_project_settings', {
+    p_project: projectKey, p_actor: actorUserId, p_patch: update,
+  } as never).select(PROJECT_COLUMNS)
 
   if (error) throw new Error(error.message)
-  if (!data || data.length === 0) return null
-  return mapProject(data[0] as ProjectRow)
+  const rows = data as ProjectRow[] | null
+  if (!rows || rows.length === 0) return null
+  return mapProject(rows[0])
 }
 
 export async function ensurePublicProject(publicKey: string) {
@@ -1767,6 +1782,7 @@ export async function updateRepoConfig(projectKey: string, patch: RepoConfigPatc
 }
 
 export async function createPublicComment(input: {
+  userId?: string
   projectKey: string
   pageUrl: string
   x: number
@@ -1774,6 +1790,7 @@ export async function createPublicComment(input: {
   selector: string
   body: string
   imageUrl?: string | null
+  screenshotStoragePath?: string
   authorName?: string | null
   targetType?: 'element_point' | 'text_range'
   anchor?: Record<string, unknown> | null
@@ -1792,7 +1809,9 @@ export async function createPublicComment(input: {
       status: 'pending',
       implementation_status: 'unassigned',
       created_by: 'public',
+      created_by_user_id: input.userId ?? null,
       image_url: input.imageUrl ?? null,
+      screenshot_storage_path: input.screenshotStoragePath ?? null,
       author_name: input.authorName ?? null,
       target_type: input.targetType ?? 'element_point',
       anchor: input.anchor ?? null,
@@ -1802,7 +1821,7 @@ export async function createPublicComment(input: {
     .single()
 
   if (error) throw new Error(error.message)
-  return mapComment(data as CommentRow)
+  return mapProjectCommentWithPrivateImage(supabase, data as CommentRow, false)
 }
 
 export async function reserveCommentActivityEmail(projectKey: string, cooldownSeconds: number) {
@@ -1843,7 +1862,23 @@ export async function releaseCommentActivityEmailReservation(projectKey: string,
   if (error) throw new Error(error.message)
 }
 
+export async function listPublicComments(projectKey: string, filters: { pageUrl?: string } = {}) {
+  const supabase = getSupabase()
+  const { data, error } = await supabase.rpc('read_public_comments', { p_project: projectKey, p_page_url: filters.pageUrl ?? null }).select(COMMENT_COLUMNS)
+  if (error) throw new Error(error.message)
+  return Promise.all(((data as CommentRow[] | null) ?? []).map((row: CommentRow) => mapProjectCommentWithPrivateImage(supabase, row, false)))
+}
+
+export async function updatePublicReviewStatus(projectKey: string, commentId: string, reviewStatus: ReviewStatus) {
+  const { data, error } = await getSupabase().rpc('mutate_public_comment', {
+    p_project: projectKey, p_comment: commentId, p_status: toLegacyStatus(reviewStatus), p_delete: false,
+  }).select(COMMENT_COLUMNS).maybeSingle()
+  if (error) throw new Error(error.message)
+  return data ? mapComment(data as CommentRow) : null
+}
+
 export async function listComments(projectKey: string, filters: {
+  userId?: string
   pageUrl?: string
   reviewStatus?: ReviewStatus
   implementationStatus?: ImplementationStatus
@@ -1855,48 +1890,62 @@ export async function listComments(projectKey: string, filters: {
     .eq('project_id', projectKey)
     .eq('visibility', 'shared')
 
+  if (filters.userId) query = query.eq('created_by_user_id', filters.userId).eq('source', 'widget')
   if (filters.pageUrl) query = query.eq('url', filters.pageUrl)
   if (filters.reviewStatus) query = query.eq('status', toLegacyStatus(filters.reviewStatus))
   if (filters.implementationStatus) query = query.eq('implementation_status', filters.implementationStatus)
 
   const { data, error } = await query.order('created_at', { ascending: false })
   if (error) throw new Error(error.message)
-  return (data || []).map((row) => mapComment(row as CommentRow))
+  return Promise.all((data || []).map((row) => mapProjectCommentWithPrivateImage(supabase, row as CommentRow, false)))
 }
 
 export async function listProjectComments(projectKey: string, filters: {
+  readyForAgent?: boolean
+  actorUserId?: string
   pageUrl?: string
   reviewStatus?: ReviewStatus
   implementationStatus?: ImplementationStatus
   visibility?: CommentVisibility
   includeExternalWork?: boolean
+  limit?: number
+  cursor?: { createdAt: string; id: string }
+  ids?: string[]
 } = {}) {
   const supabase = getSupabase()
   const columns: string = filters.includeExternalWork === false
     ? COMMENT_COLUMNS
     : COMMENT_PROJECT_EXTERNAL_WORK_COLUMNS
-  let query = supabase
-    .from('comments')
+  let query = (filters.actorUserId
+    ? supabase.rpc('read_project_feedback', { p_project: projectKey, p_actor: filters.actorUserId } as never)
+    : supabase.from('comments'))
     .select(columns)
     .eq('project_id', projectKey)
 
+  if (filters.readyForAgent) query = query.eq('status', 'approved').or('implementation_status.is.null,implementation_status.not.in.(ready_for_testing,done)')
   if (filters.pageUrl) query = query.eq('url', filters.pageUrl)
   if (filters.reviewStatus) query = query.eq('status', toLegacyStatus(filters.reviewStatus))
   if (filters.implementationStatus) query = query.eq('implementation_status', filters.implementationStatus)
   if (filters.visibility) query = query.eq('visibility', filters.visibility)
 
-  const { data, error } = await query.order('created_at', { ascending: false })
+  if (filters.ids) query = query.in('id', filters.ids)
+  if (filters.cursor) query = query.or(`created_at.lt.${filters.cursor.createdAt},and(created_at.eq.${filters.cursor.createdAt},id.lt.${filters.cursor.id})`)
+  query = query.order('created_at', { ascending: false })
+  if (filters.limit) query = query.order('id', { ascending: false }).limit(filters.limit)
+  const { data, error } = await query
   if (error) throw new Error(error.message)
-  return Promise.all((data || []).map((row) => mapProjectCommentWithPrivateImage(
+  return Promise.all(((data as unknown as CommentRow[] | null) || []).map((row) => mapProjectCommentWithPrivateImage(
     supabase,
     row as unknown as CommentRow,
     filters.includeExternalWork !== false,
   )))
 }
 
-export async function getCommentForGithubIssue(projectKey: string, commentId: string) {
-  const { data, error } = await getSupabase()
-    .from('comments')
+export async function getCommentForGithubIssue(projectKey: string, commentId: string, actorUserId?: string) {
+  const db = getSupabase()
+  const { data, error } = await (actorUserId
+    ? db.rpc('read_actor_comment', { p_project: projectKey, p_actor: actorUserId, p_comment: commentId, p_capability: 'integrations:send' } as never)
+    : db.from('comments'))
     .select(COMMENT_GITHUB_ISSUE_COLUMNS)
     .eq('id', commentId)
     .eq('project_id', projectKey)
@@ -1907,6 +1956,7 @@ export async function getCommentForGithubIssue(projectKey: string, commentId: st
   const row = data as CommentRow
   return {
     ...mapProjectComment(row),
+    imageUrl: row.screenshot_storage_path ? issueScreenshotUrl(row.project_id, row.id, row.screenshot_storage_path) : row.image_url,
     githubIssueLeaseToken: row.github_issue_lease_token ?? null,
     githubIssueLeaseExpiresAt: row.github_issue_lease_expires_at ?? null,
     githubIssueUncertainAt: row.github_issue_uncertain_at ?? null,
@@ -1924,7 +1974,7 @@ export async function claimCommentGithubIssue(
     ? Math.ceil(leaseMilliseconds / 1_000)
     : 5 * 60
   const { data, error } = await getSupabase()
-    .rpc('claim_comment_github_issue', {
+    .rpc('claim_comment_github_issue_v2', {
       p_comment_id: commentId,
       p_project_key: projectKey,
       p_lease_token: leaseToken,
@@ -1964,7 +2014,7 @@ export async function releaseCommentGithubIssue(
   leaseToken: string,
 ) {
   const { data, error } = await getSupabase()
-    .rpc('release_comment_github_issue', {
+    .rpc('release_comment_github_issue_v2', {
       p_comment_id: commentId,
       p_project_key: projectKey,
       p_lease_token: leaseToken,
@@ -2017,7 +2067,7 @@ export async function listAcceptedCommentsForPage(projectKey: string, pageUrl: s
     .order('created_at', { ascending: false })
 
   if (error) throw new Error(error.message)
-  return (data || []).map((row) => mapComment(row as CommentRow))
+  return Promise.all((data || []).map((row) => mapProjectCommentWithPrivateImage(supabase, row as CommentRow, false)))
 }
 
 export async function listAcceptedCommentsByIds(projectKey: string, commentIds: string[]) {
@@ -2033,7 +2083,7 @@ export async function listAcceptedCommentsByIds(projectKey: string, commentIds: 
     .order('created_at', { ascending: false })
 
   if (error) throw new Error(error.message)
-  return (data || []).map((row) => mapComment(row as CommentRow))
+  return Promise.all((data || []).map((row) => mapProjectCommentWithPrivateImage(supabase, row as CommentRow, false)))
 }
 
 export async function deleteCommentsForProject(projectKey: string) {
@@ -2047,7 +2097,7 @@ export async function deleteCommentsForProject(projectKey: string) {
 }
 
 /**
- * Delete a single comment scoped by project. The projectKey acts as a soft
+ * Delete a single anonymous comment scoped by project. The projectKey acts as a soft
  * authorization boundary — same security model as `createPublicComment`: a
  * caller who knows the project key can mutate within that project.
  *
@@ -2056,11 +2106,7 @@ export async function deleteCommentsForProject(projectKey: string) {
 export async function deleteCommentById(commentId: string, projectKey: string): Promise<boolean> {
   const supabase = getSupabase()
   const { data, error } = await supabase
-    .from('comments')
-    .delete()
-    .eq('id', commentId)
-    .eq('project_id', projectKey)
-    .eq('visibility', 'shared')
+    .rpc('mutate_public_comment', { p_project: projectKey, p_comment: commentId, p_delete: true })
     .select('id')
 
   if (error) throw new Error(error.message)
@@ -2098,15 +2144,10 @@ export async function updateReviewStatus(
   return mapComment(data as CommentRow)
 }
 
-export async function acceptCommentIfOpen(projectKey: string, commentId: string) {
-  const { data, error } = await getSupabase()
-    .from('comments')
-    .update({ status: 'approved', updated_at: new Date().toISOString() } as never)
-    .eq('id', commentId)
-    .eq('project_id', projectKey)
-    .eq('status', 'pending')
-    .select(COMMENT_COLUMNS)
-    .maybeSingle()
+export async function acceptCommentIfOpen(projectKey: string, commentId: string, actorUserId: string) {
+  const { data, error } = await getSupabase().rpc('accept_actor_comment_if_open', {
+    p_project: projectKey, p_actor: actorUserId, p_comment: commentId,
+  } as never).select(COMMENT_COLUMNS).maybeSingle()
   if (error) throw new Error(error.message)
   return data ? mapComment(data as CommentRow) : null
 }
@@ -2134,6 +2175,27 @@ export async function updateImplementationStatus(commentId: string, patch: {
   return mapComment(data as CommentRow)
 }
 
+// Human mutations check current capability under the database privacy fence.
+export async function mutateProjectFeedback(projectKey: string, actorUserId: string, commentId: string, patch: {
+  expectedUpdatedAt?: string
+  reviewStatus?: ReviewStatus
+  implementationStatus?: ImplementationStatus
+  claimedByAgentId?: string | null
+  visibility?: CommentVisibility
+}) {
+  const changes: Record<string, unknown> = {}
+  if (patch.expectedUpdatedAt !== undefined) changes.expected_updated_at = patch.expectedUpdatedAt
+  if (patch.reviewStatus !== undefined) changes.status = toLegacyStatus(patch.reviewStatus)
+  if (patch.implementationStatus !== undefined) changes.implementation_status = patch.implementationStatus
+  if (patch.claimedByAgentId !== undefined) changes.claimed_by_agent_id = patch.claimedByAgentId
+  if (patch.visibility !== undefined) changes.visibility = patch.visibility
+  const { data, error } = await getSupabase().rpc('mutate_actor_feedback', {
+    p_project: projectKey, p_actor: actorUserId, p_comment: commentId, p_patch: changes,
+  } as never).select(COMMENT_COLUMNS).maybeSingle()
+  if (error) throw new Error(error.message)
+  return data ? mapComment(data as CommentRow) : null
+}
+
 export type AgentFeedbackOperationOutcome =
   | 'applied'
   | 'duplicate'
@@ -2143,6 +2205,7 @@ export type AgentFeedbackOperationOutcome =
 
 export async function applyAgentFeedbackOperation(input: {
   shareId: string
+  tokenHash: string
   commentId: string
   agentId: string
   idempotencyKey: string
@@ -2159,6 +2222,7 @@ export async function applyAgentFeedbackOperation(input: {
   const { data, error } = await getSupabase()
     .rpc('apply_agent_feedback_operation', {
       p_share_id: input.shareId,
+      p_token_hash: input.tokenHash,
       p_comment_id: input.commentId,
       p_agent_id: input.agentId,
       p_idempotency_key: input.idempotencyKey,
@@ -2205,23 +2269,93 @@ export async function createShare(input: {
   accessTokenCiphertext: string
   createdBy: string
   expiresAt: string
-}) {
+}, authorization: { actorUserId: string; commentIds: string[] }) {
   const supabase = getSupabase()
-  const { data, error } = await supabase
-    .from('feedback_shares')
-    .insert([{
-      project_id: input.projectKey,
-      scope_type: input.scopeType,
-      scope_page_url: input.scopePageUrl,
-      slug: input.slug,
-      access_token_hash: input.accessTokenHash,
-      access_token_ciphertext: input.accessTokenCiphertext,
-      created_by: input.createdBy,
-      expires_at: input.expiresAt,
-    }] as never)
+  const values = {
+    project_id: input.projectKey, scope_type: input.scopeType, scope_page_url: input.scopePageUrl,
+    slug: input.slug, access_token_hash: input.accessTokenHash, access_token_ciphertext: input.accessTokenCiphertext,
+    created_by: input.createdBy, expires_at: input.expiresAt,
+  }
+  const { data, error } = await supabase.rpc('create_actor_share', { p_project: input.projectKey, p_actor: authorization.actorUserId, p_share: values, p_comments: authorization.commentIds } as never)
     .select('id, project_id, scope_type, scope_page_url, slug, access_token_hash, access_token_ciphertext, created_by, expires_at, revoked_at, created_at')
     .single()
 
+  if (error) throw new Error(error.message)
+  return mapShare(data as ShareRow)
+}
+
+export async function createWidgetAgentShare(input: {
+  projectKey: string
+  actorUserId: string
+  pageUrl: string
+  idempotencyKey: string
+  requestHash: string
+  allowedPriceIds: string[]
+  commentIds: string[]
+  slug: string
+  accessTokenHash: string
+  accessTokenCiphertext: string
+  expiresAt: string
+}) {
+  const share = {
+    slug: input.slug,
+    access_token_hash: input.accessTokenHash,
+    access_token_ciphertext: input.accessTokenCiphertext,
+    expires_at: input.expiresAt,
+  }
+  const { data, error } = await getServiceSupabase().rpc('create_widget_agent_share', {
+    p_project: input.projectKey,
+    p_actor: input.actorUserId,
+    p_page_url: input.pageUrl,
+    p_idempotency_key: input.idempotencyKey,
+    p_request_hash: input.requestHash,
+    p_allowed_prices: input.allowedPriceIds,
+    p_share: share,
+    p_comments: input.commentIds,
+  } as never).select('id, project_id, scope_type, scope_page_url, slug, access_token_hash, access_token_ciphertext, created_by, expires_at, revoked_at, created_at').single()
+
+  if (error) throw new Error(error.message)
+  return mapShare(data as ShareRow)
+}
+
+export async function listWidgetAgentFeedback(projectKey: string, actorUserId: string, pageUrl: string) {
+  const { data, error } = await getServiceSupabase().rpc('read_widget_agent_feedback', {
+    p_project: projectKey,
+    p_actor: actorUserId,
+    p_page_url: pageUrl,
+  } as never).select(COMMENT_COLUMNS)
+  if (error) throw new Error(error.message)
+  return ((data as unknown as CommentRow[] | null) || []).map(mapComment)
+}
+
+export async function mutateWidgetFeedbackBatch(input: {
+  projectKey: string
+  actorUserId: string
+  pageUrl: string
+  commentIds: string[]
+  action: 'accept' | 'reject' | 'resolve'
+}) {
+  const { data, error } = await getServiceSupabase().rpc('mutate_widget_feedback_batch', {
+    p_project: input.projectKey,
+    p_actor: input.actorUserId,
+    p_page_url: input.pageUrl,
+    p_comments: input.commentIds,
+    p_action: input.action,
+  } as never).select(COMMENT_COLUMNS)
+  if (error) throw new Error(error.message)
+  return ((data as unknown as CommentRow[] | null) || []).map(mapComment)
+}
+
+// Automatic project credentials remain unusable while the project is private.
+// Reviewer-created shares always use createShare with an authenticated actor.
+export async function createSystemShare(input: {
+  projectKey: string; slug: string; accessTokenHash: string; accessTokenCiphertext: string; expiresAt: string
+}) {
+  const { data, error } = await getSupabase().from('feedback_shares').insert({
+    project_id: input.projectKey, scope_type: 'project', scope_page_url: null,
+    slug: input.slug, access_token_hash: input.accessTokenHash,
+    access_token_ciphertext: input.accessTokenCiphertext, created_by: 'system', expires_at: input.expiresAt,
+  } as never).select('id, project_id, scope_type, scope_page_url, slug, access_token_hash, access_token_ciphertext, created_by, expires_at, revoked_at, created_at').single()
   if (error) throw new Error(error.message)
   return mapShare(data as ShareRow)
 }
@@ -2241,10 +2375,9 @@ export async function addShareItems(shareId: string, commentIds: string[]) {
   if (error) throw new Error(error.message)
 }
 
-export async function getShareById(shareId: string) {
+export async function getShareById(shareId: string, actorUserId: string) {
   const supabase = getSupabase()
-  const { data, error } = await supabase
-    .from('feedback_shares')
+  const { data, error } = await supabase.rpc('read_actor_share', { p_share: shareId, p_actor: actorUserId } as never)
     .select('id, project_id, scope_type, scope_page_url, slug, access_token_hash, access_token_ciphertext, created_by, expires_at, revoked_at, created_at')
     .eq('id', shareId)
     .maybeSingle()
@@ -2304,23 +2437,12 @@ export async function listCommentsForShare(share: {
   projectId: string
   scopeType: 'page' | 'selection' | 'project'
   scopePageUrl: string | null
-}) {
-  if (share.scopeType === 'project') {
-    return listAcceptedCommentsForProject(share.projectId)
-  }
-
-  const commentIds = await listShareCommentIds(share.id)
-  if (commentIds.length === 0) return []
-
+}, tokenHash: string) {
   const supabase = getSupabase()
-  const { data, error } = await supabase
-    .from('comments')
-    .select(COMMENT_COLUMNS)
-    .in('id', commentIds)
-    .order('created_at', { ascending: false })
-
+  const { data, error } = await supabase.rpc('read_share_feedback', { p_share: share.id, p_token_hash: tokenHash } as never)
+    .select(COMMENT_COLUMNS).order('created_at', { ascending: false })
   if (error) throw new Error(error.message)
-  return (data || []).map((row) => mapComment(row as CommentRow))
+  return Promise.all(((data as CommentRow[] | null) || []).map(row => mapProjectCommentWithPrivateImage(supabase, row, false)))
 }
 
 export async function listAcceptedCommentsForProject(projectKey: string) {
@@ -2333,7 +2455,7 @@ export async function listAcceptedCommentsForProject(projectKey: string) {
     .order('created_at', { ascending: false })
 
   if (error) throw new Error(error.message)
-  return (data || []).map((row) => mapComment(row as CommentRow))
+  return Promise.all((data || []).map((row) => mapProjectCommentWithPrivateImage(supabase, row as CommentRow, false)))
 }
 
 /**
@@ -2347,9 +2469,11 @@ export async function rotateShareToken(shareId: string, expected: {
 }, input: {
   accessTokenHash: string
   accessTokenCiphertext: string
-}) {
+}, actorUserId?: string) {
   const supabase = getSupabase()
-  const { data, error } = await supabase
+  const { data, error } = await (actorUserId
+    ? supabase.rpc('rotate_actor_share', { p_share: shareId, p_actor: actorUserId, p_expected_hash: expected.accessTokenHash, p_expected_cipher: expected.accessTokenCiphertext, p_hash: input.accessTokenHash, p_cipher: input.accessTokenCiphertext } as never)
+    : supabase
     .from('feedback_shares')
     .update({
       access_token_hash: input.accessTokenHash,
@@ -2357,7 +2481,7 @@ export async function rotateShareToken(shareId: string, expected: {
     } as never)
     .eq('id', shareId)
     .eq('access_token_hash', expected.accessTokenHash)
-    .eq('access_token_ciphertext', expected.accessTokenCiphertext)
+    .eq('access_token_ciphertext', expected.accessTokenCiphertext))
     .select('id, project_id, scope_type, scope_page_url, slug, access_token_hash, access_token_ciphertext, created_by, expires_at, revoked_at, created_at')
     .maybeSingle()
 
@@ -2399,24 +2523,25 @@ export async function createFeedbackEvent(input: {
       payload: input.payload || {},
     }] as never)
     .select('id, share_id, comment_id, actor_type, actor_id, event_type, payload, created_at')
-    .single()
+    .maybeSingle()
 
   if (error) throw new Error(error.message)
-  return mapEvent(data as EventRow)
+  return data ? mapEvent(data as EventRow) : null
 }
 
-export async function listFeedbackEvents(shareId: string, after: number, limit: number) {
-  const supabase = getSupabase()
-  const { data, error } = await supabase
-    .from('feedback_events')
-    .select('id, share_id, comment_id, actor_type, actor_id, event_type, payload, created_at')
-    .eq('share_id', shareId)
-    .gt('id', after)
-    .order('id', { ascending: true })
-    .limit(limit)
-
+export async function listFeedbackEvents(shareId: string, after: number, limit: number, tokenHash: string) {
+  const { data, error } = await getSupabase().rpc('read_agent_events', {
+    p_share: shareId, p_token_hash: tokenHash, p_after: after, p_limit: limit,
+  } as never).select('id, share_id, comment_id, actor_type, actor_id, event_type, payload, created_at')
   if (error) throw new Error(error.message)
-  return (data || []).map((row) => mapEvent(row as EventRow))
+  return ((data as EventRow[] | null) || []).map((row) => mapEvent(row))
+}
+
+export async function writeAgentPresence(shareId: string, tokenHash: string, agentId: string, status: string, summary: string | null) {
+  const { error } = await getSupabase().rpc('write_agent_presence', {
+    p_share: shareId, p_token_hash: tokenHash, p_agent: agentId, p_status: status, p_summary: summary,
+  } as never)
+  if (error) throw new Error(error.message)
 }
 
 export async function getLatestShareRevision(shareId: string) {
@@ -2501,16 +2626,10 @@ export async function listLivePresence(shareId: string, cutoffIso: string) {
   return (data || []).map((row) => mapPresence(row as PresenceRow))
 }
 
-export async function getOperationKey(shareId: string, agentId: string, idempotencyKey: string) {
-  const supabase = getSupabase()
-  const { data, error } = await supabase
-    .from('feedback_operation_keys')
-    .select('share_id, agent_id, idempotency_key, feedback_event_id, created_at')
-    .eq('share_id', shareId)
-    .eq('agent_id', agentId)
-    .eq('idempotency_key', idempotencyKey)
-    .maybeSingle()
-
+export async function getOperationKey(shareId: string, agentId: string, idempotencyKey: string, tokenHash: string) {
+  const { data, error } = await getSupabase().rpc('read_agent_operation_key', {
+    p_share: shareId, p_token_hash: tokenHash, p_agent: agentId, p_key: idempotencyKey,
+  } as never).select('share_id, agent_id, idempotency_key, feedback_event_id, created_at').maybeSingle()
   if (error) throw new Error(error.message)
   return data as { share_id: string, agent_id: string, idempotency_key: string, feedback_event_id: number | null, created_at: string } | null
 }
@@ -2649,7 +2768,15 @@ export async function listNotificationsForUser(
   if (opts.unreadOnly) query = query.is('read_at', null)
   const { data, error } = await query
   if (error) throw new Error(error.message)
-  return (data || []).map((row) => mapNotification(row as NotificationRow))
+  const notifications = await Promise.all((data || []).map(async (row) => {
+    const notification = mapNotification(row as NotificationRow)
+    if (notification.kind === 'comment.activity') {
+      const membership = await getProjectMember(userId, String(notification.payload.projectKey))
+      if (!membership || membership.feedbackAllowed === false) return null
+    }
+    return notification
+  }))
+  return notifications.filter((notification): notification is NonNullable<typeof notification> => notification !== null)
 }
 
 export async function markNotificationRead(notificationId: string, userId: string): Promise<boolean> {
@@ -2713,6 +2840,7 @@ export async function createInvite(input: {
     .single()
   if (error) {
     if (error.code === '23505') throw new Error('already_invited')
+    if (error.message.includes('agent_seat_limit_reached')) throw new Error('agent_seat_limit_reached')
     throw new Error(error.message)
   }
   return mapInvite(data as InviteRow)
@@ -2769,46 +2897,23 @@ async function claimInvite(email: string, projectKey: string) {
   return data ? mapInvite(data as InviteRow) : null
 }
 
-async function restoreInvite(invite: ReturnType<typeof mapInvite>) {
-  const supabase = getSupabase()
-  const { error } = await supabase
-    .from('project_invites')
-    .insert([{
-      project_key: invite.projectKey,
-      email: invite.email,
-      role: invite.role,
-      invited_by: invite.invitedBy,
-      created_at: invite.createdAt,
-    }] as never)
-  if (error && error.code !== '23505') throw new Error(error.message)
-}
-
 /**
- * Claim the invite with one DELETE ... RETURNING statement so accept, decline,
- * and cancellation have a single winner. Membership insertion is idempotent;
- * a failed insertion restores the claimed invite for retry.
+ * Convert a pending invitation into membership in one database transaction.
+ * The RPC holds the invitation row and the owner's seat lock through deletion
+ * and insertion, so reserved capacity cannot be stolen between those writes.
  */
 export async function acceptInvite(userId: string, email: string, projectKey: string): Promise<string | null> {
-  const invite = await claimInvite(email, projectKey)
-  if (!invite) {
-    if (await isProjectMember(userId, projectKey)) return null
-    throw new Error('not_found')
+  const { data, error } = await getSupabase().rpc('accept_project_invite_with_seat', {
+    p_user: userId,
+    p_email: email.toLowerCase().trim(),
+    p_project: projectKey,
+  } as never)
+  if (error) {
+    if (error.message.includes('agent_seat_limit_reached')) throw new Error('agent_seat_limit_reached')
+    if (error.message.includes('not_found')) throw new Error('not_found')
+    throw new Error(error.message)
   }
-
-  const supabase = getSupabase()
-  const { error: insertError } = await supabase
-    .from('project_members')
-    .insert([{ project_key: projectKey, user_id: userId, role: invite.role }] as never)
-  if (insertError && insertError.code !== '23505') {
-    try { await restoreInvite(invite) }
-    catch (restoreError) {
-      const message = String(restoreError)
-      throw new Error(`${insertError.message}; invite restore failed: ${message}`)
-    }
-    throw new Error(insertError.message)
-  }
-
-  return invite.invitedBy
+  return typeof data === 'string' ? data : null
 }
 
 export async function declineInvite(email: string, projectKey: string): Promise<string> {
@@ -2818,19 +2923,19 @@ export async function declineInvite(email: string, projectKey: string): Promise<
 }
 
 /**
- * Look up the auth.users id for an email. Uses the service role admin API if
- * a SUPABASE_SERVICE_ROLE_KEY is configured; otherwise returns null. The null
+ * Look up the auth.users id for an email. Uses the secret-key admin API if
+ * a SUPABASE_SECRET_KEY is configured; otherwise returns null. The null
  * fallback is intentional — the invite still gets created, just no realtime
  * notif fires for the invitee (they'll see it on next login via GET /invites).
  */
 export async function findUserIdByEmail(email: string): Promise<string | null> {
-  const serviceKey = process.env.SUPABASE_SERVICE_ROLE_KEY
-  if (!serviceKey) return null
+  const secretKey = process.env.SUPABASE_SECRET_KEY || process.env.SUPABASE_SERVICE_ROLE_KEY
+  if (!secretKey) return null
   const url = process.env.SUPABASE_URL
   if (!url) return null
   try {
     const res = await fetch(`${url}/auth/v1/admin/users?email=${encodeURIComponent(email)}`, {
-      headers: { apikey: serviceKey, Authorization: `Bearer ${serviceKey}` },
+      headers: getPrivilegedHeaders(secretKey),
     })
     if (!res.ok) return null
     const body = (await res.json()) as { users?: Array<{ id?: string; email?: string }> }
@@ -2840,4 +2945,27 @@ export async function findUserIdByEmail(email: string): Promise<string | null> {
   } catch {
     return null
   }
+}
+
+export async function beginTrackerDispatch(projectKey: string, commentId: string, actorUserId: string, leaseToken: string, workId: string | null) {
+  const { data, error } = await getSupabase().rpc('begin_actor_tracker_dispatch', {
+    p_project: projectKey, p_actor: actorUserId, p_comment: commentId, p_lease: leaseToken, p_work: workId,
+  } as never)
+  if (error) throw new Error(error.message)
+  return data === true
+}
+
+export async function resolveTrackerDispatch(projectKey: string, actorUserId: string, commentId: string, provider: 'github' | 'linear' | 'jira') {
+  const { data, error } = await getSupabase().rpc('resolve_actor_tracker_dispatch', {
+    p_project: projectKey, p_actor: actorUserId, p_comment: commentId, p_provider: provider,
+  } as never)
+  if (error) throw new Error(error.message)
+  return data === true
+}
+
+export async function acknowledgeTrackerDispatchStopped(projectKey: string, commentId: string, leaseToken: string, workId: string | null) {
+  const { error } = await getSupabase().rpc('acknowledge_tracker_dispatch_stopped', {
+    p_project: projectKey, p_comment: commentId, p_lease: leaseToken, p_work: workId,
+  } as never)
+  if (error) throw new Error(error.message)
 }

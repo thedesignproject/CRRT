@@ -4,10 +4,13 @@ import { tmpdir } from 'node:os'
 import { delimiter, dirname, join, relative, resolve } from 'node:path'
 import { promisify } from 'node:util'
 import { build } from '@vercel/node'
-import { FileFsRef, glob } from '@vercel/build-utils'
-import { publicPageRoutes, applicationFallbackRoutes } from './public-pages.js'
+import { FileBlob, FileFsRef, glob } from '@vercel/build-utils'
+import { publicPageRoutes, applicationFallbackRoutes, staticAssetRoutes } from './public-pages.js'
 import { buildPublicFunction } from './build-public-function.js'
+import { verifyVercelOutput } from './verify-vercel-output.mjs'
+import { apiBuilderPackage } from './vercel-api-package.mjs'
 import { PRODUCT_AUDIT_WORKFLOW_ID } from '../workflows/product-audit-id.js'
+import { RECORD_WORKER_WORKFLOW_ID } from '../workflows/record-worker-id.js'
 
 const exec = promisify(execFile)
 const root = resolve(import.meta.dirname, '..')
@@ -66,18 +69,24 @@ export default async function handler(req: any, res: any) {
 `
 }
 
-async function buildApiFunction() {
+async function buildApiFunction(webhook = false) {
   const temporary = await mkdtemp(join(tmpdir(), 'crrt-vercel-'))
   try {
-    const routes = (await apiFiles()).map(routeDefinition)
+    const routes = (await apiFiles()).filter((file) => file !== 'api/v1/billing/webhook.ts').map(routeDefinition)
       .sort((left, right) => left.names.length - right.names.length)
     const generated = join(temporary, '__vercel-router.ts')
-    await writeFile(generated, routerSource(routes))
+    await writeFile(generated, webhook
+      ? "export { default } from './v1/billing/webhook.js'\nexport const config = { helpers: false }\n"
+      : routerSource(routes))
     const files = await glob('**', {
       cwd: root, dot: true,
       ignore: ['.git/**', '.vercel/**', '.workflow-data/**', 'coverage/**', 'node_modules/**'],
     })
     files['api/__vercel-router.ts'] = new FileFsRef({ fsPath: generated })
+    // @vercel/node searches parent manifests for deployment hooks even when
+    // considerBuildCommand is false. Keep only this temporary manifest free of
+    // those hooks so packaging an API cannot recursively deploy the project.
+    files['package.json'] = new FileBlob({ data: apiBuilderPackage(await readFile(join(root, 'package.json'), 'utf8')) })
     const result = await build({
       files, entrypoint: 'api/__vercel-router.ts', workPath: temporary, repoRootPath: temporary,
       config: {}, meta: {},
@@ -86,7 +95,7 @@ async function buildApiFunction() {
       throw new Error('Vercel API builder did not return a Node function')
     }
     const lambda = result.output
-    const functionDirectory = join(output, 'functions/api-router.func')
+    const functionDirectory = join(output, webhook ? 'functions/stripe-webhook.func' : 'functions/api-router.func')
     for (const [path, file] of Object.entries(lambda.files)) {
       const destination = join(functionDirectory, path)
       await mkdir(dirname(destination), { recursive: true })
@@ -104,8 +113,8 @@ async function buildApiFunction() {
     }
     await writeFile(join(functionDirectory, '.vc-config.json'), JSON.stringify({
       runtime: lambda.runtime, handler: lambda.handler, launcherType: 'Nodejs',
-      architecture: lambda.architecture, memory: 128, maxDuration: 10,
-      shouldAddHelpers: true, shouldAddSourcemapSupport: true,
+      architecture: lambda.architecture, memory: 128, maxDuration: 60,
+      shouldAddHelpers: !webhook, shouldAddSourcemapSupport: true,
     }, null, 2))
   } finally {
     await rm(temporary, { recursive: true, force: true })
@@ -122,23 +131,38 @@ const workflowIds = Object.values(manifest.workflows || {})
 if (!workflowIds.includes(PRODUCT_AUDIT_WORKFLOW_ID)) {
   throw new Error(`Product Audit workflow registration mismatch: expected ${PRODUCT_AUDIT_WORKFLOW_ID}`)
 }
+if (!workflowIds.includes(RECORD_WORKER_WORKFLOW_ID)) throw new Error('Recording worker workflow registration missing')
+// The step launches this standalone Node bundle inside Sandbox. Ship it only
+// with the step function; normal API functions never need FFmpeg or media bytes.
+const workerBuild = await Bun.build({
+  entrypoints: [join(root, 'scripts/record-worker.ts')], target: 'node', format: 'esm',
+})
+if (!workerBuild.success) throw new Error('Recording worker bundle failed')
+await writeFile(join(output, 'functions/.well-known/workflow/v1/step.func/record-worker.mjs'), await workerBuild.outputs[0].text())
 await rm(join(output, 'static'), { recursive: true, force: true })
 await cp(join(root, 'apps/landing/dist'), join(output, 'static'), { recursive: true })
 await buildApiFunction()
+await buildApiFunction(true)
 await buildPublicFunction(root, output)
 await rm(join(output, 'static/public-pages.json'))
 const workflowConfig = JSON.parse(await readFile(join(output, 'config.json'), 'utf8'))
 workflowConfig.routes = [
+  { src: '^/\\.well-known/oauth-authorization-server$', dest: '/api-router?__audit_path=/api/mcp/oauth/metadata' },
+  { src: '^/\\.well-known/oauth-protected-resource(?:/api/mcp/v1)?$', dest: '/api-router?__audit_path=/api/mcp/oauth/resource' },
   { src: '^/api(?:/.*)?$', headers: {
     'Access-Control-Allow-Origin': '*',
     'Access-Control-Allow-Methods': 'GET, POST, PATCH, DELETE, OPTIONS',
     'Access-Control-Allow-Headers': 'Content-Type, Authorization, X-Agent-Id, Idempotency-Key, X-Audit-Session, X-Audit-Token, X-Reviewer-Token, X-Share-Token, X-Smoke-Cleanup-Token',
     'Access-Control-Max-Age': '86400',
   }, continue: true },
+  { src: '^/api/v1/billing/webhook/?$', dest: '/stripe-webhook' },
   ...workflowConfig.routes,
   { src: '^(/api(?:/.*)?)$', dest: '/api-router?__audit_path=$1' },
   ...publicPageRoutes,
+  ...staticAssetRoutes,
   { handle: 'filesystem' },
   ...applicationFallbackRoutes,
 ]
 await writeFile(join(output, 'config.json'), JSON.stringify(workflowConfig, null, 2))
+const verifiedFunctions = await verifyVercelOutput(root)
+console.log(`Verified ${verifiedFunctions.length} deployment functions; using consolidated API output.`)

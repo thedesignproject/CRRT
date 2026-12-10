@@ -1,11 +1,12 @@
 import { useEffect, useMemo, useState } from 'react'
 import { browser } from 'wxt/browser'
+import { localComments } from './local-feedback'
 import { FeedbackWidget } from '../../../src/components/FeedbackWidget'
-import type { Comment, PersonalComments, WidgetPage } from '../../../src/components/FeedbackWidget/types'
+import type { WireComment, PersonalComments, WidgetPage } from '../../../src/components/FeedbackWidget/types'
 import { createPageComment, deletePageComment, extensionSession, getExternalWorkDraft, listExtensionProjects, listPageComments, listProjectComments, sendExternalWork, updatePageComment, type ExtensionComment } from '../lib/comments-api'
 import { resolveProjectForPage, type ExtensionProjectSelection } from './project-context'
 
-function widgetComment(comment: ExtensionComment): Comment {
+function widgetComment(comment: ExtensionComment): WireComment {
   return {
     ...comment,
     projectId: comment.projectId ?? '',
@@ -60,7 +61,7 @@ export function extensionComments(
     },
     async list(pageUrl) {
       if (!await extensionSession()) return []
-      const items: Comment[] = []
+      const items: WireComment[] = []
       let page = 1
       let total: number
       do {
@@ -78,7 +79,7 @@ export function extensionComments(
         ...(project ? { visibility: canChooseVisibility ? visibility : 'shared' } : {}),
         pageUrl: payload.pageUrl as string, selector: payload.selector as string,
         x: payload.x as number, y: payload.y as number, body: payload.body as string,
-        targetType: payload.targetType as Comment['targetType'], anchor: payload.anchor as Comment['anchor'],
+        targetType: payload.targetType as WireComment['targetType'], anchor: payload.anchor as WireComment['anchor'],
         screenshot: payload.imageBase64 ? { base64: payload.imageBase64 as string, mimeType: payload.imageMimeType as string } : null,
       }))
     },
@@ -116,7 +117,7 @@ export function ExtensionWidget({ activate, page }: { activate: boolean; page?: 
     return () => { alive = false; browser.storage.onChanged.removeListener(refresh) }
   }, [page?.url])
   const comments = useMemo(
-    () => extensionComments(project, visibility, setVisibility, scope, setScope),
+    () => project ? extensionComments(project, visibility, setVisibility, scope, setScope) : localComments,
     [project, scope, visibility],
   )
   const embeddedWidget = Boolean(
@@ -135,5 +136,8 @@ export function ExtensionWidget({ activate, page }: { activate: boolean; page?: 
   }, [activate, embeddedWidget, identity, page?.focusEmbedded, project?.publicKey])
   if (identity === undefined) return null
   if (embeddedWidget) return null
-  return <><style>{`button, textarea, input { font: inherit }`}</style><FeedbackWidget key={`${identity ?? 'signed-out'}:${project?.publicKey ?? 'private'}`} projectId={project?.publicKey ?? ''} personalComments={comments} viewerEmail={identity ?? undefined} page={page} /></>
+  return <><style>{`button, textarea, input { font: inherit }`}</style><FeedbackWidget key={`${identity ?? 'signed-out'}:${project?.publicKey ?? 'private'}`} projectId={project?.publicKey ?? ''} personalComments={comments} viewerEmail={identity ?? undefined} page={page} onRecord={async () => {
+    const response = await browser.runtime.sendMessage({ type: 'record:open' }) as { ok?: boolean; error?: string }
+    if (!response?.ok) throw new Error(response?.error || 'Could not open CRRT Record')
+  }} /></>
 }

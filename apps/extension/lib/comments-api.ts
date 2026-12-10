@@ -1,6 +1,6 @@
 import { browser } from 'wxt/browser'
 import type { SessionSummary } from './auth'
-import type { Comment } from '../../../src/components/FeedbackWidget/types'
+import type { WireComment } from '../../../src/components/FeedbackWidget/types'
 import type { ExtensionProject } from './project-context'
 
 export type ExtensionComment = {
@@ -19,8 +19,8 @@ export type ExtensionComment = {
   authorName: string | null
   createdAt: string
   updatedAt: string
-  targetType?: Comment['targetType']
-  anchor?: Comment['anchor']
+  targetType?: WireComment['targetType']
+  anchor?: WireComment['anchor']
 }
 
 export type ExternalWorkDraft = {
@@ -39,8 +39,9 @@ export async function extensionSession() {
   return response.data
 }
 
-async function request<T>(path: string, init?: RequestInit): Promise<T> {
+async function request<T>(path: string, init?: RequestInit, expectedAccessToken?: string): Promise<T> {
   const session = await extensionSession()
+  if(expectedAccessToken !== undefined && session?.accessToken !== expectedAccessToken)throw new Error('Sign-in changed; import stopped. Your local feedback is retained.')
   if (!session) throw new Error('Sign in to CRRT from the extension')
   const response = await fetch(`${import.meta.env.WXT_API_BASE.replace(/\/$/, '')}${path}`, {
     ...init,
@@ -58,17 +59,17 @@ export async function listExtensionProjects() {
 }
 
 export async function listPageComments(pageUrl: string, page = 1, projectId?: string) {
-  const query = new URLSearchParams({ pageUrl, limit: '50', page: String(page) })
+  const query = new URLSearchParams({ pageUrl, limit: '50', page: String(page), elementPointAnchors: '1' })
   if (projectId) query.set('projectId', projectId)
   return request<{ items: ExtensionComment[]; total: number }>(`/v1/extension/comments?${query}`)
 }
 
 export async function listProjectComments(projectId: string, page = 1) {
-  const query = new URLSearchParams({ projectId, limit: '50', page: String(page) })
+  const query = new URLSearchParams({ projectId, limit: '50', page: String(page), elementPointAnchors: '1' })
   return request<{ items: ExtensionComment[]; total: number }>(`/v1/extension/comments?${query}`)
 }
 
-export function createPageComment(input: { projectId?: string; pageUrl: string; selector: string; x: number; y: number; body: string; visibility?: 'shared' | 'internal'; targetType?: Comment['targetType']; anchor?: Comment['anchor']; screenshot: { base64: string; mimeType: string } | null }) {
+export function createPageComment(input: { projectId?: string; pageUrl: string; selector: string; x: number; y: number; body: string; visibility?: 'shared' | 'internal'; targetType?: WireComment['targetType']; anchor?: WireComment['anchor']; screenshot: { base64: string; mimeType: string } | null }) {
   return request<ExtensionComment>('/v1/extension/comments', { method: 'POST', body: JSON.stringify(input) })
 }
 
@@ -89,4 +90,11 @@ export function sendExternalWork(commentId: string, provider: 'github' | 'linear
     `/v1/comments/${encodeURIComponent(commentId)}/external-work`,
     { method: 'POST', body: JSON.stringify({ provider, draft }) },
   )
+}
+
+// The API binds the import to the bearer owner, never a client-supplied owner id.
+export function importLocalProject(projectId: string, name: string, comments: WireComment[], expectedAccessToken:string, signal?:AbortSignal) {
+  return request<{ projectId: string; imported: number }>('/v1/extension/import', {
+    method: 'POST', body: JSON.stringify({ projectId, name, comments }),signal,
+  },expectedAccessToken)
 }

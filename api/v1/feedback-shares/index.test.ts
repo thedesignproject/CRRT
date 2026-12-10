@@ -19,6 +19,7 @@ vi.mock('../../_lib/tokens.js', () => ({
   generateSlug: vi.fn(() => 'slug1234'),
   hashToken: vi.fn(() => 'hash123'),
 }))
+vi.mock('../../_lib/billing/agent-entitlement.js', () => ({ resolveWidgetAgentAccess: vi.fn() }))
 
 import handler from './index.js'
 import { requireProjectCapability, requireUser } from '../../_lib/auth.js'
@@ -29,6 +30,7 @@ import {
   listAcceptedCommentsByIds,
   listAcceptedCommentsForPage,
 } from '../../_lib/store.js'
+import { resolveWidgetAgentAccess } from '../../_lib/billing/agent-entitlement.js'
 
 interface MockRes {
   statusCode: number
@@ -80,6 +82,7 @@ beforeEach(() => {
   vi.mocked(createShare).mockReset()
   vi.mocked(addShareItems).mockReset()
   vi.mocked(createFeedbackEvent).mockReset()
+  vi.mocked(resolveWidgetAgentAccess).mockReset().mockResolvedValue({ state: 'ready', role: 'member' })
 })
 
 describe('api/v1/feedback-shares', () => {
@@ -107,6 +110,30 @@ describe('api/v1/feedback-shares', () => {
     expect(res.statusCode).toBe(403)
   })
 
+  it('requires an entitled Agent seat before creating a share', async () => {
+    vi.mocked(resolveWidgetAgentAccess).mockResolvedValueOnce({ state: 'upgrade_required', role: 'owner' })
+    const res = mockRes()
+    await call(mockReq({ body: { projectId: 'demo-project', scopeType: 'selection', commentIds: ['comment-1'] } }), res)
+    expect(res.statusCode).toBe(402)
+    expect(res.body).toEqual({ error: 'Upgrade the project plan to use Agent', code: 'upgrade_required' })
+    expect(listAcceptedCommentsByIds).not.toHaveBeenCalled()
+    expect(createShare).not.toHaveBeenCalled()
+  })
+
+  it('rejects invalid or partially stale selections instead of silently omitting comments', async () => {
+    let res = mockRes()
+    await call(mockReq({ body: { projectId: 'demo-project', scopeType: 'selection', commentIds: ['comment-1', 'comment-1'] } }), res)
+    expect(res.statusCode).toBe(400)
+    expect(resolveWidgetAgentAccess).not.toHaveBeenCalled()
+
+    vi.mocked(listAcceptedCommentsByIds).mockResolvedValueOnce([{ id: 'comment-1' }] as never)
+    res = mockRes()
+    await call(mockReq({ body: { projectId: 'demo-project', scopeType: 'selection', commentIds: ['comment-1', 'comment-2'] } }), res)
+    expect(res.statusCode).toBe(409)
+    expect(res.body).toEqual({ error: 'Feedback changed. Review the selection and retry.' })
+    expect(createShare).not.toHaveBeenCalled()
+  })
+
   it('creates a page-scoped share from accepted comments', async () => {
     vi.mocked(listAcceptedCommentsForPage).mockResolvedValue([
       { id: 'comment-1' },
@@ -129,7 +156,9 @@ describe('api/v1/feedback-shares', () => {
 
     expect(res.statusCode).toBe(201)
     expect(createShare).toHaveBeenCalled()
-    expect(addShareItems).toHaveBeenCalledWith('share-1', ['comment-1', 'comment-2'])
+    expect(createShare).toHaveBeenCalledWith(expect.anything(), { actorUserId: 'u-test', commentIds: ['comment-1', 'comment-2'] })
+    expect(addShareItems).not.toHaveBeenCalled()
+    expect(createFeedbackEvent).not.toHaveBeenCalled()
     expect(res.body).toMatchObject({
       shareId: 'share-1',
       slug: 'slug1234',
@@ -199,4 +228,12 @@ describe('api/v1/feedback-shares', () => {
     expect(errorSpy).toHaveBeenCalledWith('[feedback-shares] share creation failed', expect.objectContaining({ projectKey: undefined }))
     errorSpy.mockRestore()
   })
+})
+
+it.each([['forbidden',403],['share_comments_changed',409]])('rejects a share commit after access or comments change: %s',async(message,status)=>{
+  vi.mocked(listAcceptedCommentsForPage).mockResolvedValue([{id:'c'}] as never)
+  vi.mocked(createShare).mockRejectedValueOnce(new Error(message as string))
+  const res=mockRes();await call(mockReq({body:{projectId:'p',scopeType:'page',pageUrl:'https://test.local'}}),res)
+  expect(res.statusCode).toBe(status);expect(res.body).not.toHaveProperty('token')
+  expect(addShareItems).not.toHaveBeenCalled();expect(createFeedbackEvent).not.toHaveBeenCalled()
 })

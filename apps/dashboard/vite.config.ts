@@ -10,6 +10,7 @@ export default defineConfig(({ mode }) => {
   const env = { ...loadEnv(mode, envDir, ''), ...process.env }
   return {
     root: __dirname,
+    cacheDir: path.resolve(envDir, 'node_modules/.vite-dashboard'),
     // Served as a sub-path of the landing site so both ship from one Vercel deploy.
     base: '/dashboard/',
     envDir,
@@ -17,7 +18,11 @@ export default defineConfig(({ mode }) => {
     resolve: {
       alias: {
         '@': path.resolve(__dirname, '.'),
+        // The design system ships as source (packages/ui, see its README).
+        '@crrt/ui': path.resolve(__dirname, '../../packages/ui/src'),
       },
+      // packages/ui may have its own node_modules locally; keep one React and one icon set.
+      dedupe: ['react', 'react-dom', 'lucide-react', 'clsx', 'tailwind-merge', '@base-ui/react'],
     },
     define: {
       __SUPABASE_URL__: JSON.stringify(env.SUPABASE_URL ?? ''),

@@ -1,7 +1,10 @@
+import { responseError } from './lib/response-error'
 export interface Project {
   publicKey: string
   slug: string
   name: string
+  widgetPrivate?: boolean
+  feedbackAccess?: 'team' | 'admins'
   allowedOrigins: string[]
   createdAt: string
   updatedAt: string
@@ -28,6 +31,8 @@ export interface TextRangeAnchorRecord {
   createdAtViewport?: { width: number; height: number; scrollX: number; scrollY: number }
 }
 
+export type CommentAnchorRecord = TextRangeAnchorRecord | { elementX: number; elementY: number }
+
 export interface CommentRecord {
   id: string
   projectId: string
@@ -43,7 +48,7 @@ export interface CommentRecord {
   imageUrl: string | null
   authorName: string | null
   targetType?: CommentTargetType
-  anchor?: TextRangeAnchorRecord | null
+  anchor?: CommentAnchorRecord | null
   githubIssue?: GitHubIssueRecord | null
   externalWork?: ExternalWorkRecord[]
   createdAt: string
@@ -91,6 +96,107 @@ export interface ProjectTrackerIntegration {
   reauthorizationRequired?: boolean
 }
 
+export type StorybookIntegrationState =
+  | 'not_connected'
+  | 'waiting'
+  | 'connected'
+  | 'upgrade_required'
+  | 'expired'
+
+export interface StorybookIntegration {
+  state: StorybookIntegrationState
+  command?: string
+  expiresAt?: string
+  connectionId?: string
+  storybookUrl?: string
+  connectedAt?: string
+  lastSeenAt?: string
+  message?: string
+}
+
+interface StorybookConnectionRecord {
+  id: string
+  project_key: string
+  created_by: string
+  expires_at: string
+  claimed_at: string | null
+  revoked_at: string | null
+}
+
+interface StorybookConnectionsResponse {
+  connections: StorybookConnectionRecord[]
+}
+
+interface StorybookPairingResponse {
+  code: string
+  expiresAt: string
+  connectionId: string
+}
+
+export type BillingPlanKey = 'pro' | 'studio'
+export type BillingLifecycle = 'none' | 'checkout_pending' | 'trialing' | 'active' | 'past_due_grace' | 'read_only'
+
+export interface BillingPlan {
+  key: 'community' | BillingPlanKey
+  name: string
+  hosting: 'self-hosted' | 'cloud'
+  monthlyPriceUsd: number
+  trialDays: number
+  limits: {
+    projects: number | null
+    internalUsers: number | null
+    commentsPerMonth: number | null
+    auditsPerMonth: number | null
+    guests: null
+  }
+}
+
+export interface BillingUsageItem {
+  used: number
+  limit: number | null
+  resetAt: string | null
+}
+
+export interface BillingSummary {
+  enabled: boolean
+  /** Why the account has Cloud Pro without Stripe; null when it pays normally. */
+  includedPro?: 'early_access' | 'appsumo' | null
+  /** A Stripe subscription is active or trialing (it may be set to cancel). */
+  paidSubscriptionActive?: boolean
+  testMode?: boolean
+  deployment?: 'cloud' | 'self-hosted'
+  plan?: BillingPlanKey | 'community' | null
+  scheduledPlan?: BillingPlanKey | null
+  scheduledPlanAt?: string | null
+  lifecycle?: BillingLifecycle
+  status?: BillingLifecycle
+  trialEndsAt?: string | null
+  trialUsed?: boolean
+  currentPeriodEnd?: string | null
+  periodEnd?: string | null
+  graceEndsAt?: string | null
+  cancelAtPeriodEnd?: boolean
+  canManageSubscription?: boolean
+  canManage?: boolean
+  allowed?: { manageBilling: boolean }
+  actions?: { checkoutState: boolean; changePlan: boolean }
+  checkoutPlan?: BillingPlanKey
+  billingCycle?: 'monthly' | 'yearly'
+  plans?: BillingPlan[]
+  planPrices?: Record<BillingPlanKey, { amount: string; interval: 'month' | 'year' }>
+  usage?: {
+    projects: BillingUsageItem
+    internalUsers: BillingUsageItem
+    comments: BillingUsageItem
+    productAudits: BillingUsageItem
+  }
+}
+
+export type BillingAction = 'checkout' | 'checkout_state' | 'change_plan' | 'portal'
+export type BillingActionResult =
+  | { url: string }
+  | { status: 'active' | 'updated' | 'pending' | 'scheduled'; plan: BillingPlanKey; effectiveAt?: string }
+
 export interface ExtensionCommentRecord {
   id: string
   projectId: string | null
@@ -105,7 +211,7 @@ export interface ExtensionCommentRecord {
   createdAt: string
   updatedAt: string
   targetType?: CommentTargetType
-  anchor?: TextRangeAnchorRecord | null
+  anchor?: CommentAnchorRecord | null
 }
 
 export interface ExtensionCommentsPage {
@@ -113,6 +219,18 @@ export interface ExtensionCommentsPage {
   page: number
   limit: number
   total: number
+}
+
+export type ExtensionCommentBulkSelection =
+  | { mode: 'ids'; ids: string[] }
+  | { mode: 'all'; excludedIds: string[] }
+
+export type InboxUndoItem = {id:string;updatedAt:string}
+export interface ExtensionCommentBulkResult {
+  undoItems?: InboxUndoItem[]
+  processedIds: string[]
+  skipped: Array<{ id: string; reason: 'not_in_inbox' | 'concurrent_change' | 'storage_delete_failed' | 'mutation_failed' | 'access_changed' }>
+  selectedTotal: number
 }
 
 export interface ProjectSessionResponse {
@@ -212,12 +330,81 @@ export function createExtensionAuthHandoff(
   })
 }
 
+type LegacyBillingSummary = {
+  actions?: { checkoutState: boolean; changePlan: boolean }
+  checkoutPlan?: BillingPlanKey
+  billingCycle?: 'monthly' | 'yearly'
+  enabled: boolean
+  testMode?: boolean
+  canManage?: boolean
+  cancelAtPeriodEnd?: boolean
+  periodEnd?: string | null
+  plans?: Array<{ id: BillingPlanKey; name: string; monthlyUsd: number; projects: number; internal_users: number; comments: number; product_audits: number; amount: string; interval: 'month' | 'year' }>
+  entitlements?: {
+    includedPro?: 'early_access' | 'appsumo' | null
+    plan: BillingPlanKey | null
+    status: string
+    trialUsed?: boolean
+    resetAt: string | null
+    usage: { projects: number; internal_users: number; comments: number; product_audits: number }
+    limits: { projects: number | null; internal_users: number | null; comments: number | null; product_audits: number | null }
+  }
+}
+
+function legacyLifecycle(status: string | undefined, plan: BillingPlanKey | null | undefined): BillingLifecycle {
+  if (status === 'legacy') return 'active'
+  if (status === 'active' || status === 'trialing') return status
+  if (status === 'past_due') return 'read_only'
+  if (plan && status && !['none', 'canceled', 'incomplete_expired'].includes(status)) return 'read_only'
+  return 'none'
+}
+
+function normalizeBillingSummary(value: BillingSummary | LegacyBillingSummary): BillingSummary {
+  const legacy = value as LegacyBillingSummary
+  if (!legacy.entitlements) return value as BillingSummary
+  const entitlement = legacy.entitlements
+  const plans = legacy.plans?.map((plan): BillingPlan => ({
+    key: plan.id,
+    name: plan.name.replace(/^Cloud /, ''),
+    hosting: 'cloud',
+    monthlyPriceUsd: plan.monthlyUsd,
+    trialDays: 14,
+    limits: { projects: plan.projects, internalUsers: plan.internal_users, commentsPerMonth: plan.comments, auditsPerMonth: plan.product_audits, guests: null },
+  }))
+  const priceEntries = legacy.plans?.map((plan) => [plan.id, { amount: plan.amount, interval: plan.interval }] as const)
+  return {
+    enabled: legacy.enabled,
+    includedPro: entitlement.includedPro,
+    paidSubscriptionActive: entitlement.status === 'active' || entitlement.status === 'trialing',
+    testMode: legacy.testMode,
+    deployment: 'cloud',
+    plan: entitlement.plan,
+    billingCycle: legacy.billingCycle,
+    checkoutPlan: legacy.checkoutPlan,
+    lifecycle: legacyLifecycle(entitlement.status, entitlement.plan),
+    trialUsed: entitlement.trialUsed,
+    cancelAtPeriodEnd: legacy.cancelAtPeriodEnd,
+    currentPeriodEnd: legacy.periodEnd,
+    canManageSubscription: legacy.canManage,
+    canManage: legacy.canManage,
+    actions: legacy.actions ?? { checkoutState: false, changePlan: false },
+    plans,
+    planPrices: priceEntries ? Object.fromEntries(priceEntries) as BillingSummary['planPrices'] : undefined,
+    usage: {
+      projects: { used: entitlement.usage.projects, limit: entitlement.limits.projects, resetAt: null },
+      internalUsers: { used: entitlement.usage.internal_users, limit: entitlement.limits.internal_users, resetAt: null },
+      comments: { used: entitlement.usage.comments, limit: entitlement.limits.comments, resetAt: entitlement.resetAt },
+      productAudits: { used: entitlement.usage.product_audits, limit: entitlement.limits.product_audits, resetAt: entitlement.resetAt },
+    },
+  }
+}
+
 async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {
   const response = await fetch(url, init)
   const text = await response.text()
 
   if (!response.ok) {
-    throw new Error(text || `Request failed with ${response.status}`)
+    throw responseError(text, response.status)
   }
 
   try {
@@ -226,6 +413,38 @@ async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {
     const preview = text.slice(0, 80).replace(/\s+/g, ' ').trim()
     throw new Error(`Expected JSON from ${url} but got: ${preview || '(empty body)'}. Is the API server running?`)
   }
+}
+
+export function getBillingAvailability(apiBase: string, accessToken: string, signal?: AbortSignal) {
+  return requestJson<{ enabled: boolean }>(`${apiBase}/v1/billing?availability=1`, {
+    signal,
+    headers: { ...authHeaders(accessToken) },
+  })
+}
+
+export async function getBillingSummary(apiBase: string, accessToken: string, reconcile = false, signal?: AbortSignal) {
+  const value = await requestJson<BillingSummary | LegacyBillingSummary>(`${apiBase}/v1/billing${reconcile ? '?reconcile=1' : ''}`, {
+    signal,
+    cache: 'no-store',
+    headers: { ...authHeaders(accessToken) },
+  })
+  return normalizeBillingSummary(value)
+}
+
+export function runBillingAction(apiBase: string, accessToken: string, action: BillingAction, plan?: BillingPlanKey, state?: string, cycle?: 'monthly' | 'yearly') {
+  return requestJson<BillingActionResult>(`${apiBase}/v1/billing`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...authHeaders(accessToken) },
+    body: JSON.stringify({ action, ...(plan ? { plan } : {}), ...(state ? { state } : {}), ...(cycle ? { cycle } : {}) }),
+  })
+}
+
+export function redeemAppsumoCode(apiBase: string, accessToken: string, code: string) {
+  return requestJson<{ redeemed: true }>(`${apiBase}/v1/billing`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...authHeaders(accessToken) },
+    body: JSON.stringify({ action: 'redeem_appsumo', code }),
+  })
 }
 
 export interface AdminUser {
@@ -650,14 +869,14 @@ export function updateCommentVisibility(
   })
 }
 
-export function updateReviewStatus(apiBase: string, accessToken: string, commentId: string, reviewStatus: CommentRecord['reviewStatus']) {
-  return requestJson<CommentRecord>(`${apiBase}/v1/comments/${encodeURIComponent(commentId)}/review-status`, {
+export function updateReviewStatus(apiBase: string, accessToken: string, commentId: string, reviewStatus: CommentRecord['reviewStatus'], expectedUpdatedAt?: string, implementationStatus?: CommentRecord['implementationStatus'], undo?: { captureUndo?: boolean; preserveExternalWork?: boolean; undoToken?: string }) {
+  return requestJson<CommentRecord & { undoToken?: string }>(`${apiBase}/v1/comments/${encodeURIComponent(commentId)}/review-status`, {
     method: 'PATCH',
     headers: {
       'Content-Type': 'application/json',
       ...authHeaders(accessToken),
     },
-    body: JSON.stringify({ reviewStatus }),
+    body: JSON.stringify({ reviewStatus, expectedUpdatedAt, implementationStatus, ...undo }),
   })
 }
 
@@ -698,7 +917,32 @@ export async function deleteExtensionComment(apiBase: string, accessToken: strin
   const response = await fetch(`${apiBase}/v1/extension/comments/${encodeURIComponent(commentId)}`, {
     method: 'DELETE', headers: { ...authHeaders(accessToken) },
   })
-  if (!response.ok) throw new Error(await response.text() || `Request failed with ${response.status}`)
+  if (!response.ok) throw responseError(await response.text(), response.status)
+}
+
+export function bulkAssignExtensionComments(
+  apiBase: string,
+  accessToken: string,
+  selection: ExtensionCommentBulkSelection,
+  projectId: string,
+) {
+  return requestJson<ExtensionCommentBulkResult>(`${apiBase}/v1/extension/comments/bulk`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...authHeaders(accessToken) },
+    body: JSON.stringify({ operation: 'assign', selection, projectId, captureUndo: true }),
+  })
+}
+
+export function bulkDeleteExtensionComments(
+  apiBase: string,
+  accessToken: string,
+  selection: ExtensionCommentBulkSelection,
+) {
+  return requestJson<ExtensionCommentBulkResult>(`${apiBase}/v1/extension/comments/bulk`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...authHeaders(accessToken) },
+    body: JSON.stringify({ operation: 'delete', selection }),
+  })
 }
 
 export function getExternalWorkDraft(apiBase: string, accessToken: string, commentId: string, provider: ExternalWorkProvider = 'github') {
@@ -792,6 +1036,73 @@ export function disconnectJira(apiBase: string, accessToken: string, projectKey:
   )
 }
 
+export async function getStorybookIntegration(
+  apiBase: string,
+  accessToken: string,
+  projectKey: string,
+  pendingPairing?: StorybookIntegration,
+): Promise<StorybookIntegration> {
+  const result = await requestJson<StorybookConnectionsResponse>(
+    `${apiBase}/v1/storybook/connections?projectKey=${encodeURIComponent(projectKey)}`,
+    { cache: 'no-store', headers: { ...authHeaders(accessToken) } },
+  )
+  const records = Array.isArray(result.connections) ? result.connections : []
+  // A replacement must be claimed itself; an older connection is not completion.
+  const connections = pendingPairing?.connectionId
+    ? records.filter((connection) => connection.id === pendingPairing.connectionId)
+    : records
+  const connected = connections.find(
+    (connection): connection is StorybookConnectionRecord & { claimed_at: string } =>
+      !connection.revoked_at && typeof connection.claimed_at === 'string',
+  )
+  if (connected) {
+    return {
+      state: 'connected',
+      connectionId: connected.id,
+      connectedAt: connected.claimed_at,
+    }
+  }
+
+  const latestAttempt = connections.find((connection) => !connection.revoked_at && !connection.claimed_at)
+  if (latestAttempt && Date.parse(latestAttempt.expires_at) <= Date.now()) {
+    return {
+      state: 'expired',
+      connectionId: latestAttempt.id,
+      expiresAt: latestAttempt.expires_at,
+      message: 'The last connection command expired. Generate a fresh one.',
+    }
+  }
+
+  if (latestAttempt && pendingPairing?.connectionId === latestAttempt.id && pendingPairing.command) {
+    // Only retain a code already held in memory, while the server still accepts it.
+    return { ...pendingPairing, expiresAt: latestAttempt.expires_at }
+  }
+
+  return latestAttempt
+    ? {
+        state: 'not_connected',
+        message: 'Generate a fresh command to continue. Pairing codes are never stored by CRRT.',
+      }
+    : { state: 'not_connected' }
+}
+
+export async function createStorybookPairing(apiBase: string, accessToken: string, projectKey: string): Promise<StorybookIntegration> {
+  const pairing = await requestJson<StorybookPairingResponse>(
+    `${apiBase}/v1/storybook/pairings`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', ...authHeaders(accessToken) },
+      body: JSON.stringify({ projectKey }),
+    },
+  )
+  return {
+    state: 'waiting',
+    command: `npx @thedesignproject/crrt-storybook connect --code ${pairing.code}`,
+    expiresAt: pairing.expiresAt,
+    connectionId: pairing.connectionId,
+  }
+}
+
 export function createShare(apiBase: string, accessToken: string, body: Record<string, unknown>) {
   return requestJson<ShareCreationResponse>(`${apiBase}/v1/feedback-shares`, {
     method: 'POST',
@@ -800,6 +1111,14 @@ export function createShare(apiBase: string, accessToken: string, body: Record<s
       ...authHeaders(accessToken),
     },
     body: JSON.stringify(body),
+  })
+}
+
+export function beginBillingCheckout(apiBase: string, accessToken: string) {
+  return requestJson<{ url: string }>(`${apiBase}/v1/billing`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...authHeaders(accessToken) },
+    body: JSON.stringify({ action: 'checkout' }),
   })
 }
 
@@ -853,4 +1172,17 @@ export function getShareEvents(apiBase: string, slug: string, token: string, aft
       },
     },
   )
+}
+
+export function resolvePendingExternalWork(apiBase: string, accessToken: string, commentId: string, provider: ExternalWorkProvider) {
+  return requestJson<{resolved: boolean}>(`${apiBase}/v1/comments/${encodeURIComponent(commentId)}/external-work-recovery`, {
+    method: 'POST', headers: {'Content-Type': 'application/json', ...authHeaders(accessToken)},
+    body: JSON.stringify({provider, confirmCheckedTracker: true}),
+  })
+}
+
+export function restoreInboxComments(apiBase:string, accessToken:string, projectId:string, items:InboxUndoItem[]) {
+  return requestJson<Pick<ExtensionCommentBulkResult,'processedIds'|'skipped'>>(`${apiBase}/v1/extension/comments/restore`, {
+    method:'POST', headers:{'Content-Type':'application/json',...authHeaders(accessToken)}, body:JSON.stringify({projectId,items}),
+  })
 }

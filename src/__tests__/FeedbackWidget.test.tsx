@@ -1,9 +1,12 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { act, fireEvent, render, waitFor } from '@testing-library/react'
 import { FeedbackWidget } from '../components/FeedbackWidget'
+import type { Comment, PersonalComments } from '../components/FeedbackWidget/types'
 
 const screenshotMock = vi.hoisted(() => ({
   result: 'ready' as 'ready' | 'capturing' | 'failed',
+  focus: vi.fn(),
+  focusSource: vi.fn<(focus: () => unknown) => void>(),
 }))
 
 // useScreenshotCapture defers to html2canvas which can't run in happy-dom.
@@ -23,7 +26,11 @@ vi.mock('../lib/screenshotCapture', async () => {
         image,
         previewUrl: image ? 'blob:mock' : null,
         status,
-        capture: () => {
+        capture: (focus?: () => unknown) => {
+          if (typeof focus === 'function') {
+            screenshotMock.focusSource(focus)
+            screenshotMock.focus(focus())
+          }
           setImage(null)
           setStatus(screenshotMock.result)
           if (screenshotMock.result === 'ready') {
@@ -68,6 +75,30 @@ function mockFetch(
   })
   vi.stubGlobal('fetch', impl)
   return calls
+}
+
+// In-memory `personalComments` adapter. Public widgets cannot save body
+// edits, so Edit only appears (and saves) when an adapter is supplied.
+// `update` is a spy so tests can assert the save went through the adapter.
+function personalCommentsAdapter(
+  seed: Array<Record<string, unknown>>,
+  extra: Partial<PersonalComments> = {},
+) {
+  let items = seed.map((c) => ({ ...c })) as unknown as Comment[]
+  return {
+    label: 'Test comments',
+    async list() { return items },
+    async create(payload: Record<string, unknown>) {
+      const next = { ...payload, id: `created-${items.length}` } as unknown as Comment
+      items = [...items, next]
+      return next
+    },
+    update: vi.fn(async (id: string, body: string) => {
+      items = items.map((c) => (c.id === id ? { ...c, body } : c))
+    }),
+    async remove(id: string) { items = items.filter((c) => c.id !== id) },
+    ...extra,
+  } satisfies PersonalComments
 }
 
 function findWidgetSidebar() {
@@ -192,7 +223,7 @@ describe('<FeedbackWidget />', () => {
 
     await waitFor(() => {
       const getCall = calls.find((c) => !c.init || c.init.method === undefined)
-      expect(getCall?.url).toBe('https://x.example/api/v1/public/comments?projectKey=my-site')
+      expect(getCall?.url).toBe('https://x.example/api/v1/public/comments?projectKey=my-site&elementPointAnchors=1')
     })
   })
 
@@ -201,7 +232,7 @@ describe('<FeedbackWidget />', () => {
     render(<FeedbackWidget projectId="acme/internal" apiBase="https://x.example/api" />)
 
     await waitFor(() => {
-      expect(calls[0]?.url).toBe('https://x.example/api/v1/public/comments?projectKey=acme%2Finternal')
+      expect(calls[0]?.url).toBe('https://x.example/api/v1/public/comments?projectKey=acme%2Finternal&elementPointAnchors=1')
     })
   })
 
@@ -210,6 +241,193 @@ describe('<FeedbackWidget />', () => {
     render(<FeedbackWidget projectId="p" apiBase="https://x.example/api" />)
     const roots = document.querySelectorAll('[data-fw]')
     expect(roots.length).toBeGreaterThan(0)
+  })
+
+  it.each(['legacy percent', 'element relative'])('hides a %s pin until its target returns to view', async kind => {
+    const panel = document.createElement('div')
+    const button = document.createElement('button')
+    button.id = 'pin-visibility-target'
+    panel.style.overflowY = 'auto'
+    panel.append(button)
+    document.body.append(panel)
+    Object.defineProperty(panel, 'clientHeight', { value: 120 })
+    panel.getBoundingClientRect = () => new DOMRect(0, 100, 400, 120)
+    Object.defineProperty(document, 'elementsFromPoint', { configurable: true, value: () => [] })
+    const rect = vi.fn(() => new DOMRect(10, 130, 100, 40))
+    button.getBoundingClientRect = rect
+    const pageUrl = window.location.href.split('#')[0]
+    const point = kind === 'element relative'
+      ? { targetType: 'element_point', anchor: { elementX: .5, elementY: .5 } }
+      : {}
+    mockFetch(undefined, () => new Response(JSON.stringify([{
+      id: 'visibility-pin', projectId: 'proj', pageUrl, selector: '#pin-visibility-target',
+      x: 160, y: 150, body: 'Feedback still in sidebar', reviewStatus: 'open',
+      createdAt: '2026-11-27T00:00:00Z', ...point,
+    }])))
+    try {
+      render(<FeedbackWidget projectId="proj" />)
+      const pin = () => document.querySelector('[data-fw-pin]')
+      await waitFor(() => expect(pin()).not.toBeNull())
+      rect.mockReturnValue(new DOMRect())
+      fireEvent.resize(window)
+      await waitFor(() => expect(pin()).toBeNull())
+      expect(document.body.textContent).toContain('Feedback still in sidebar')
+      rect.mockReturnValue(new DOMRect(10, 130, 100, 40))
+      fireEvent.resize(window)
+      await waitFor(() => expect(pin()).not.toBeNull())
+      rect.mockReturnValue(new DOMRect(10, 35, 100, 40))
+      fireEvent.scroll(panel)
+      await waitFor(() => expect(pin()).toBeNull())
+      rect.mockReturnValue(new DOMRect(10, 130, 100, 40))
+      fireEvent.scroll(panel)
+      await waitFor(() => expect(pin()).not.toBeNull())
+      button.remove()
+      fireEvent.resize(window)
+      await waitFor(() => expect(pin()).toBeNull())
+    } finally {
+      Reflect.deleteProperty(document, 'elementsFromPoint')
+      panel.remove()
+    }
+  })
+
+  it('shows a legacy pin whose saved point lies outside the clip while its element is in view', async () => {
+    const panel = document.createElement('div')
+    const button = document.createElement('button')
+    button.id = 'legacy-drift-target'
+    Object.assign(panel.style, { overflowX: 'hidden', overflowY: 'hidden' })
+    panel.append(button)
+    document.body.append(panel)
+    Object.defineProperties(panel, { clientWidth: { value: 400 }, clientHeight: { value: 120 } })
+    panel.getBoundingClientRect = () => new DOMRect(0, 100, 400, 120)
+    button.getBoundingClientRect = () => new DOMRect(10, 130, 100, 40)
+    Object.defineProperty(document, 'elementsFromPoint', { configurable: true, value: () => [] })
+    mockFetch(undefined, () => new Response(JSON.stringify([{
+      id: 'legacy-drift', projectId: 'proj', pageUrl: window.location.href.split('#')[0], selector: '#legacy-drift-target',
+      // Saved at another width: the point now lands below the panel.
+      x: 160, y: 300, body: 'Old feedback', reviewStatus: 'open', createdAt: '2026-11-27T00:00:00Z',
+    }])))
+    try {
+      render(<FeedbackWidget projectId="proj" />)
+      await waitFor(() => expect(document.querySelector('[data-fw-pin]')).not.toBeNull())
+    } finally {
+      Reflect.deleteProperty(document, 'elementsFromPoint')
+      panel.remove()
+    }
+  })
+
+  it('follows geometry-only transitions and stops syncing them after they settle', async () => {
+    const track = document.createElement('section')
+    const card = document.createElement('article')
+    card.id = 'moving-card'
+    track.append(card)
+    document.body.append(track)
+    let left = 100
+    card.getBoundingClientRect = () => new DOMRect(left, 150, 200, 40)
+    const pageUrl = window.location.href.split('#')[0]
+    mockFetch(undefined, () => new Response(JSON.stringify([{
+      id: 'moving-pin', projectId: 'proj', pageUrl, selector: '#moving-card',
+      x: 10, y: 10, body: 'Keep up', reviewStatus: 'open', createdAt: '2026-11-27T00:00:00Z',
+      targetType: 'element_point', anchor: { elementX: .5, elementY: .5 },
+    }])))
+
+    const event = (node: EventTarget, propertyName: string) => {
+      const transition = new Event('transitionrun', { bubbles: true })
+      Object.defineProperty(transition, 'propertyName', { value: propertyName })
+      node.dispatchEvent(transition)
+    }
+    let resolve!: () => void
+    let reject!: () => void
+    const finished = new Promise<void>((ok, fail) => { resolve = ok; reject = fail })
+    let animations: object[] = [{}, { transitionProperty: 'opacity' }, { transitionProperty: 'transform', finished }]
+    const { unmount } = render(<FeedbackWidget projectId="proj" />)
+    try {
+      const pinLeft = () => document.querySelector<HTMLElement>('[data-fw-pin]')?.style.left
+      await waitFor(() => expect(pinLeft()).toBe('200px'))
+      event(document, 'transform')
+      event(document.querySelector('[data-fw]')!, 'transform')
+      event(track, 'opacity')
+      event(track, 'transform')
+      Object.defineProperty(track, 'getAnimations', { value: () => animations })
+      event(track, 'scale')
+      event(track, 'transform')
+
+      left = 250
+      await waitFor(() => expect(pinLeft()).toBe('350px'))
+      left = 370
+      await waitFor(() => expect(pinLeft()).toBe('470px'))
+      left = 400
+      await act(async () => resolve())
+      await waitFor(() => expect(pinLeft()).toBe('500px'))
+      left = 410
+      await new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)))
+      expect(pinLeft()).toBe('500px')
+
+      animations = [{ transitionProperty: 'transform', finished: new Promise<void>((_ok, fail) => { reject = fail }) }]
+      event(track, 'transform')
+      unmount()
+      await act(async () => reject())
+    } finally {
+      track.remove()
+    }
+  })
+
+  it('keeps project feedback from a fragment URL on the same page', async () => {
+    const pageUrl = window.location.href.split('#')[0]
+    mockFetch(undefined, () => new Response(JSON.stringify([{
+      id: 'fragment-pin', projectId: 'proj', pageUrl: pageUrl + '#pricing', selector: 'body',
+      x: 20, y: 30, body: 'Feedback for pricing', reviewStatus: 'open', createdAt: '2026-11-27T00:00:00Z',
+    }])))
+    render(<FeedbackWidget projectId="proj" />)
+    await waitFor(() => expect(document.querySelector('[data-fw-pin]')).not.toBeNull())
+  })
+
+  it('keeps the launcher clear of the mobile screenshot row while composing', async () => {
+    vi.spyOn(window, 'innerWidth', 'get').mockReturnValue(393)
+    mockFetch()
+    render(<FeedbackWidget projectId="proj" />)
+    const launcher = document.querySelector<HTMLElement>('[data-fw-launcher-root]')!
+    expect(launcher.style.visibility).toBe('')
+    const { targetNode } = await enterCommentingMode()
+    try {
+      expect(launcher.style.visibility).toBe('hidden')
+      fireEvent.keyDown(window, { key: 'Escape' })
+      await waitFor(() => expect(launcher.style.visibility).toBe(''))
+    } finally {
+      targetNode.remove()
+    }
+  })
+
+  it('launches the extension recorder from the composer when an adapter is available', async () => {
+    mockFetch()
+    const onRecord = vi.fn().mockResolvedValue(undefined)
+    render(<FeedbackWidget projectId="p" apiBase="https://x.example/api" onRecord={onRecord} />)
+    await enterCommentingMode()
+    const record = document.querySelector<HTMLButtonElement>('button[aria-label="Record screen"]')
+    expect(record).not.toBeNull()
+    await act(async () => { fireEvent.click(record!) })
+    expect(onRecord).toHaveBeenCalledOnce()
+  })
+
+  it('shows the extension handoff when the recorder adapter rejects', async () => {
+    mockFetch()
+    const onRecord = vi.fn().mockRejectedValue(new Error('offline'))
+    render(<FeedbackWidget projectId="p" apiBase="https://x.example/api" onRecord={onRecord} />)
+    await enterCommentingMode()
+    await act(async () => { fireEvent.click(document.querySelector<HTMLButtonElement>('button[aria-label="Record screen"]')!) })
+    expect(document.body.textContent).toContain('Open the CRRT Chrome extension')
+  })
+
+  it('shows the extension handoff when the embedded widget cannot launch Record directly', async () => {
+    mockFetch()
+    const requested = vi.fn()
+    window.addEventListener('crrt:record-request', requested)
+    render(<FeedbackWidget projectId="p" apiBase="https://x.example/api" />)
+    await enterCommentingMode()
+    await act(async () => { fireEvent.click(document.querySelector<HTMLButtonElement>('button[aria-label="Record screen"]')!) })
+    await act(async () => { fireEvent.click(document.querySelector<HTMLButtonElement>('button[aria-label="Record screen"]')!) })
+    expect(requested).toHaveBeenCalledTimes(2)
+    expect(document.body.textContent).toContain('Open the CRRT Chrome extension')
+    window.removeEventListener('crrt:record-request', requested)
   })
 
   it('preserves the existing dark theme by default', () => {
@@ -331,6 +549,133 @@ describe('<FeedbackWidget />', () => {
     )
   })
 
+  describe('public review and delete failures', () => {
+    function seedPublic(body: string, writeStatus: number, reviewStatus = 'open', others: { id: string; body: string; reviewStatus: string }[] = []) {
+      vi.spyOn(console, 'warn').mockImplementation(() => {})
+      const pageUrl = window.location.href.split('#')[0]
+      const calls: FetchCall[] = []
+      vi.stubGlobal('fetch', vi.fn(async (url: RequestInfo | URL, init?: RequestInit) => {
+        calls.push({ url: String(url), init })
+        if (init?.method === 'PATCH' || init?.method === 'DELETE') return new Response(writeStatus === 204 ? null : '{}', { status: writeStatus })
+        return new Response(JSON.stringify([{ id: 'comment-1', body, reviewStatus }, ...others].map((c) => ({ projectId: 'proj', pageUrl, x: 20, y: 30, selector: 'body', createdAt: '2026-04-22T00:00:00Z', ...c }))), { status: 200 })
+      }))
+      render(<FeedbackWidget projectId="proj" apiBase="https://x.example/api" />)
+      return calls
+    }
+    const approveButton = () => document.querySelector<HTMLButtonElement>('button[title="Approve"]')
+    const alertText = () => document.querySelector('[data-fw] [role="alert"]')?.textContent ?? ''
+    async function clickCardMenuItem(body: string, item: string) {
+      const card = await waitFor(() => {
+        const el = Array.from(document.querySelectorAll<HTMLDivElement>('[data-fw] .fw-sidebar-card')).find((c) => c.textContent?.includes(body))
+        if (!el) throw new Error('card not found')
+        return el
+      })
+      await act(async () => { fireEvent.click(card.querySelector<HTMLButtonElement>('button[title="More"]')!) })
+      const button = await waitFor(() => Array.from(document.querySelectorAll<HTMLButtonElement>('[data-fw] button')).find((b) => b.textContent?.trim() === item) ?? Promise.reject(new Error(`${item} not found`)))
+      await act(async () => { fireEvent.click(button) })
+    }
+    const patches = (calls: FetchCall[]) => calls.filter((c) => c.init?.method === 'PATCH').map((c) => JSON.parse(String(c.init?.body)))
+
+    it('rolls back only the comment whose approval failed', async () => {
+      seedPublic('approve fails', 500, 'open', [{ id: 'comment-2', body: 'stays approved', reviewStatus: 'accepted' }])
+      await waitFor(() => expect(document.body.textContent).toContain('stays approved'))
+      await act(async () => { fireEvent.click(await waitFor(() => approveButton() ?? Promise.reject(new Error('no approve')))) })
+      await waitFor(() => expect(alertText()).toContain('Could not update feedback. Try again.'))
+      expect(document.querySelectorAll('button[title="Approve"]')).toHaveLength(1)
+    })
+
+    it('reopens an approved comment from the sidebar menu through the server', async () => {
+      const calls = seedPublic('sidebar reopen', 200, 'accepted')
+      await clickCardMenuItem('sidebar reopen', 'Reopen')
+      await waitFor(() => expect(patches(calls)).toEqual([{ id: 'comment-1', reviewStatus: 'open' }]))
+    })
+
+    it('keeps the approval and clears earlier errors when the server accepts it', async () => {
+      seedPublic('approve me too', 200)
+      await waitFor(() => expect(document.body.textContent).toContain('approve me too'))
+      await act(async () => { fireEvent.click(await waitFor(() => approveButton() ?? Promise.reject(new Error('no approve')))) })
+      await waitFor(() => expect(approveButton()).toBeNull())
+      expect(alertText()).toBe('')
+    })
+
+    async function openPinPopover() {
+      const pin = await waitFor(() => document.querySelector<HTMLDivElement>('[data-fw-pin]') ?? Promise.reject(new Error('pin not rendered')))
+      await act(async () => { fireEvent.click(pin) })
+    }
+    const popoverButton = (label: string) => Array.from(document.querySelectorAll<HTMLButtonElement>(`[data-fw] button[aria-label="${label}"]`))
+      .find((b) => !b.closest('.fw-sidebar-card'))
+
+    it('keeps the pin popover inside the window near the bottom and right edges', async () => {
+      const height = window.innerHeight
+      const width = window.innerWidth
+      const scrollHeight = Object.getOwnPropertyDescriptor(document.documentElement, 'scrollHeight')
+      const scrollWidth = Object.getOwnPropertyDescriptor(document.documentElement, 'scrollWidth')
+      Object.defineProperty(document.documentElement, 'scrollHeight', { configurable: true, value: 1000 })
+      Object.defineProperty(document.documentElement, 'scrollWidth', { configurable: true, value: 1000 })
+      Object.defineProperty(window, 'innerHeight', { configurable: true, value: 400 })
+      Object.defineProperty(window, 'innerWidth', { configurable: true, value: 300 })
+      try {
+        seedPublic('low pin', 200)
+        await openPinPopover()
+        const popover = await waitFor(() => (document.querySelector('[data-fw-pin-backdrop]')?.nextElementSibling as HTMLElement | null) ?? Promise.reject(new Error('no popover')))
+        // Pin at 30% of a 1000px page = 300px, below the middle of a 400px window:
+        // the popover's bottom edge sits 20px below the pin (400 - 300 - 20 = 80).
+        expect(popover.style.top).toBe('')
+        expect(popover.style.bottom).toBe('80px')
+        // Pin at 20% of a 1000px page = 200px: too close to the right edge of a
+        // 300px window, so it flips left (200 - 280 - 16) and is held at the 16px margin.
+        expect(popover.style.left).toBe('16px')
+      } finally {
+        Object.defineProperty(window, 'innerHeight', { configurable: true, value: height })
+        Object.defineProperty(window, 'innerWidth', { configurable: true, value: width })
+        for (const [key, original] of [['scrollHeight', scrollHeight], ['scrollWidth', scrollWidth]] as const) {
+          if (original) Object.defineProperty(document.documentElement, key, original)
+          else delete (document.documentElement as unknown as Record<string, unknown>)[key]
+        }
+      }
+    })
+
+    it('approves from the pin popover through the server', async () => {
+      const calls = seedPublic('pin approve', 200)
+      await openPinPopover()
+      await act(async () => { fireEvent.click(await waitFor(() => popoverButton('Approve') ?? Promise.reject(new Error('no popover approve')))) })
+      await waitFor(() => expect(JSON.parse(String(calls.find((c) => c.init?.method === 'PATCH')?.init?.body))).toEqual({ id: 'comment-1', reviewStatus: 'accepted' }))
+    })
+
+    it('approves an open comment from the pin popover menu through the server', async () => {
+      const calls = seedPublic('pin menu approve', 200)
+      await openPinPopover()
+      await act(async () => { fireEvent.click(await waitFor(() => popoverButton('More options') ?? Promise.reject(new Error('no more options')))) })
+      const approve = await waitFor(() => Array.from(document.querySelectorAll<HTMLButtonElement>('[data-fw] button')).find((b) => b.textContent?.trim() === 'Approve' && !b.closest('.fw-sidebar-card')) ?? Promise.reject(new Error('no menu approve')))
+      await act(async () => { fireEvent.click(approve) })
+      await waitFor(() => expect(patches(calls)).toEqual([{ id: 'comment-1', reviewStatus: 'accepted' }]))
+    })
+
+    it('reopens an approved comment from the pin popover menu through the server', async () => {
+      const calls = seedPublic('pin reopen', 200, 'accepted')
+      await openPinPopover()
+      await act(async () => { fireEvent.click(await waitFor(() => popoverButton('More options') ?? Promise.reject(new Error('no more options')))) })
+      const reopen = await waitFor(() => Array.from(document.querySelectorAll<HTMLButtonElement>('[data-fw] button')).find((b) => b.textContent?.trim() === 'Reopen') ?? Promise.reject(new Error('no reopen')))
+      await act(async () => { fireEvent.click(reopen) })
+      await waitFor(() => expect(JSON.parse(String(calls.find((c) => c.init?.method === 'PATCH')?.init?.body))).toEqual({ id: 'comment-1', reviewStatus: 'open' }))
+    })
+
+    it('keeps a comment and explains when the server refuses to delete it', async () => {
+      const calls = seedPublic('keep me', 500)
+      await clickCardMenuItem('keep me', 'Delete')
+      await waitFor(() => expect(alertText()).toContain('Could not delete feedback. Try again.'))
+      expect(calls.some((c) => c.init?.method === 'DELETE')).toBe(true)
+      expect(document.body.textContent).toContain('keep me')
+    })
+
+    it('removes a comment once the server confirms the delete', async () => {
+      seedPublic('remove me', 204)
+      await clickCardMenuItem('remove me', 'Delete')
+      await waitFor(() => expect(document.body.textContent).not.toContain('remove me'))
+      expect(alertText()).toBe('')
+    })
+  })
+
   it('PATCHes review status through the public comments endpoint', async () => {
     const pageUrl = window.location.href.split('#')[0]
     const calls = mockFetch(undefined, () => new Response(JSON.stringify([
@@ -367,6 +712,115 @@ describe('<FeedbackWidget />', () => {
     })
   })
 
+  describe('selection press interception', () => {
+    function press(node: EventTarget, options: PointerEventInit = {}) {
+      const event = new PointerEvent('pointerdown', {
+        bubbles: true, cancelable: true, isPrimary: true, clientX: 120, clientY: 200, ...options,
+      })
+      node.dispatchEvent(event)
+      return event
+    }
+
+    it('stops page press handlers and keeps the original element and point when click retargets', async () => {
+      document.body.insertAdjacentHTML('beforeend', '<nav id="press-nav"><a href="/next"><span id="press-label">Getting Started</span></a></nav>')
+      const nav = document.querySelector('#press-nav')!
+      const label = nav.querySelector('#press-label')!
+      const navigate = vi.fn()
+      nav.addEventListener('pointerdown', navigate, true)
+      const create = vi.fn(personalCommentsAdapter([]).create)
+      render(<FeedbackWidget projectId="proj" personalComments={personalCommentsAdapter([], { create })} />)
+      try {
+        press(label)
+        expect(navigate).toHaveBeenCalledTimes(1)
+        fireEvent.keyDown(window, { key: 'c' })
+        // The widget must leave the native default available for text dragging.
+        expect(press(label).defaultPrevented).toBe(false)
+        expect(navigate).toHaveBeenCalledTimes(1)
+        fireEvent.click(nav, { detail: 1, clientX: 126, clientY: 207 })
+        expect(screenshotMock.focus).toHaveBeenLastCalledWith({ element: label, rect: label.getBoundingClientRect() })
+        const textarea = await waitFor(() => document.querySelector('textarea')!)
+        fireEvent.change(textarea, { target: { value: 'Inspect this label' } })
+        fireEvent.click(document.querySelector('[data-fw] button[aria-label="Send"]')!)
+        await waitFor(() => expect(create).toHaveBeenCalledWith(expect.objectContaining({
+          selector: '#press-label', anchor: { elementX: .15, elementY: 1 / 3 },
+        })))
+      } finally {
+        nav.remove()
+      }
+    })
+
+    it('leaves widget, non-primary and modified presses alone and discards a canceled press', () => {
+      const host = document.createElement('div')
+      host.innerHTML = '<span id="other-press"></span><button data-fw>Widget</button>'
+      document.body.append(host)
+      const node = host.firstElementChild!
+      const listener = vi.fn()
+      host.addEventListener('pointerdown', listener, true)
+      render(<FeedbackWidget projectId="proj" personalComments={personalCommentsAdapter([])} />)
+      try {
+        fireEvent.keyDown(window, { key: 'c' })
+        const ignored = [
+          { isPrimary: false }, { button: 1 }, { metaKey: true }, { ctrlKey: true },
+          { shiftKey: true }, { altKey: true },
+        ]
+        ignored.forEach(options => press(node, options))
+        press(document)
+        press(host.lastElementChild!)
+        press(document.body)
+        expect(listener).toHaveBeenCalledTimes(ignored.length + 1)
+        fireEvent.click(host.lastElementChild!, { detail: 1 })
+        press(node)
+        fireEvent.pointerCancel(node)
+        fireEvent.click(host, { detail: 1 })
+        expect(screenshotMock.focus).toHaveBeenLastCalledWith({ element: host, rect: host.getBoundingClientRect() })
+      } finally {
+        host.remove()
+      }
+    })
+
+    it('stops presses on a link and lets other presses reach the page so carousels still drag', () => {
+      document.body.insertAdjacentHTML('beforeend', '<div id="press-fixture"><a href="/next">Docs</a><div role="link">Next</div><div id="carousel"><img alt=""></div></div>')
+      const fixture = document.querySelector('#press-fixture')!
+      const [link, roleLink, carousel] = fixture.children
+      const navigate = vi.fn()
+      const drag = vi.fn()
+      for (const type of ['pointerdown', 'mousedown', 'touchstart']) {
+        link.addEventListener(type, navigate)
+        roleLink.addEventListener(type, navigate)
+        carousel.addEventListener(type, drag)
+      }
+      render(<FeedbackWidget projectId="proj" personalComments={personalCommentsAdapter([])} />)
+      try {
+        fireEvent.keyDown(window, { key: 'c' })
+        press(link, { metaKey: true })
+        fireEvent.mouseDown(link)
+        expect(navigate).toHaveBeenCalledTimes(2)
+        for (const target of [link, roleLink]) {
+          press(target)
+          fireEvent.mouseDown(target)
+          fireEvent.touchStart(target)
+        }
+        expect(navigate).toHaveBeenCalledTimes(2)
+        const slide = carousel.firstElementChild!
+        press(slide)
+        fireEvent.mouseDown(slide)
+        fireEvent.touchStart(slide)
+        expect(drag).toHaveBeenCalledTimes(3)
+        // The click that ends a drag is swallowed without opening the composer; a tap still picks.
+        const picks = screenshotMock.focus.mock.calls.length
+        const release = new MouseEvent('click', { bubbles: true, cancelable: true, detail: 1, clientX: 240, clientY: 200 })
+        slide.dispatchEvent(release)
+        expect(release.defaultPrevented).toBe(true)
+        expect(screenshotMock.focus).toHaveBeenCalledTimes(picks)
+        press(slide)
+        fireEvent.click(slide, { detail: 1, clientX: 125, clientY: 204 })
+        expect(screenshotMock.focus).toHaveBeenLastCalledWith({ element: slide, rect: slide.getBoundingClientRect() })
+      } finally {
+        fixture.remove()
+      }
+    })
+  })
+
   describe('submit flow', () => {
     it('POSTs the comment and stays ready to drop another pin without opening the sidebar', async () => {
       const calls = mockFetch()
@@ -384,7 +838,9 @@ describe('<FeedbackWidget />', () => {
         expect(body.projectKey).toBe('proj')
         expect(body.body).toBe('bug here')
         expect(typeof body.selector).toBe('string')
-        expect(body.selector.length).toBeGreaterThan(0)
+        expect(body.selector).not.toContain('/*')
+        expect(body.targetType).toBe('element_point')
+        expect(body.anchor).toEqual({ elementX: .15, elementY: 1 / 3 })
       })
 
       await waitFor(() => {
@@ -412,6 +868,27 @@ describe('<FeedbackWidget />', () => {
         if (!document.querySelector('textarea')) throw new Error('textarea not mounted for next pin')
       })
       expect(document.body.textContent).not.toContain('Click an element or select text to leave feedback')
+      targetNode.remove()
+      expect(screenshotMock.focusSource.mock.lastCall?.[0]()).toBeNull()
+    })
+
+    it('shows an error and keeps the draft when the public API rejects a send', async () => {
+      vi.spyOn(console, 'warn').mockImplementation(() => {})
+      mockFetch(() => new Response('{"error":"boom"}', { status: 500 }))
+      render(<FeedbackWidget projectId="proj" apiBase="https://x.example/api" />)
+
+      const { textarea, getSendButton } = await enterCommentingMode()
+      fireEvent.change(textarea, { target: { value: 'keep this draft' } })
+      await act(async () => { fireEvent.click(getSendButton()) })
+
+      const alert = await waitFor(() => {
+        const el = document.querySelector('[data-fw] [role="alert"]')
+        if (!el) throw new Error('error alert not shown')
+        return el
+      })
+      expect(alert.textContent).toContain('Could not send feedback. Try again.')
+      expect(document.querySelector<HTMLTextAreaElement>('textarea')?.value).toBe('keep this draft')
+      expect(document.body.textContent).not.toContain('Saved. Drop another')
     })
 
     it('duplicate Send clicks in the same tick produce exactly one POST', async () => {
@@ -535,6 +1012,8 @@ describe('<FeedbackWidget />', () => {
   })
 
   describe('selecting mode', () => {
+    const touchExit = () => document.querySelector<HTMLButtonElement>('button[aria-label="Exit comment mode"]')
+
     it('renders the instruction bar with the Esc keybind hint', async () => {
       mockFetch()
       render(<FeedbackWidget projectId="p" apiBase="https://x.example/api" />)
@@ -561,6 +1040,74 @@ describe('<FeedbackWidget />', () => {
       const instruction = badge?.closest('[data-fw]') as HTMLDivElement | null
       expect(instruction?.getAttribute('style')).toMatch(/bottom:\s*24px/)
       expect(instruction?.getAttribute('style')).not.toMatch(/top:\s*16px/)
+      expect(touchExit()).toBeNull()
+    })
+
+    it('offers touch exit after the post-send hint and leaves the saved pin in idle mode', async () => {
+      mockFetch()
+      render(<FeedbackWidget projectId="p" apiBase="https://x.example/api" />)
+      const { textarea, getSendButton, targetNode } = await enterCommentingMode()
+      expect(touchExit()).toBeNull()
+      const onPageClick = vi.fn()
+      targetNode.addEventListener('click', onPageClick)
+
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+      try {
+        fireEvent.change(textarea, { target: { value: 'Saved before exiting' } })
+        await act(async () => { fireEvent.click(getSendButton()) })
+        expect(document.body.textContent).toContain('Drop another or review comments')
+        expect(touchExit()).toBeNull()
+
+        await act(async () => { await vi.advanceTimersByTimeAsync(2200) })
+        const pin = document.querySelector('[data-fw-pin]')
+        expect(pin).not.toBeNull()
+        expect(touchExit()).toHaveTextContent('Exit')
+        expect(touchExit()).toHaveAttribute('data-fw')
+        fireEvent.click(touchExit()!)
+        expect(touchExit()).toBeNull()
+        expect(document.querySelector('[data-fw-pin]')).toBe(pin)
+        fireEvent.click(targetNode)
+        expect(onPageClick).toHaveBeenCalledOnce()
+        expect(document.querySelector('textarea')).toBeNull()
+      } finally {
+        vi.useRealTimers()
+        targetNode.remove()
+      }
+    })
+
+    it('hides touch exit while the sidebar, agent panel or name dialog is open', () => {
+      mockFetch()
+      const view = render(<FeedbackWidget projectId="p" apiBase="https://x.example/api" />)
+      const press = (key: string, shiftKey = false) => fireEvent.keyDown(window, { key, shiftKey })
+      press('c')
+      fireEvent.click(view.getByRole('button', { name: 'exit' }))
+      press('c')
+      expect(touchExit()).not.toBeNull()
+      press('f')
+      expect(touchExit()).toBeNull()
+      press('f')
+      expect(touchExit()).not.toBeNull()
+      fireEvent.click(document.body)
+      expect(document.querySelector('input[placeholder^="e.g."]')).not.toBeNull()
+      expect(touchExit()).toBeNull()
+      press('Escape')
+      expect(touchExit()).not.toBeNull()
+      press('A', true)
+      expect(document.querySelector('[data-fw-agent-dialog]')).not.toBeNull()
+      expect(touchExit()).toBeNull()
+    })
+
+    it('gates touch exit and both tap targets on a coarse pointer', () => {
+      mockFetch()
+      const view = render(<FeedbackWidget projectId="p" apiBase="https://x.example/api" />)
+      const style = view.container.querySelector('style')!
+      const rules = Array.from(style.sheet!.cssRules)
+      const exit = rules.find(rule => rule.cssText.startsWith('[data-fw-crrt] .fw-touch-selection-exit'))
+      expect(exit?.cssText).toContain('display: none')
+      const touch = rules.find(rule => rule.cssText.startsWith('@media (any-pointer: coarse)'))
+      expect(touch?.cssText).toMatch(/\.fw-touch-selection-exit\s*\{[^}]*display:\s*inline-flex/)
+      expect(touch?.cssText).toMatch(/\.fw-touch-selection-exit,\s*\[data-fw-crrt\] \.fw-selecting-instruction-action\s*\{[^}]*min-width:\s*44px;[^}]*min-height:\s*44px/)
+      expect(style.textContent).toContain('bottom: calc(24px + env(safe-area-inset-bottom, 0px))')
     })
   })
 
@@ -630,23 +1177,27 @@ describe('<FeedbackWidget />', () => {
       })
     }
 
-    it('clicking with selected text opens the popover and POSTs a text_range anchor', async () => {
+    it('captures selected text and sends the screenshot with its text_range anchor', async () => {
       const calls = mockFetch()
       render(<FeedbackWidget projectId="proj" apiBase="https://x.example/api" />)
       const { p } = appendCopyTarget()
+      const selectionRect = new DOMRect(60, 100, 84, 18)
+      vi.spyOn(Range.prototype, 'getBoundingClientRect').mockReturnValue(selectionRect)
       await startSelecting()
 
-      // 'selectable' spans [5, 15) of the paragraph text
+      // 'selectable' spans [5, 15) of the paragraph text, selected by dragging across it.
+      p.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, isPrimary: true, clientX: 60, clientY: 105 }))
       selectText(p.firstChild!, 5, 15)
       await act(async () => {
         fireEvent.mouseUp(p)
-        fireEvent.click(p)
+        fireEvent.click(p, { detail: 1, clientX: 144, clientY: 105 })
       })
       await fillNameModal()
 
       const textarea = await getTextarea()
       expect(document.body.textContent).toContain('“selectable”')
-      expect(document.body.textContent).not.toContain('Screenshot')
+      expect(document.querySelector('img[alt="captured viewport"]')).not.toBeNull()
+      expect(screenshotMock.focus).toHaveBeenLastCalledWith({ element: p, rect: selectionRect })
       fireEvent.change(textarea, { target: { value: 'tighten this copy' } })
       fireEvent.click(document.querySelector<HTMLButtonElement>('button[aria-label="Send"]')!)
 
@@ -662,8 +1213,8 @@ describe('<FeedbackWidget />', () => {
         expect(body.anchor.containerSelector).toBe(body.selector)
         expect(body.anchor.createdFromUrl).toBe(window.location.href)
         expect(body.anchor.createdAtViewport).toBeDefined()
-        expect(body.imageBase64).toBeUndefined()
-        expect(body.imageMimeType).toBeUndefined()
+        expect(body.imageBase64).toBe('eA==')
+        expect(body.imageMimeType).toBe('image/png')
         // happy-dom reports scrollWidth/Height of 0, so the page-percent
         // values are not meaningful here — just assert they're sent.
         expect('x' in body).toBe(true)
@@ -673,6 +1224,8 @@ describe('<FeedbackWidget />', () => {
       await waitFor(() => {
         expect(document.body.textContent).toContain('tighten this copy')
       })
+      p.remove()
+      expect(screenshotMock.focusSource.mock.lastCall?.[0]()).toBeNull()
     })
 
     it('skips the name modal when the author name is already stored', async () => {
@@ -714,8 +1267,8 @@ describe('<FeedbackWidget />', () => {
         const post = calls.find((c) => c.init?.method === 'POST')
         expect(post).toBeDefined()
         const body = JSON.parse(String(post?.init?.body))
-        expect('targetType' in body).toBe(false)
-        expect('anchor' in body).toBe(false)
+        expect(body.targetType).toBe('element_point')
+        expect(body.anchor).toEqual({ elementX: 0, elementY: 0 })
       })
     })
 
@@ -921,8 +1474,8 @@ describe('<FeedbackWidget />', () => {
         const post = calls.find((c) => c.init?.method === 'POST')
         expect(post).toBeDefined()
         const body = JSON.parse(String(post?.init?.body))
-        expect('targetType' in body).toBe(false)
-        expect('anchor' in body).toBe(false)
+        expect(body.targetType).toBe('element_point')
+        expect(body.anchor).toEqual({ elementX: 0, elementY: 0 })
       })
     })
 
@@ -948,8 +1501,8 @@ describe('<FeedbackWidget />', () => {
         const post = calls.find((c) => c.init?.method === 'POST')
         expect(post).toBeDefined()
         const body = JSON.parse(String(post?.init?.body))
-        expect('targetType' in body).toBe(false)
-        expect('anchor' in body).toBe(false)
+        expect(body.targetType).toBe('element_point')
+        expect(body.anchor).toEqual({ elementX: 0, elementY: 0 })
       })
     })
 
@@ -971,7 +1524,7 @@ describe('<FeedbackWidget />', () => {
 
       const backdrop = Array.from(
         document.querySelectorAll<HTMLDivElement>('div[data-fw]'),
-      ).find((el) => el.style.zIndex === '2147483645')!
+      ).find((el) => el.style.zIndex === '2147483645' && !el.hasAttribute('data-fw-selector-frame'))!
       await act(async () => {
         fireEvent.click(backdrop)
       })
@@ -1053,8 +1606,9 @@ describe('<FeedbackWidget />', () => {
     }
 
     it('opening Edit from the 3-dot menu switches to inline edit mode and Save updates the comment text', async () => {
-      mockFetch(undefined, commentsResponse([seedComment()]))
-      render(<FeedbackWidget projectId="proj" apiBase="https://x.example/api" />)
+      mockFetch()
+      const adapter = personalCommentsAdapter([seedComment()])
+      render(<FeedbackWidget projectId="proj" apiBase="https://x.example/api" personalComments={adapter} />)
 
       const editArea = await openCardEditByBody('sidebar entry')
 
@@ -1064,7 +1618,7 @@ describe('<FeedbackWidget />', () => {
       expect(cancel).toBeDefined()
       expect(save).toBeDefined()
 
-      // saveEdit is local-only: it mutates the in-memory comment state and
+      // saveEdit persists through the adapter, then updates local state and
       // exits edit mode. The text node should reflect the new body.
       fireEvent.change(editArea, { target: { value: 'edited body' } })
       fireEvent.click(save!)
@@ -1074,13 +1628,15 @@ describe('<FeedbackWidget />', () => {
           throw new Error('still in edit mode')
         }
       })
+      expect(adapter.update).toHaveBeenCalledWith('c1', 'edited body')
       expect(document.body.textContent).toContain('edited body')
       expect(document.body.textContent).not.toContain('sidebar entry')
     })
 
     it('Cancel exits inline edit without dispatching a PATCH', async () => {
-      const calls = mockFetch(undefined, commentsResponse([seedComment()]))
-      render(<FeedbackWidget projectId="proj" apiBase="https://x.example/api" />)
+      const calls = mockFetch()
+      const adapter = personalCommentsAdapter([seedComment()])
+      render(<FeedbackWidget projectId="proj" apiBase="https://x.example/api" personalComments={adapter} />)
 
       await openCardEditByBody('sidebar entry')
 
@@ -1096,7 +1652,7 @@ describe('<FeedbackWidget />', () => {
       await waitFor(() => {
         expect(document.querySelector('[data-fw] textarea')).toBeNull()
       })
-      expect(calls.find((c) => c.init?.method === 'PATCH')).toBeUndefined()
+      expect(adapter.update).not.toHaveBeenCalled()
     })
 
     it('clicking the card surface opens the pin detail popover with the meta line', async () => {
@@ -1255,6 +1811,7 @@ describe('<FeedbackWidget />', () => {
       return await waitFor(() => {
         const wrappers = Array.from(document.querySelectorAll<HTMLDivElement>('[data-fw] div'))
         const tooltip = wrappers.find((el) =>
+          !el.hasAttribute('data-fw-selector-frame') &&
           /pointer-events:\s*none/.test(el.getAttribute('style') ?? '') &&
           /position:\s*fixed/.test(el.getAttribute('style') ?? ''),
         )
@@ -1426,6 +1983,64 @@ describe('<FeedbackWidget />', () => {
   })
 
   describe('end-to-end submit + approve flow', () => {
+    it('places extension pins at the point the page measured from their element offset', async () => {
+      const url = 'https://site.test/page'
+      const comment = { projectId: 'proj', pageUrl: url, selector: '#card', body: 'Pin', reviewStatus: 'open', createdAt: '2026-12-01T00:00:00Z' }
+      const track = vi.fn()
+      const page = {
+        url, width: 800, height: 600, scrollX: 0, scrollY: 100, liveIds: ['measured', 'legacy'],
+        positions: { measured: [123, 45] as [number, number] },
+        capture: async () => null, selecting: vi.fn(), track, highlight: vi.fn(),
+      }
+      render(<FeedbackWidget projectId="proj" page={page} personalComments={personalCommentsAdapter([
+        { ...comment, id: 'measured', x: 10, y: 10, targetType: 'element_point', anchor: { elementX: .25, elementY: .5 } },
+        { ...comment, id: 'legacy', x: 50, y: 50 },
+      ])} />)
+      await waitFor(() => expect(track).toHaveBeenLastCalledWith(expect.arrayContaining([
+        expect.objectContaining({ id: 'measured', elementX: .25, elementY: .5 }),
+        expect.objectContaining({ id: 'legacy', elementX: undefined }),
+      ])))
+      // The legacy pin keeps the page-percent fallback: 50% of 800 wide.
+      await waitFor(() => expect([...document.querySelectorAll<HTMLElement>('[data-fw-pin]')].map(pin => pin.style.left).sort()).toEqual(['123px', '400px']))
+    })
+
+    it('preserves a legacy extension target without element offsets', async () => {
+      const calls = mockFetch()
+      const store: Record<string, string> = { 'fw-crrt-author-name': 'Test User' }
+      vi.stubGlobal('localStorage', {
+        getItem: (k: string) => store[k] ?? null,
+        setItem: (k: string, v: string) => { store[k] = v },
+        removeItem: (k: string) => { delete store[k] },
+        clear: () => { for (const k of Object.keys(store)) delete store[k] },
+        key: () => null,
+        length: 0,
+      })
+      const url = 'https://site.test/page'
+      const page = {
+        url, width: 800, height: 600, scrollX: 0, scrollY: 0, liveIds: [],
+        capture: async () => null, selecting: vi.fn(), track: vi.fn(), highlight: vi.fn(),
+      }
+      const props = { projectId: 'proj', apiBase: 'https://x.example/api' }
+      const { rerender } = render(<FeedbackWidget {...props} page={page} />)
+      rerender(<FeedbackWidget {...props} page={{ ...page, target: { selector: '#buy', url, x: .2, y: .3 } }} />)
+
+      const textarea = await waitFor(() => {
+        const input = document.querySelector('textarea')
+        if (!input) throw new Error('Comment composer did not open')
+        return input
+      })
+      fireEvent.change(textarea, { target: { value: 'Keep this pin' } })
+      fireEvent.click(document.querySelector<HTMLButtonElement>('button[aria-label="Send"]')!)
+
+      await waitFor(() => {
+        const post = calls.find(call => call.init?.method === 'POST')
+        expect(post).toBeDefined()
+        const body = JSON.parse(String(post?.init?.body))
+        expect(body).toMatchObject({ selector: '#buy', x: .2, y: .3 })
+        expect(body).not.toHaveProperty('anchor')
+      })
+    })
+
     it('captures a comment, surfaces it in the sidebar, and approves it through the pin detail popover', async () => {
       const calls = mockFetch()
       render(<FeedbackWidget projectId="proj" apiBase="https://x.example/api" />)
@@ -1742,8 +2357,8 @@ describe('<FeedbackWidget />', () => {
     })
   })
 
-  describe('hover outline during selecting mode (line 265)', () => {
-    it('applies an orange outline to hovered elements while in selecting mode', async () => {
+  describe('persistent selector frame', () => {
+    it('frames hovered elements without mutating customer-page styles', async () => {
       mockFetch()
       render(<FeedbackWidget projectId="proj" apiBase="https://x.example/api" />)
       await waitFor(() => {
@@ -1765,16 +2380,18 @@ describe('<FeedbackWidget />', () => {
       })
 
       await waitFor(() => {
-        // After the hovered state lands, the outline should be applied.
-        expect(target.style.outline).toContain('rgba(232, 133, 61')
+        const frame = document.querySelector<HTMLElement>('[data-fw-selector-frame]')
+        expect(frame?.style.opacity).toBe('1')
+        expect(frame?.style.border).toContain('rgba(232, 133, 61')
       })
+      expect(target.style.outline).toBe('')
 
       target.remove()
     })
   })
 
   describe('agent access gate', () => {
-    it('pressing Shift+A opens the AgentBridgeModal without showing the sign-in gate', async () => {
+    it('pressing Shift+A opens the in-widget Agent bridge at its login step', async () => {
       mockFetch()
       render(<FeedbackWidget projectId="proj" apiBase="https://x.example/api" />)
       await waitFor(() => {
@@ -1786,10 +2403,11 @@ describe('<FeedbackWidget />', () => {
       })
 
       await waitFor(() => {
-        const modal = document.querySelector('[data-fw] [aria-label="Connect agent"]')
+        const modal = document.querySelector('[data-fw-agent-dialog="premium"]')
         if (!modal) throw new Error('agent modal not open')
       })
-      expect(document.querySelector('[data-fw] [aria-label="Sign in to use agent"]')).toBeNull()
+      expect(document.body.textContent).toContain('Log in to continue')
+      expect(document.body.textContent).toContain('Log in to CRRT')
     })
 
     it('sidebar shows a visible agent CTA that opens the AgentBridgeModal', async () => {
@@ -1812,38 +2430,13 @@ describe('<FeedbackWidget />', () => {
       await act(async () => { fireEvent.click(agentCta!) })
 
       await waitFor(() => {
-        const modal = document.querySelector('[data-fw] [aria-label="Connect agent"]')
+        const modal = document.querySelector('[data-fw-agent-dialog="premium"]')
         if (!modal) throw new Error('agent modal not open')
       })
     })
 
-    it('clicking a prompt opens the sign-in gate when agent eligibility is missing', async () => {
-      mockFetch(undefined, (url) => {
-        if (url?.includes('/v1/public/project')) {
-          return new Response(JSON.stringify({
-            projectKey: 'proj',
-            projectName: 'Project',
-            doc: { slug: 'share-1', token: 'token-1', docUrl: 'https://x.example/doc', promptUrl: 'https://x.example/prompt' },
-          }), { status: 200 })
-        }
-        if (url?.includes('/v1/shares/share-1/prompt')) {
-          return new Response(JSON.stringify({
-            slug: 'share-1',
-            target: 'claude-code',
-            prompt: 'Use this CRRT context',
-            docUrl: 'https://x.example/doc',
-          }), { status: 200 })
-        }
-        if (url?.includes('/v1/agent/shares/share-1/state')) {
-          return new Response(JSON.stringify({
-            share: { slug: 'share-1', scopeType: 'project', revision: 1 },
-            project: { publicKey: 'proj', name: 'Project', repoUrl: null },
-            comments: [],
-            presence: [],
-          }), { status: 200 })
-        }
-        return new Response('[]', { status: 200 })
-      })
+    it('does not load legacy project or prompt data before widget authentication', async () => {
+      const calls = mockFetch()
       render(<FeedbackWidget projectId="proj" apiBase="https://x.example/api" />)
       await waitFor(() => {
         if (document.querySelectorAll('[data-fw]').length === 0) throw new Error('not mounted')
@@ -1853,50 +2446,14 @@ describe('<FeedbackWidget />', () => {
         fireEvent.keyDown(window, { key: 'A', shiftKey: true })
       })
 
-      const claude = await waitFor(() => {
-        const btn = Array.from(document.querySelectorAll<HTMLButtonElement>('[data-fw] button'))
-          .find((b) => b.textContent?.includes('Copy Claude Code'))
-        if (!btn) throw new Error('Claude prompt not ready')
-        return btn
-      })
-      await act(async () => { fireEvent.click(claude) })
-
       await waitFor(() => {
-        const gate = document.querySelector('[data-fw] [aria-label="Sign in to use agent"]')
-        if (!gate) throw new Error('agent auth gate not open')
+        if (!document.querySelector('[data-fw-agent-dialog="premium"]')) throw new Error('agent modal not open')
       })
-      expect(document.querySelector('[data-fw] [aria-label="Connect agent"]')).toBeNull()
-      expect(document.body.textContent).toContain('Sign up')
-      expect(document.body.textContent).toContain('Log in')
+      expect(calls.some(({ url }) => url.includes('/v1/public/project') || url.includes('/v1/shares/'))).toBe(false)
     })
 
-    it('Escape closes the sign-in gate without closing the agent modal', async () => {
-      mockFetch(undefined, (url) => {
-        if (url?.includes('/v1/public/project')) {
-          return new Response(JSON.stringify({
-            projectKey: 'proj',
-            projectName: 'Project',
-            doc: { slug: 'share-1', token: 'token-1', docUrl: 'https://x.example/doc', promptUrl: 'https://x.example/prompt' },
-          }), { status: 200 })
-        }
-        if (url?.includes('/v1/shares/share-1/prompt')) {
-          return new Response(JSON.stringify({
-            slug: 'share-1',
-            target: 'claude-code',
-            prompt: 'Use this CRRT context',
-            docUrl: 'https://x.example/doc',
-          }), { status: 200 })
-        }
-        if (url?.includes('/v1/agent/shares/share-1/state')) {
-          return new Response(JSON.stringify({
-            share: { slug: 'share-1', scopeType: 'project', revision: 1 },
-            project: { publicKey: 'proj', name: 'Project', repoUrl: null },
-            comments: [],
-            presence: [],
-          }), { status: 200 })
-        }
-        return new Response('[]', { status: 200 })
-      })
+    it('Escape closes the Agent bridge from the login step', async () => {
+      mockFetch()
       render(<FeedbackWidget projectId="proj" apiBase="https://x.example/api" />)
       await waitFor(() => {
         if (document.querySelectorAll('[data-fw]').length === 0) throw new Error('not mounted')
@@ -1905,16 +2462,8 @@ describe('<FeedbackWidget />', () => {
       await act(async () => {
         fireEvent.keyDown(window, { key: 'A', shiftKey: true })
       })
-      const claude = await waitFor(() => {
-        const btn = Array.from(document.querySelectorAll<HTMLButtonElement>('[data-fw] button'))
-          .find((b) => b.textContent?.includes('Copy Claude Code'))
-        if (!btn) throw new Error('Claude prompt not ready')
-        return btn
-      })
-      await act(async () => { fireEvent.click(claude) })
       await waitFor(() => {
-        const gate = document.querySelector('[data-fw] [aria-label="Sign in to use agent"]')
-        if (!gate) throw new Error('agent auth gate not open')
+        if (!document.querySelector('[data-fw-agent-dialog="premium"]')) throw new Error('agent modal not open')
       })
 
       await act(async () => {
@@ -1922,9 +2471,8 @@ describe('<FeedbackWidget />', () => {
       })
 
       await waitFor(() => {
-        expect(document.querySelector('[data-fw] [aria-label="Sign in to use agent"]')).toBeNull()
+        expect(document.querySelector('[data-fw-agent-dialog="premium"]')).toBeNull()
       })
-      expect(document.querySelector('[data-fw] [aria-label="Connect agent"]')).not.toBeNull()
     })
   })
 
@@ -2167,8 +2715,9 @@ describe('<FeedbackWidget />', () => {
     }
 
     it('pin detail popover edit textarea onFocus/onBlur update border color', async () => {
-      mockFetch(undefined, commentsResponse([seedComment()]))
-      render(<FeedbackWidget projectId="proj" apiBase="https://x.example/api" />)
+      mockFetch()
+      const adapter = personalCommentsAdapter([seedComment()])
+      render(<FeedbackWidget projectId="proj" apiBase="https://x.example/api" personalComments={adapter} />)
 
       const editArea = await openPinEditMode()
 
@@ -2182,8 +2731,9 @@ describe('<FeedbackWidget />', () => {
     })
 
     it('pin detail popover Edit → Escape key cancels edit (line 1037)', async () => {
-      mockFetch(undefined, commentsResponse([seedComment()]))
-      render(<FeedbackWidget projectId="proj" apiBase="https://x.example/api" />)
+      mockFetch()
+      const adapter = personalCommentsAdapter([seedComment()])
+      render(<FeedbackWidget projectId="proj" apiBase="https://x.example/api" personalComments={adapter} />)
 
       const editArea = await openPinEditMode()
 
@@ -2196,11 +2746,28 @@ describe('<FeedbackWidget />', () => {
         const areas = document.querySelectorAll<HTMLTextAreaElement>('[data-fw] textarea')
         expect(areas.length).toBe(0)
       })
+      expect(adapter.update).not.toHaveBeenCalled()
+    })
+
+    it('keeps edit text unsaved when shortcuts are disabled', async () => {
+      const calls = mockFetch()
+      const adapter = personalCommentsAdapter([seedComment()])
+      render(<FeedbackWidget projectId="proj" apiBase="https://x.example/api" personalComments={adapter} />)
+      const area = await openPinEditMode()
+      act(() => window.dispatchEvent(new CustomEvent('crrt:keyboard-shortcuts', { detail: { surface: 'widget', enabled: false } })))
+      fireEvent.change(area, { target: { value: 'keep editing' } })
+      fireEvent.keyDown(area, { key: 'Enter' })
+      fireEvent.keyDown(area, { key: 'Enter', metaKey: true })
+      expect(area).toBeInTheDocument()
+      expect(adapter.update).not.toHaveBeenCalled()
+      fireEvent.keyDown(area, { key: 'Escape' })
+      expect(area).not.toBeInTheDocument()
     })
 
     it('pin detail popover Edit → Enter key saves edit (line 1036)', async () => {
-      mockFetch(undefined, commentsResponse([seedComment()]))
-      render(<FeedbackWidget projectId="proj" apiBase="https://x.example/api" />)
+      mockFetch()
+      const adapter = personalCommentsAdapter([seedComment()])
+      render(<FeedbackWidget projectId="proj" apiBase="https://x.example/api" personalComments={adapter} />)
 
       const editArea = await openPinEditMode()
 
@@ -2212,6 +2779,7 @@ describe('<FeedbackWidget />', () => {
       await waitFor(() => {
         expect(document.body.textContent).toContain('edited via enter')
       })
+      expect(adapter.update).toHaveBeenCalledWith('c1', 'edited via enter')
     })
 
     it('comment with imageUrl shows thumbnail in sidebar card (line 1371-1375)', async () => {
@@ -2253,12 +2821,13 @@ describe('<FeedbackWidget />', () => {
       mockFetch(undefined, commentsResponse([seedComment()]))
       render(<FeedbackWidget projectId="proj" apiBase="https://x.example/api" />)
       await openCardMenu()
-      // The dropdown should contain Edit, Approve, and Delete items.
+      // Public dropdown offers Approve and Delete; Edit needs an adapter.
       await waitFor(() => {
         const btns = Array.from(document.querySelectorAll<HTMLButtonElement>('[data-fw] button'))
         const menuItems = btns.map((b) => b.textContent?.trim())
-        expect(menuItems).toContain('Edit')
+        expect(menuItems).toContain('Approve')
         expect(menuItems).toContain('Delete')
+        expect(menuItems).not.toContain('Edit')
       })
     })
 
@@ -2267,7 +2836,7 @@ describe('<FeedbackWidget />', () => {
       render(<FeedbackWidget projectId="proj" apiBase="https://x.example/api" />)
       await openCardMenu()
 
-      for (const label of ['Approve', 'Edit', 'Delete']) {
+      for (const label of ['Approve', 'Delete']) {
         const item = await waitFor(() => {
           const button = Array.from(document.querySelectorAll<HTMLButtonElement>('[data-fw] button'))
             .find((candidate) => candidate.textContent?.trim() === label)
@@ -2278,6 +2847,23 @@ describe('<FeedbackWidget />', () => {
         expect(item.style.background).toBe('var(--fw-surface-hover)')
         fireEvent.mouseLeave(item)
       }
+    })
+
+    it('applies themed hover styles to the adapter-only Edit action', async () => {
+      mockFetch()
+      const adapter = personalCommentsAdapter([seedComment()])
+      render(<FeedbackWidget projectId="proj" apiBase="https://x.example/api" personalComments={adapter} />)
+      await openCardMenu()
+
+      const item = await waitFor(() => {
+        const button = Array.from(document.querySelectorAll<HTMLButtonElement>('[data-fw] button'))
+          .find((candidate) => candidate.textContent?.trim() === 'Edit')
+        if (!button) throw new Error('Edit menu item not found')
+        return button
+      })
+      fireEvent.mouseEnter(item)
+      expect(item.style.background).toBe('var(--fw-surface-hover)')
+      fireEvent.mouseLeave(item)
     })
 
     it('clicking "Approve" in the dropdown PATCHes the status', async () => {
@@ -2300,8 +2886,9 @@ describe('<FeedbackWidget />', () => {
     })
 
     it('clicking "Edit" in the dropdown opens the inline edit textarea in the card', async () => {
-      mockFetch(undefined, commentsResponse([seedComment()]))
-      render(<FeedbackWidget projectId="proj" apiBase="https://x.example/api" />)
+      mockFetch()
+      const adapter = personalCommentsAdapter([seedComment()])
+      render(<FeedbackWidget projectId="proj" apiBase="https://x.example/api" personalComments={adapter} />)
       await openCardMenu()
 
       const editItem = await waitFor(() => {
@@ -2316,6 +2903,93 @@ describe('<FeedbackWidget />', () => {
         const ta = document.querySelector<HTMLTextAreaElement>('[data-fw] textarea')
         expect(ta).not.toBeNull()
       })
+    })
+
+    // Edit is hidden in both the card menu and the pin "More options" menu
+    // unless an adapter can persist the change and the comment is editable.
+    async function expectNoEditInMenus(signal: string) {
+      const { card, moreBtn } = await openCardMenu()
+      const menuLabels = () => Array.from(document.querySelectorAll<HTMLButtonElement>('[data-fw] button'))
+        .map((b) => b.textContent?.trim())
+      await waitFor(() => { expect(menuLabels()).toContain(signal) })
+      expect(menuLabels()).not.toContain('Edit')
+      await act(async () => { fireEvent.click(moreBtn) })
+      await waitFor(() => { expect(menuLabels()).not.toContain(signal) })
+
+      fireEvent.click(card)
+      const pinMore = await waitFor(() => {
+        const el = document.querySelector<HTMLButtonElement>('[data-fw] button[aria-label="More options"]')
+        if (!el) throw new Error('More options not mounted')
+        return el
+      })
+      await act(async () => { fireEvent.click(pinMore) })
+      await waitFor(() => { expect(menuLabels()).toContain('View list') })
+      expect(menuLabels()).not.toContain('Edit')
+    }
+
+    it('public mode offers no Edit in the card or pin menus', async () => {
+      mockFetch(undefined, commentsResponse([seedComment()]))
+      render(<FeedbackWidget projectId="proj" apiBase="https://x.example/api" />)
+      await expectNoEditInMenus('Delete')
+    })
+
+    it('adapter mode offers no Edit for a non-editable comment', async () => {
+      mockFetch()
+      // externalWork keeps both menus available so Edit's absence is observable.
+      const adapter = personalCommentsAdapter([seedComment({ editable: false })], {
+        externalWork: {
+          providers: ['github'],
+          prepare: async () => ({ destination: 'acme/app', title: 't', body: 'b' }),
+          send: async () => ({ issueUrl: 'https://example.test/1' }),
+        },
+      })
+      render(<FeedbackWidget projectId="proj" apiBase="https://x.example/api" personalComments={adapter} />)
+      await expectNoEditInMenus('↗ Send to…')
+    })
+
+    it('Escape closes the Send to… dialogs before anything behind them, but not while sending', async () => {
+      mockFetch()
+      let finishSend: (value: { issueUrl: string }) => void = () => {}
+      const adapter = personalCommentsAdapter([seedComment()], {
+        externalWork: {
+          providers: ['github'],
+          prepare: async () => ({ destination: 'acme/app', title: 't', body: 'b' }),
+          send: () => new Promise((resolve) => { finishSend = resolve }),
+        },
+      })
+      render(<FeedbackWidget projectId="proj" apiBase="https://x.example/api" personalComments={adapter} />)
+      const dialogText = () => Array.from(document.querySelectorAll('[data-fw] [role="dialog"]')).map((d) => d.textContent ?? '').join('|')
+      const clickButton = async (label: string) => {
+        const btn = await waitFor(() => Array.from(document.querySelectorAll<HTMLButtonElement>('[data-fw] button')).find((b) => b.textContent?.trim() === label) ?? Promise.reject(new Error(`${label} not found`)))
+        await act(async () => { fireEvent.click(btn) })
+      }
+      const pressEscape = () => act(async () => { fireEvent.keyDown(window, { key: 'Escape' }) })
+
+      // Provider picker closes, the sidebar behind it stays open.
+      await openCardMenu()
+      await clickButton('↗ Send to…')
+      await waitFor(() => expect(dialogText()).toContain('Send feedback to…'))
+      await pressEscape()
+      expect(dialogText()).not.toContain('Send feedback to…')
+      expect(document.querySelector('[data-fw] .fw-sidebar-card')).not.toBeNull()
+
+      // Draft dialog closes too.
+      await openCardMenu()
+      await clickButton('↗ Send to…')
+      await clickButton('GitHub')
+      await waitFor(() => expect(dialogText()).toContain('Send to GitHub'))
+      await pressEscape()
+      expect(dialogText()).not.toContain('Send to GitHub')
+
+      // While the issue is being created, Escape leaves the dialog alone.
+      await openCardMenu()
+      await clickButton('↗ Send to…')
+      await clickButton('GitHub')
+      await clickButton('Create issue')
+      await waitFor(() => expect(dialogText()).toContain('Sending…'))
+      await pressEscape()
+      expect(dialogText()).toContain('Send to GitHub')
+      await act(async () => { finishSend({ issueUrl: 'https://example.test/1' }) })
     })
 
     it('clicking "Delete" in the dropdown removes the comment from the sidebar', async () => {
@@ -2369,8 +3043,9 @@ describe('<FeedbackWidget />', () => {
     }
 
     it('Cmd+Enter in sidebar card textarea saves edit (line 1337)', async () => {
-      mockFetch(undefined, commentsResponse([seedComment()]))
-      render(<FeedbackWidget projectId="proj" apiBase="https://x.example/api" />)
+      mockFetch()
+      const adapter = personalCommentsAdapter([seedComment()])
+      render(<FeedbackWidget projectId="proj" apiBase="https://x.example/api" personalComments={adapter} />)
 
       const ta = await openCardEditByBody('inline edit body')
 
@@ -2388,11 +3063,13 @@ describe('<FeedbackWidget />', () => {
       await waitFor(() => {
         expect(document.body.textContent).toContain('keyboard saved')
       })
+      expect(adapter.update).toHaveBeenCalledWith('c1', 'keyboard saved')
     })
 
     it('Escape in sidebar card textarea cancels edit (line 1338)', async () => {
-      mockFetch(undefined, commentsResponse([seedComment()]))
-      render(<FeedbackWidget projectId="proj" apiBase="https://x.example/api" />)
+      mockFetch()
+      const adapter = personalCommentsAdapter([seedComment()])
+      render(<FeedbackWidget projectId="proj" apiBase="https://x.example/api" personalComments={adapter} />)
 
       const ta = await openCardEditByBody('inline edit body')
 
@@ -2406,6 +3083,7 @@ describe('<FeedbackWidget />', () => {
       })
       expect(document.body.textContent).toContain('inline edit body')
       expect(document.body.textContent).not.toContain('do not save')
+      expect(adapter.update).not.toHaveBeenCalled()
     })
   })
 
@@ -2482,6 +3160,56 @@ describe('<FeedbackWidget />', () => {
       expect(button?.getAttribute('style')).toMatch(/rgba\(228,\s*110,\s*57,\s*0\.72\)/)
       expect(button?.getAttribute('style')).toMatch(/fw-carrot-active|box-shadow/)
     })
+
+    it('can disable shortcuts, retain mouse actions and Escape, and re-enable them', async () => {
+      mockFetch()
+      const view = render(<FeedbackWidget projectId="proj" apiBase="https://x.example/api" />)
+      fireEvent.click(view.getByRole('button', { name: 'Open CRRT menu' }))
+      fireEvent.click(view.getByRole('menuitemcheckbox', { name: 'Keyboard shortcuts' }))
+      expect(view.getByRole('menuitemcheckbox')).toHaveAttribute('aria-checked', 'false')
+      expect(document.querySelector('[data-fw-launcher-menu] kbd')).toBeNull()
+      for (const key of ['c', 's', 'f', 'm', 'h']) fireEvent.keyDown(window, { key })
+      fireEvent.keyDown(window, { key: 'A', shiftKey: true })
+      expect(document.body.style.cursor).not.toBe('crosshair')
+      expect(view.queryByText('Click an element or select text to leave feedback')).toBeNull()
+      fireEvent.click(view.getByRole('menuitem', { name: /Drop comment/ }))
+      expect(document.body.style.cursor).toBe('crosshair')
+      fireEvent.keyDown(window, { key: 'Escape' })
+      expect(document.body.style.cursor).not.toBe('crosshair')
+      view.unmount()
+      const next = render(<FeedbackWidget projectId="proj" apiBase="https://x.example/api" />)
+      fireEvent.keyDown(window, { key: 'c' })
+      expect(document.body.style.cursor).not.toBe('crosshair')
+      fireEvent.click(next.getByRole('button', { name: 'Open CRRT menu' }))
+      expect(next.getByRole('menuitemcheckbox')).toHaveAttribute('aria-checked', 'false')
+      fireEvent.click(next.getByRole('menuitemcheckbox'))
+      fireEvent.keyDown(window, { key: 'c' })
+      expect(document.body.style.cursor).toBe('crosshair')
+    })
+
+    it.each(['metaKey', 'ctrlKey', 'altKey', 'shiftKey'] as const)(
+      'ignores C with %s in idle and selecting modes', async (modifier) => {
+        mockFetch()
+        render(<FeedbackWidget projectId="proj" apiBase="https://x.example/api" />)
+        await waitFor(() => expect(document.querySelector('[data-fw]')).not.toBeNull())
+
+        const hint = 'Click an element or select text to leave feedback'
+        const key = modifier === 'shiftKey' ? 'C' : 'c'
+        await act(async () => { fireEvent.keyDown(window, { key, [modifier]: true }) })
+        expect(document.body.textContent).not.toContain(hint)
+        expect(document.body.style.cursor).not.toBe('crosshair')
+
+        await act(async () => { fireEvent.keyDown(window, { key: 'c' }) })
+        expect(document.body.style.cursor).toBe('crosshair')
+        await act(async () => { fireEvent.keyDown(window, { key, [modifier]: true }) })
+        expect(document.body.textContent).toContain(hint)
+        expect(document.body.style.cursor).toBe('crosshair')
+
+        await act(async () => { fireEvent.keyDown(window, { key: 'c' }) })
+        expect(document.body.textContent).not.toContain(hint)
+        expect(document.body.style.cursor).not.toBe('crosshair')
+      },
+    )
 
     it('toggles selecting mode with C while ignoring repeat C and active carrot clicks', async () => {
       mockFetch()
@@ -2695,7 +3423,7 @@ describe('<FeedbackWidget />', () => {
       })
 
       await act(async () => { fireEvent.click(img) })
-      expect(openSpy).toHaveBeenCalledWith('https://example.com/card.png', '_blank')
+      expect(openSpy).toHaveBeenCalledWith('https://example.com/card.png', '_blank', 'noopener,noreferrer')
     })
 
     it('resolved comment imageUrl shows greyed-out filter (line 1384)', async () => {
@@ -2903,6 +3631,18 @@ describe('<FeedbackWidget />', () => {
   })
 
   describe('comment textarea Enter key (lines 718-719)', () => {
+    it('does not submit comment text when shortcuts are disabled', async () => {
+      const calls = mockFetch()
+      render(<FeedbackWidget projectId="proj" apiBase="https://x.example/api" />)
+      const { textarea } = await enterCommentingMode()
+      act(() => window.dispatchEvent(new CustomEvent('crrt:keyboard-shortcuts', { detail: { surface: 'widget', enabled: false } })))
+      fireEvent.change(textarea, { target: { value: 'still writing' } })
+      fireEvent.keyDown(textarea, { key: 'Enter' })
+      fireEvent.keyDown(textarea, { key: 'Enter', ctrlKey: true })
+      expect(calls.some(c => c.init?.method === 'POST')).toBe(false)
+      expect(textarea).toBeInTheDocument()
+    })
+
     it('Enter without Shift in comment textarea triggers send', async () => {
       const calls = mockFetch()
       render(<FeedbackWidget projectId="proj" apiBase="https://x.example/api" />)
@@ -3166,34 +3906,55 @@ describe('<FeedbackWidget />', () => {
       return openCardEditByBody('edit kbd test')
     }
 
+    it('keeps edit text unsaved when shortcuts are disabled', async () => {
+      const calls = mockFetch()
+      const adapter = personalCommentsAdapter([seedComment()])
+      render(<FeedbackWidget projectId="proj" apiBase="https://x.example/api" personalComments={adapter} />)
+      const area = await openEditMode()
+      act(() => window.dispatchEvent(new CustomEvent('crrt:keyboard-shortcuts', { detail: { surface: 'widget', enabled: false } })))
+      fireEvent.change(area, { target: { value: 'keep editing' } })
+      fireEvent.keyDown(area, { key: 'Enter' })
+      fireEvent.keyDown(area, { key: 'Enter', metaKey: true })
+      expect(area).toBeInTheDocument()
+      expect(adapter.update).not.toHaveBeenCalled()
+      fireEvent.keyDown(area, { key: 'Escape' })
+      expect(area).not.toBeInTheDocument()
+    })
+
     it('Cmd+Enter in edit textarea saves the edit (L1353 metaKey branch)', async () => {
-      mockFetch(undefined, commentsResponse([seedComment()]))
-      render(<FeedbackWidget projectId="proj" apiBase="https://x.example/api" />)
+      mockFetch()
+      const adapter = personalCommentsAdapter([seedComment()])
+      render(<FeedbackWidget projectId="proj" apiBase="https://x.example/api" personalComments={adapter} />)
       const editArea = await openEditMode()
       fireEvent.change(editArea, { target: { value: 'cmd enter saved' } })
       await act(async () => { fireEvent.keyDown(editArea, { key: 'Enter', metaKey: true }) })
       await waitFor(() => { expect(document.querySelector('[data-fw] textarea')).toBeNull() })
       expect(document.body.textContent).toContain('cmd enter saved')
+      expect(adapter.update).toHaveBeenCalledWith('edit1', 'cmd enter saved')
     })
 
     it('Ctrl+Enter in edit textarea saves the edit (L1353 ctrlKey branch)', async () => {
-      mockFetch(undefined, commentsResponse([seedComment()]))
-      render(<FeedbackWidget projectId="proj" apiBase="https://x.example/api" />)
+      mockFetch()
+      const adapter = personalCommentsAdapter([seedComment()])
+      render(<FeedbackWidget projectId="proj" apiBase="https://x.example/api" personalComments={adapter} />)
       const editArea = await openEditMode()
       fireEvent.change(editArea, { target: { value: 'ctrl enter saved' } })
       await act(async () => { fireEvent.keyDown(editArea, { key: 'Enter', ctrlKey: true }) })
       await waitFor(() => { expect(document.querySelector('[data-fw] textarea')).toBeNull() })
       expect(document.body.textContent).toContain('ctrl enter saved')
+      expect(adapter.update).toHaveBeenCalledWith('edit1', 'ctrl enter saved')
     })
 
     it('Escape in edit textarea cancels without saving', async () => {
-      mockFetch(undefined, commentsResponse([seedComment()]))
-      render(<FeedbackWidget projectId="proj" apiBase="https://x.example/api" />)
+      mockFetch()
+      const adapter = personalCommentsAdapter([seedComment()])
+      render(<FeedbackWidget projectId="proj" apiBase="https://x.example/api" personalComments={adapter} />)
       const editArea = await openEditMode()
       fireEvent.change(editArea, { target: { value: 'discarded' } })
       await act(async () => { fireEvent.keyDown(editArea, { key: 'Escape' }) })
       await waitFor(() => { expect(document.querySelector('[data-fw] textarea')).toBeNull() })
       expect(document.body.textContent).not.toContain('discarded')
+      expect(adapter.update).not.toHaveBeenCalled()
     })
   })
 
@@ -3220,13 +3981,13 @@ describe('<FeedbackWidget />', () => {
       await act(async () => { fireEvent.click(moreBtn) })
       await waitFor(() => {
         const btns = Array.from(document.querySelectorAll<HTMLButtonElement>('[data-fw] button'))
-        if (!btns.some((b) => b.textContent?.trim() === 'Edit')) throw new Error('menu not open')
+        if (!btns.some((b) => b.textContent?.trim() === 'Delete')) throw new Error('menu not open')
       })
       // Second click: close menu
       await act(async () => { fireEvent.click(moreBtn) })
       await waitFor(() => {
         const btns = Array.from(document.querySelectorAll<HTMLButtonElement>('[data-fw] button'))
-        expect(btns.some((b) => b.textContent?.trim() === 'Edit')).toBe(false)
+        expect(btns.some((b) => b.textContent?.trim() === 'Delete')).toBe(false)
       })
     })
   })
@@ -3306,8 +4067,9 @@ describe('<FeedbackWidget />', () => {
     })
 
     it('saveEdit with only whitespace returns early without mutating (L493)', async () => {
-      mockFetch(undefined, commentsResponse([seedComment()]))
-      render(<FeedbackWidget projectId="proj" apiBase="https://x.example/api" />)
+      mockFetch()
+      const adapter = personalCommentsAdapter([seedComment()])
+      render(<FeedbackWidget projectId="proj" apiBase="https://x.example/api" personalComments={adapter} />)
 
       const editArea = await openCardEditByBody('gap test')
       fireEvent.change(editArea, { target: { value: '   ' } })
@@ -3319,14 +4081,16 @@ describe('<FeedbackWidget />', () => {
       const stillEditing = document.querySelector<HTMLTextAreaElement>('[data-fw] textarea')
       expect(stillEditing).not.toBeNull()
       expect(stillEditing!.value).toBe('   ')
+      expect(adapter.update).not.toHaveBeenCalled()
     })
 
     it('saveEdit leaves non-matching comments unchanged when multiple exist (L495 false arm)', async () => {
-      mockFetch(undefined, commentsResponse([
+      mockFetch()
+      const adapter = personalCommentsAdapter([
         seedComment({ id: 'a', body: 'keep me' }),
         seedComment({ id: 'b', body: 'edit me' }),
-      ]))
-      render(<FeedbackWidget projectId="proj" apiBase="https://x.example/api" />)
+      ])
+      render(<FeedbackWidget projectId="proj" apiBase="https://x.example/api" personalComments={adapter} />)
 
       const editArea = await openCardEditByBody('edit me')
       fireEvent.change(editArea, { target: { value: 'edited' } })
@@ -3339,6 +4103,8 @@ describe('<FeedbackWidget />', () => {
       })
       expect(document.body.textContent).toContain('edited')
       expect(document.body.textContent).toContain('keep me')
+      expect(adapter.update).toHaveBeenCalledTimes(1)
+      expect(adapter.update).toHaveBeenCalledWith('b', 'edited')
     })
 
     it('Send button hover paints/reverts when comment has text and idle (L871 all branches)', async () => {
@@ -3413,10 +4179,11 @@ describe('<FeedbackWidget />', () => {
     })
 
     it('editing a pin-popover comment with imageUrl uses the image-margin branch (L1045)', async () => {
-      mockFetch(undefined, commentsResponse([
+      mockFetch()
+      const adapter = personalCommentsAdapter([
         seedComment({ body: 'with image', imageUrl: 'https://x.example/img.png' }),
-      ]))
-      render(<FeedbackWidget projectId="proj" apiBase="https://x.example/api" />)
+      ])
+      render(<FeedbackWidget projectId="proj" apiBase="https://x.example/api" personalComments={adapter} />)
 
       // Select the pin to open the popover (which contains PinActionCluster).
       const pin = await waitFor(() => {
@@ -3488,7 +4255,7 @@ describe('<FeedbackWidget />', () => {
       await act(async () => { fireEvent.click(moreBtn!) })
       await waitFor(() => {
         const btns = Array.from(document.querySelectorAll<HTMLButtonElement>('[data-fw] button'))
-        if (!btns.some((b) => b.textContent?.trim() === 'Edit')) throw new Error('menu not open')
+        if (!btns.some((b) => b.textContent?.trim() === 'Delete')) throw new Error('menu not open')
       })
       // Click the card — the guard `!isMenuOpen` should short-circuit, no edit mode.
       fireEvent.click(card)
@@ -3520,7 +4287,7 @@ describe('<FeedbackWidget />', () => {
       await act(async () => { fireEvent.click(moreBtn) })
       await waitFor(() => {
         const btns = Array.from(document.querySelectorAll<HTMLButtonElement>('[data-fw] button'))
-        if (!btns.some((b) => b.textContent?.trim() === 'Edit')) throw new Error('menu not open')
+        if (!btns.some((b) => b.textContent?.trim() === 'Delete')) throw new Error('menu not open')
       })
       const bgBefore = moreBtn.style.background
       fireEvent.mouseEnter(moreBtn)
@@ -3541,7 +4308,7 @@ describe('<FeedbackWidget />', () => {
       await act(async () => { fireEvent.click(moreBtn!) })
       await waitFor(() => {
         const btns = Array.from(document.querySelectorAll<HTMLButtonElement>('[data-fw] button'))
-        if (!btns.some((b) => b.textContent?.trim() === 'Edit')) throw new Error('menu not open')
+        if (!btns.some((b) => b.textContent?.trim() === 'Delete')) throw new Error('menu not open')
       })
       // Backdrop is the fixed inset:0 div with zIndex 99998.
       const backdrop = Array.from(document.querySelectorAll<HTMLDivElement>('[data-fw] div'))
@@ -3550,15 +4317,16 @@ describe('<FeedbackWidget />', () => {
       await act(async () => { fireEvent.click(backdrop!) })
       await waitFor(() => {
         const btns = Array.from(document.querySelectorAll<HTMLButtonElement>('[data-fw] button'))
-        expect(btns.some((b) => b.textContent?.trim() === 'Edit')).toBe(false)
+        expect(btns.some((b) => b.textContent?.trim() === 'Delete')).toBe(false)
       })
     })
 
     async function openPinPopoverEditMode(body = 'pop edit', imageUrl?: string) {
       const seed: Record<string, unknown> = { body }
       if (imageUrl) seed.imageUrl = imageUrl
-      mockFetch(undefined, commentsResponse([seedComment(seed)]))
-      render(<FeedbackWidget projectId="proj" apiBase="https://x.example/api" />)
+      mockFetch()
+      const adapter = personalCommentsAdapter([seedComment(seed)])
+      render(<FeedbackWidget projectId="proj" apiBase="https://x.example/api" personalComments={adapter} />)
       const pin = await waitFor(() => {
         const el = document.querySelector<HTMLDivElement>('[data-fw-pin]')
         if (!el) throw new Error('pin not mounted')
@@ -3578,15 +4346,16 @@ describe('<FeedbackWidget />', () => {
         return el
       })
       await act(async () => { fireEvent.click(editItem) })
-      return await waitFor(() => {
+      const editArea = await waitFor(() => {
         const ta = document.querySelector<HTMLTextAreaElement>('[data-fw] textarea')
         if (!ta) throw new Error('edit textarea not mounted')
         return ta
       })
+      return { editArea, adapter }
     }
 
     it('pin popover edit: Cancel exits without persisting (L1069)', async () => {
-      const editArea = await openPinPopoverEditMode('pop edit cancel')
+      const { editArea, adapter } = await openPinPopoverEditMode('pop edit cancel')
       fireEvent.change(editArea, { target: { value: 'discarded body' } })
       const cancel = Array.from(document.querySelectorAll<HTMLButtonElement>('[data-fw] button'))
         .find((b) => b.textContent === 'Cancel')
@@ -3596,10 +4365,11 @@ describe('<FeedbackWidget />', () => {
       })
       expect(document.body.textContent).toContain('pop edit cancel')
       expect(document.body.textContent).not.toContain('discarded body')
+      expect(adapter.update).not.toHaveBeenCalled()
     })
 
     it('pin popover edit: Save persists the edit (L1073)', async () => {
-      const editArea = await openPinPopoverEditMode('pop edit save')
+      const { editArea, adapter } = await openPinPopoverEditMode('pop edit save')
       fireEvent.change(editArea, { target: { value: 'saved body' } })
       const save = Array.from(document.querySelectorAll<HTMLButtonElement>('[data-fw] button'))
         .find((b) => b.textContent === 'Save')
@@ -3608,6 +4378,7 @@ describe('<FeedbackWidget />', () => {
         if (document.querySelector('[data-fw] textarea')) throw new Error('still editing')
       })
       expect(document.body.textContent).toContain('saved body')
+      expect(adapter.update).toHaveBeenCalledWith('c1', 'saved body')
     })
 
     it('pin popover image click opens the image in a new tab (L1088)', async () => {
@@ -3632,7 +4403,7 @@ describe('<FeedbackWidget />', () => {
           return el
         })
         await act(async () => { fireEvent.click(popoverImage) })
-        expect(openSpy).toHaveBeenCalledWith('https://x.example/shot.png', '_blank')
+        expect(openSpy).toHaveBeenCalledWith('https://x.example/shot.png', '_blank', 'noopener,noreferrer')
       } finally {
         window.open = origOpen
       }
@@ -3912,14 +4683,14 @@ describe('<FeedbackWidget />', () => {
       await act(async () => { fireEvent.click(pillButton()) })
       await act(async () => { fireEvent.click(menuAction('Open agent')) })
       await waitFor(() => {
-        if (!document.querySelector('[data-fw] [aria-label="Connect agent"]')) throw new Error('agent modal not open')
+        if (!document.querySelector('[data-fw-agent-dialog="premium"]')) throw new Error('agent modal not open')
       })
 
       // Closing the modal via its own Close button runs onClose.
-      const close = document.querySelector<HTMLButtonElement>('[data-fw] [aria-label="Connect agent"] button[aria-label="Close"]')!
+      const close = document.querySelector<HTMLButtonElement>('[data-fw-agent-dialog="premium"] button[aria-label="Close Agent Bridge"]')!
       await act(async () => { fireEvent.click(close) })
       await waitFor(() => {
-        expect(document.querySelector('[data-fw] [aria-label="Connect agent"]')).toBeNull()
+        expect(document.querySelector('[data-fw-agent-dialog="premium"]')).toBeNull()
       })
     })
 
@@ -3952,52 +4723,29 @@ describe('<FeedbackWidget />', () => {
       expect(cta.textContent).not.toContain('1 ready comments')
     })
 
-    it('an eligible user copies the prompt without seeing the sign-in gate', async () => {
-      const writeText = vi.fn().mockResolvedValue(undefined)
-      Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true })
-      await mountWidget(agentGet({ eligibility: { can_request: true, must_sign_up: false } }))
-
+    it('the login step ignores non-Escape keys', async () => {
+      await mountWidget()
       await act(async () => { fireEvent.keyDown(window, { key: 'A', shiftKey: true }) })
-      const claude = await waitFor(() => {
-        const btn = Array.from(document.querySelectorAll<HTMLButtonElement>('[data-fw] button'))
-          .find((b) => b.textContent?.includes('Copy Claude Code'))
-        if (!btn) throw new Error('Claude prompt not ready')
-        return btn
-      })
-      await act(async () => { fireEvent.click(claude) })
-
-      await waitFor(() => expect(writeText).toHaveBeenCalledTimes(1))
-      expect(document.querySelector('[data-fw] [aria-label="Sign in to use agent"]')).toBeNull()
-      expect(document.querySelector('[data-fw] [aria-label="Connect agent"]')).not.toBeNull()
-    })
-
-    async function openGateWith(comments: unknown[]) {
-      await mountWidget(agentGet({ comments, eligibility: { can_request: false } }))
-      await act(async () => { fireEvent.keyDown(window, { key: 'A', shiftKey: true }) })
-      const claude = await waitFor(() => {
-        const btn = Array.from(document.querySelectorAll<HTMLButtonElement>('[data-fw] button'))
-          .find((b) => b.textContent?.includes('Copy Claude Code'))
-        if (!btn) throw new Error('Claude prompt not ready')
-        return btn
-      })
-      await act(async () => { fireEvent.click(claude) })
       await waitFor(() => {
-        if (!document.querySelector('[data-fw] [aria-label="Sign in to use agent"]')) throw new Error('gate not open')
+        if (!document.querySelector('[data-fw-agent-dialog="premium"]')) throw new Error('agent modal not open')
       })
-    }
-
-    it('sign-in gate reports a singular ready count and ignores non-Escape keys', async () => {
-      await openGateWith([seedAccepted('c1')])
-      expect(document.body.textContent).toContain('1 approved comment ready')
-
-      // A non-Escape key must not close the gate.
       await act(async () => { fireEvent.keyDown(window, { key: 'a' }) })
-      expect(document.querySelector('[data-fw] [aria-label="Sign in to use agent"]')).not.toBeNull()
+      expect(document.querySelector('[data-fw-agent-dialog="premium"]')).not.toBeNull()
     })
 
-    it('sign-in gate reports a plural ready count', async () => {
-      await openGateWith([seedAccepted('c1'), seedAccepted('c2')])
-      expect(document.body.textContent).toContain('2 approved comments ready')
+    it('repeated Shift+A keeps a single Agent bridge open', async () => {
+      await mountWidget()
+      await act(async () => { fireEvent.keyDown(window, { key: 'A', shiftKey: true }) })
+      await waitFor(() => {
+        if (!document.querySelector('[data-fw-agent-dialog="premium"]')) throw new Error('agent modal not open')
+      })
+      const dialog = document.querySelector<HTMLElement>('[data-fw-agent-dialog="premium"]')!
+      const focus = vi.spyOn(dialog, 'focus')
+      await act(async () => { fireEvent.keyDown(window, { key: 'A', shiftKey: true }) })
+      await waitFor(() => {
+        expect(document.querySelectorAll('[data-fw-agent-dialog="premium"]')).toHaveLength(1)
+      })
+      expect(focus).toHaveBeenCalled()
     })
 
     it('the post-send hint "review" action opens the sidebar', async () => {
@@ -4031,4 +4779,15 @@ describe('<FeedbackWidget />', () => {
       expect(document.querySelector('textarea')).not.toBeNull()
     })
   })
+  it('keeps the composer recoverable when a request rejects with a non-Error value', async () => {
+    mockFetch(async () => { throw 'offline' })
+    vi.spyOn(console, 'warn').mockImplementation(() => {})
+    render(<FeedbackWidget projectId="proj" apiBase="https://x.example/api" />)
+    const { textarea, getSendButton } = await enterCommentingMode()
+    fireEvent.change(textarea, { target: { value: 'Keep my draft' } })
+    fireEvent.click(getSendButton())
+    await waitFor(() => expect(document.querySelector('[role="alert"]')?.textContent).toContain('Could not save comment'))
+    expect(textarea).toHaveValue('Keep my draft')
+  })
+
 })

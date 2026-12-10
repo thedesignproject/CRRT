@@ -1,5 +1,5 @@
 import { afterEach, expect, it, vi } from 'vitest'
-import { existsSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 vi.mock('wxt', () => ({ defineConfig: (config: unknown) => config }))
 import config, { extensionIcons, extensionManifest } from '../wxt.config'
 
@@ -7,9 +7,16 @@ const production = {
   WXT_API_BASE: 'https://crrt.ai/api',
   WXT_DASHBOARD_URL: 'https://crrt.ai/dashboard/',
   WXT_SUPABASE_URL: 'https://project-ref.supabase.co',
+  WXT_RECORD_STORAGE_ORIGIN: '',
 }
 
 afterEach(() => vi.unstubAllEnvs())
+
+it('adds only the configured private media origin for direct R2 uploads', () => {
+  const env = { ...production, WXT_RECORD_STORAGE_ORIGIN: 'https://account.r2.cloudflarestorage.com' }
+  expect(extensionManifest({ mode: 'production' }, env).host_permissions).toContain('https://account.r2.cloudflarestorage.com/*')
+  expect(() => extensionManifest({ mode: 'production' }, { ...env, WXT_RECORD_STORAGE_ORIGIN: 'https://storage.test/path' })).toThrow('must be an origin')
+})
 
 it('builds the extension with its canonical icon and declared permissions', () => {
   expect((config.vite as () => unknown)()).toEqual({ build: { assetsInlineLimit: Infinity } })
@@ -17,18 +24,20 @@ it('builds the extension with its canonical icon and declared permissions', () =
   for (const [name, value] of Object.entries(production)) vi.stubEnv(name, value)
   expect((config.manifest as (environment: { mode: string }) => unknown)({ mode: 'production' })).toEqual(manifest)
   expect(manifest).toMatchObject({
-    version: '1.0.0',
-    permissions: ['activeTab', 'identity', 'scripting', 'storage'],
+    version: JSON.parse(readFileSync('apps/extension/package.json', 'utf8')).version,
+    permissions: ['activeTab', 'identity', 'offscreen', 'scripting', 'storage', 'tabCapture'],
+    optional_host_permissions: ['http://*/*', 'https://*/*'],
     host_permissions: ['https://crrt.ai/*', 'https://project-ref.supabase.co/*'],
     icons: extensionIcons,
     action: { default_icon: extensionIcons },
+    commands: { 'start-recording': { suggested_key: { default: 'Alt+Shift+R', mac: 'Alt+Shift+R' }, description: 'Start a CRRT recording' } },
     content_security_policy: { extension_pages: "script-src 'self'; object-src 'self'" },
   })
   for (const path of Object.values(extensionIcons)) expect(existsSync(`apps/extension/public/${path}`)).toBe(true)
   expect(manifest.host_permissions).not.toContain('http://*/*')
   expect(manifest.host_permissions).not.toContain('https://*/*')
   expect(manifest.web_accessible_resources).toEqual([
-    { resources: ['private.html'], matches: ['http://*/*', 'https://*/*'] },
+    { resources: ['private.html', 'record-controls.html'], matches: ['http://*/*', 'https://*/*'] },
   ])
   expect(existsSync('apps/extension/entrypoints/autoload.content.ts')).toBe(false)
 })
@@ -81,4 +90,12 @@ it('deduplicates service host access and enforces one production CRRT origin', (
     WXT_DASHBOARD_URL: 'https://same.example/dashboard',
     WXT_SUPABASE_URL: 'https://same.example/',
   }).host_permissions).toEqual(['https://same.example/*'])
+})
+
+it('allows an explicit Community production build against exact operator-owned HTTPS endpoints',()=>{
+ const env={WXT_DEPLOYMENT_MODE:'community',WXT_API_BASE:'https://feedback.example/api',WXT_DASHBOARD_URL:'https://feedback.example/dashboard/',WXT_SUPABASE_URL:'https://database.example/'}
+ expect(extensionManifest({mode:'production'},env).host_permissions).toEqual(['https://feedback.example/*','https://database.example/*'])
+ expect(()=>extensionManifest({mode:'production'},{...env,WXT_API_BASE:'http://feedback.example/api'})).toThrow('HTTPS')
+ expect(()=>extensionManifest({mode:'production'},{...env,WXT_DEPLOYMENT_MODE:'typo'})).toThrow('cloud or community')
+ expect(()=>extensionManifest({mode:'production'},{...production,WXT_DEPLOYMENT_MODE:'cloud'})).not.toThrow()
 })
