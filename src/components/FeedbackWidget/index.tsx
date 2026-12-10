@@ -1,84 +1,33 @@
-import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { Bot, MessageCircle, PanelRightOpen, X } from 'lucide-react'
+import { useKeyboardShortcuts } from '../../lib/useKeyboardShortcuts'
+import { useWidgetLogin } from './useWidgetLogin'
+import { type ReactNode, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { Bot, MessageCircle, PanelRightOpen, Video, X } from 'lucide-react'
 import { getSelector } from '../../lib/getSelector'
-import { buildTextRangeAnchor } from '../../lib/textAnchor'
+import { buildTextRangeAnchor, getRangeRect, restoreTextRange } from '../../lib/textAnchor'
+import { layoutViewportOrigin } from '../../lib/layoutViewport'
+import { readElementPoint } from '../../lib/elementPoint'
 import { useScreenshotCapture } from '../../lib/screenshotCapture'
 import { samePage } from '../../lib/pageIdentity'
 import { AgentBridgeModal } from '../AgentBridgeModal'
 import type { ClickTarget, Comment, FeedbackWidgetProps, Mode, ReviewStatus } from './types'
 import { AUTHOR_NAME_KEY, COMMENT_CUTOFF, CRRT_CARROT_LOGO_URL, PIN_GRADIENT, WIDGET_ATTR } from './constants'
-import { fromPagePercentFixed, toPagePercent } from './coords'
+import { clientToPagePercent, elementOffset, findPinElement, fromPagePercentFixed, pinTargetVisible, positionedPoint, type ClipCache } from './coords'
 import { avatarColor, getInitials, normalizeReviewStatus, timeAgo } from './format'
-import { deleteComment as apiDeleteComment, fetchAgentEligibility, fetchProjectComments, patchReviewStatus as apiPatchReviewStatus, postComment } from './api'
+import { deleteComment as apiDeleteComment, fetchProjectComments, normalizeCommentAnchor, patchReviewStatus as apiPatchReviewStatus, postComment } from './api'
 import { FeedbackWidgetStyles } from './styles'
 import { ensureWidgetFonts } from './fonts'
 import { PinActionCluster, PinMarker } from './pin'
 import { NameModal } from './modal'
-import { SelectingInstructionBar } from './selecting'
+import { SelectingInstructionBar, TouchSelectionExit } from './selecting'
 import { TextRangeQuote } from './quote'
+import { openScreenshot } from './openScreenshot'
 import { listenForWidgetEvent } from './events'
 import { SpeechInputButton } from './voice'
-
-type CaretPositionDocument = Document & {
-  caretPositionFromPoint?: (x: number, y: number) => { offsetNode: Node } | null
-  caretRangeFromPoint?: (x: number, y: number) => Range | null
-}
+import { SelectorFrame } from './SelectorFrame'
+import { ConversationDetails, conversationComments, conversationSelector, conversationTarget, hostedComments, positionAt, savedPosition } from './conversation'
 
 function clearNativeSelection() {
   window.getSelection()?.removeAllRanges()
-}
-
-function textNodeAtPoint(x: number, y: number): Node | null {
-  const doc = document as CaretPositionDocument
-  if (typeof doc.caretPositionFromPoint === 'function') {
-    return doc.caretPositionFromPoint(x, y)?.offsetNode ?? null
-  }
-  if (typeof doc.caretRangeFromPoint === 'function') {
-    return doc.caretRangeFromPoint(x, y)?.startContainer ?? null
-  }
-  return null
-}
-
-function isTextAtPoint(x: number, y: number): boolean {
-  const node = textNodeAtPoint(x, y)
-  if (!node || node.nodeType !== Node.TEXT_NODE) return false
-  if (!(node.textContent ?? '').trim()) return false
-
-  const range = document.createRange()
-  range.selectNodeContents(node)
-  for (const rect of Array.from(range.getClientRects())) {
-    if (x >= rect.left && x <= rect.right && y >= rect.top && y <= rect.bottom) {
-      return true
-    }
-  }
-  return false
-}
-
-function dashboardAuthUrl(apiBase: string, path: '/dashboard/login' | '/dashboard/signup') {
-  try {
-    const origin = new URL(apiBase, window.location.origin).origin
-    return new URL(path, origin).toString()
-  } catch {
-    return path
-  }
-}
-
-function getElementFixedPos(
-  selector: string,
-  xPct: number,
-  yPct: number,
-): { left: number; top: number } | null {
-  try {
-    const el = document.querySelector(selector)
-    if (!el) return null
-    const rect = (el as HTMLElement).getBoundingClientRect()
-    if (rect.width === 0 && rect.height === 0) return null
-    const pageX = (xPct / 100) * document.documentElement.scrollWidth
-    const pageY = (yPct / 100) * document.documentElement.scrollHeight
-    return { left: pageX - window.scrollX, top: pageY - window.scrollY }
-  } catch {
-    return null
-  }
 }
 
 function CarrotPixelIcon({ size = 20 }: { size?: number | string }) {
@@ -108,17 +57,20 @@ function LauncherAction({
   subtitle,
   shortcut,
   onClick,
+  disabled,
 }: {
   icon: ReactNode
   title: string
   subtitle: string
-  shortcut: string
+  shortcut?: string
   onClick: () => void
+  disabled?: boolean
 }) {
   return (
     <button
       type="button"
       role="menuitem"
+      disabled={disabled}
       onClick={onClick}
       style={{
         width: '100%',
@@ -156,11 +108,11 @@ function LauncherAction({
       <span style={{ minWidth: 0, display: 'grid', gap: 2 }}>
         <span
           style={{
-            fontFamily: "'VT323', 'JetBrains Mono', ui-monospace, monospace",
-            fontSize: 24,
-            fontWeight: 400,
-            letterSpacing: '0.02em',
-            lineHeight: 1,
+            fontFamily: 'inherit',
+            fontSize: 14,
+            fontWeight: 600,
+            letterSpacing: 0,
+            lineHeight: 1.35,
             whiteSpace: 'nowrap',
             overflow: 'hidden',
             textOverflow: 'ellipsis',
@@ -168,11 +120,11 @@ function LauncherAction({
         >
           {title}
         </span>
-        <span style={{ fontSize: 12, color: 'var(--fw-foreground-muted)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+        <span style={{ fontSize: 12, lineHeight: 1.4, color: 'var(--fw-foreground-muted)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
           {subtitle}
         </span>
       </span>
-      <kbd
+      {shortcut && <kbd
         style={{
           minWidth: 26,
           padding: '4px 7px',
@@ -187,7 +139,7 @@ function LauncherAction({
         }}
       >
         {shortcut}
-      </kbd>
+      </kbd>}
     </button>
   )
 }
@@ -365,10 +317,13 @@ function FeedbackWidgetInner({
   projectId,
   apiBase = 'https://crrt.ai/api',
   theme = 'dark',
-  personalComments,
-  viewerEmail,
+  personalComments: suppliedPersonalComments,
+  viewerEmail: suppliedViewerEmail,
   page,
+  onRecord,
+  conversation,
 }: Omit<FeedbackWidgetProps, 'disabled'>) {
+  const [shortcutsEnabled, setShortcutsEnabled] = useKeyboardShortcuts('widget')
   useEffect(() => {
     ensureWidgetFonts()
   }, [])
@@ -376,21 +331,52 @@ function FeedbackWidgetInner({
   const [mode, setMode] = useState<Mode>('idle')
   const widgetRef = useRef<HTMLDivElement>(null)
   const [target, setTarget] = useState<ClickTarget | null>(null)
-  const [comment, setComment] = useState('')
+  const [comment, setComment] = useState(conversation?.initialDraft?.body ?? '')
+  const [reply, setReply] = useState(conversation?.initialDraft?.reply ?? null)
   const [sending, setSending] = useState(false)
   const [speechStopSignal, setSpeechStopSignal] = useState(0)
-  const [hovered, setHovered] = useState<Element | null>(null)
   const [apiError, setApiError] = useState('')
+  const [recordHint, setRecordHint] = useState(false)
+  const recordHintTimer = useRef<number | null>(null)
 
+  const openRecord = useCallback(async () => {
+    setRecordHint(false)
+    try {
+      if (onRecord) await onRecord()
+      else {
+        window.dispatchEvent(new CustomEvent('crrt:record-request'))
+        setRecordHint(true)
+        if (recordHintTimer.current) window.clearTimeout(recordHintTimer.current)
+        recordHintTimer.current = window.setTimeout(() => setRecordHint(false), 4_000)
+      }
+    } catch {
+      setRecordHint(true)
+    }
+  }, [onRecord])
+
+  useEffect(() => () => { if (recordHintTimer.current) window.clearTimeout(recordHintTimer.current) }, [])
+
+  const widgetLogin = useWidgetLogin(apiBase, projectId)
+  const personalComments = suppliedPersonalComments ?? (conversation ? hostedComments : widgetLogin.comments)
+  const viewerEmail = suppliedViewerEmail ?? widgetLogin.session?.displayName
+  const [privateProject, setPrivateProject] = useState(false)
+  useEffect(() => { setPrivateProject(false) }, [apiBase, projectId])
   const [authorName, setAuthorName] = useState<string | null>(null)
   const authorNameRef = useRef<string | null>(null)
   const [showNameModal, setShowNameModal] = useState(false)
   const [nameInput, setNameInput] = useState('')
   useEffect(() => {
+    if (conversation) {
+      const name = conversation.authorName || conversation.initialDraft?.author || null
+      if (conversation.authorName) setShowNameModal(false)
+      authorNameRef.current = name; setAuthorName(name); return
+    }
     if (personalComments) {
       const name = viewerEmail || 'You'
       authorNameRef.current = name; setAuthorName(name); return
     }
+    authorNameRef.current = null; setAuthorName(null)
+    if (privateProject) return
     try {
       const stored = localStorage.getItem(AUTHOR_NAME_KEY)
       if (stored) {
@@ -398,26 +384,28 @@ function FeedbackWidgetInner({
         setAuthorName(stored)
       }
     } catch {}
-  }, [personalComments, viewerEmail])
+  }, [personalComments, viewerEmail, privateProject, conversation?.authorName])
 
   function saveAuthorName(name: string) {
     const trimmed = name.trim()
     if (!trimmed) return
     authorNameRef.current = trimmed
     setAuthorName(trimmed)
-    try { localStorage.setItem(AUTHOR_NAME_KEY, trimmed) } catch {}
+    if (!conversation) { try { localStorage.setItem(AUTHOR_NAME_KEY, trimmed) } catch {} }
   }
 
   function openNameEditor() {
-    if (personalComments) return
+    if (suppliedPersonalComments || conversation?.authorName) return
     setNameInput(authorNameRef.current ?? '')
     setShowNameModal(true)
   }
 
   const pendingSendAfterName = useRef(false)
+  const resumeAfterLogin = useRef(false)
 
   function handleNameSubmit() {
     if (!nameInput.trim()) return
+    widgetLogin.cancel()
     const wasCommenting = mode === 'commenting'
     saveAuthorName(nameInput)
     setShowNameModal(false)
@@ -431,6 +419,9 @@ function FeedbackWidgetInner({
   }
 
   function handleNameCancel() {
+    widgetLogin.cancel()
+    pendingSendAfterName.current = false
+    resumeAfterLogin.current = false
     setShowNameModal(false)
     setNameInput('')
   }
@@ -460,36 +451,73 @@ function FeedbackWidgetInner({
     if (pillLeaveTimer.current) window.clearTimeout(pillLeaveTimer.current)
   }, [])
 
-  // Pins/popovers use position:fixed, so their viewport coords must be recomputed
-  // on scroll (and on resize / body reflow, which shift the page-percent mapping).
-  // RAF-coalesced and gated by needsPositionSyncRef so idle pages stay cheap.
+  // Fixed pins and popovers are positioned from current layout on the next frame.
   const [, forceUpdate] = useState(0)
   const needsPositionSyncRef = useRef(false)
   useEffect(() => {
-    let raf = 0
+    let raf: number | undefined
+    const moving = new Set<Animation>()
     const bump = () => {
-      if (!needsPositionSyncRef.current) return
-      cancelAnimationFrame(raf)
-      raf = requestAnimationFrame(() => forceUpdate(n => n + 1))
+      if (!needsPositionSyncRef.current || raf !== undefined) return
+      raf = requestAnimationFrame(() => {
+        raf = undefined
+        forceUpdate(n => n + 1)
+        if (moving.size) bump()
+      })
     }
 
-    function onResize() {
+    const onTransitionRun = (event: TransitionEvent) => {
+      const { target, propertyName } = event
+      if (!/^(transform|translate|rotate|scale)$/.test(propertyName)) return
+      if (!(target instanceof Element) || target.closest(`[${WIDGET_ATTR}]`)) return
+      const transition = target.getAnimations?.().find(animation =>
+        'transitionProperty' in animation && animation.transitionProperty === propertyName
+      )
+      if (!transition) return
+      moving.add(transition)
       bump()
+      const settled = () => {
+        if (moving.delete(transition)) bump()
+      }
+      void transition.finished.then(settled, settled)
     }
-    window.addEventListener('resize', onResize)
-    // Capture phase + document target catches scroll on any nested scrollable
-    // container (dashboards with internal overflow:auto panels). Bubble-phase
-    // listeners on window miss those because scroll events don't bubble.
+
+    const viewport = window.visualViewport
+    viewport?.addEventListener('resize', bump, { passive: true })
+    viewport?.addEventListener('scroll', bump, { passive: true })
+    window.addEventListener('resize', bump)
+    window.addEventListener('orientationchange', bump)
     document.addEventListener('scroll', bump, { passive: true, capture: true })
+    document.addEventListener('load', bump, true)
+    document.addEventListener('transitionrun', onTransitionRun, true)
 
     const ro = new ResizeObserver(bump)
     ro.observe(document.body)
 
+    // Busy pages (clocks, carousels) mutate every frame; one trailing update per 100ms keeps pins current without a per-frame re-render.
+    let mutationTimer: number | undefined
+    const observer = new MutationObserver((records) => {
+      if (!needsPositionSyncRef.current || mutationTimer !== undefined) return
+      if (records.some(({ target }) => {
+        const element = target instanceof Element ? target : target.parentElement
+        return !element?.closest(`[${WIDGET_ATTR}]`)
+      })) mutationTimer = window.setTimeout(() => { mutationTimer = undefined; bump() }, 100)
+    })
+    observer.observe(document.body, { childList: true, subtree: true, attributes: true, characterData: true })
+
     return () => {
-      cancelAnimationFrame(raf)
-      window.removeEventListener('resize', onResize)
+      if (raf !== undefined) cancelAnimationFrame(raf)
+      window.clearTimeout(mutationTimer)
+      viewport?.removeEventListener('resize', bump)
+      viewport?.removeEventListener('scroll', bump)
+      window.removeEventListener('resize', bump)
+      window.removeEventListener('orientationchange', bump)
       document.removeEventListener('scroll', bump, { capture: true })
+      document.removeEventListener('load', bump, true)
+      document.removeEventListener('transitionrun', onTransitionRun, true)
+      moving.clear()
       ro.disconnect()
+      observer.disconnect()
     }
   }, [])
   // Pin state
@@ -521,7 +549,6 @@ function FeedbackWidgetInner({
   const [sidebarOpen, setSidebarOpen] = useState(false)
   const [badgeAnim, setBadgeAnim] = useState(false)
   const [agentOpen, setAgentOpen] = useState(false)
-  const [agentGateOpen, setAgentGateOpen] = useState(false)
   const [filterStatus, setFilterStatus] = useState<'all' | 'open' | 'approved'>('all')
   const [pinsVisible, setPinsVisible] = useState(true)
   const [externalWork, setExternalWork] = useState<{
@@ -543,8 +570,6 @@ function FeedbackWidgetInner({
 
   const [postSendHint, setPostSendHint] = useState(false)
   const [launcherBump, setLauncherBump] = useState(false)
-  const signUpUrl = useMemo(() => dashboardAuthUrl(apiBase, '/dashboard/signup'), [apiBase])
-  const loginUrl = useMemo(() => dashboardAuthUrl(apiBase, '/dashboard/login'), [apiBase])
 
   const {
     image,
@@ -555,7 +580,7 @@ function FeedbackWidgetInner({
     toBase64: encodeImage,
   } = useScreenshotCapture(page?.capture)
   const screenshotCapturing = screenshotStatus === 'capturing'
-  const sendDisabled = !comment.trim() || sending || screenshotCapturing
+  const sendDisabled = !comment.trim() || sending || screenshotCapturing || Boolean(conversation?.disabled || conversation?.readOnly)
 
   useEffect(() => {
     page?.selecting(mode === 'selecting')
@@ -564,7 +589,7 @@ function FeedbackWidgetInner({
   useEffect(() => {
     page?.track(comments
       .filter((item) => samePage(item.pageUrl, currentUrl))
-      .map(({ id, selector, x, y }) => ({ id, selector, x, y })))
+      .map(({ id, selector, x, y, elementX, elementY }) => ({ id, selector, x, y, elementX, elementY })))
   }, [comments, currentUrl, page?.track])
   useEffect(() => {
     if (!page?.target) return
@@ -573,30 +598,79 @@ function FeedbackWidgetInner({
   }, [page?.target])
   useEffect(() => {
     if (!page) return
-    setTarget(null); setComment(''); clearImage(); setMode('idle'); setSelectedPin(null)
+    setTarget(null); setComment(''); clearImage(); setMode('idle'); setSelectedPin(null); setAgentOpen(false)
   }, [page?.url])
 
-  const pagePoint = (x: number, y: number) => page
-    ? { fixedX: x / 100 * page.width - page.scrollX, fixedY: y / 100 * page.height - page.scrollY }
-    : fromPagePercentFixed(x, y)
+  const pagePoint = (position: ClickTarget | Comment, element?: Element | null) => {
+    const { x, y, anchor } = position
+    if (page) {
+      const measured = 'id' in position ? page.positions?.[position.id] : undefined
+      if (measured) return { fixedX: measured[0], fixedY: measured[1], measured: true }
+      return { fixedX: x / 100 * page.width - page.scrollX, fixedY: y / 100 * page.height - page.scrollY, measured: false }
+    }
+    const elementPoint = positionedPoint(position, element === undefined ? findPinElement(position.selector) : element)
+    if (elementPoint) return { ...elementPoint, measured: true }
+    if (position.targetType === 'text_range' && anchor && !conversation) {
+      const container = findPinElement(anchor.containerSelector)
+      const range = container && restoreTextRange(anchor, container)
+      if (range) {
+        const rect = range.getBoundingClientRect()
+        if (rect.width || rect.height) return { fixedX: rect.left + rect.width / 2, fixedY: rect.top + rect.height / 2, measured: true }
+      }
+    }
+    return { ...fromPagePercentFixed(x, y), measured: false }
+  }
+
+  const feedbackContextGeneration = useRef(0)
+  useEffect(() => {
+    feedbackContextGeneration.current++
+    return () => { feedbackContextGeneration.current++ }
+  }, [apiBase, projectId, currentUrl, widgetLogin.session])
+
+  useEffect(() => {
+    if (!conversation) return
+    setComments(conversationComments(conversation, projectId))
+  }, [conversation?.feedback, projectId])
+  useEffect(() => {
+    if (!conversation?.selection || conversation.readOnly || conversation.draftLocked || sending || mode === 'selecting') return
+    setTarget(conversationTarget(conversation.selection, conversation.containerSelector, conversation.selectionTarget)); setReply(null); setSidebarOpen(false); setMode('commenting')
+    if (!authorNameRef.current) setShowNameModal(true)
+  }, [conversation?.selection, conversation?.selectionTarget])
+  useEffect(() => {
+    if (!conversation?.initialDraft?.body) return
+    setTarget(conversation.initialDraft.target ? { ...conversation.initialDraft.target, url: currentUrl } : conversationTarget('', conversation.containerSelector)); setMode('commenting')
+  }, [])
+  useLayoutEffect(() => {
+    conversation?.onDraftChange?.(comment ? { body: comment, author: authorName ?? '', reply, ...(target && !reply ? { target: savedPosition(target) } : {}) } : null)
+  }, [comment, authorName, reply, target, conversation?.onDraftChange])
+  useEffect(() => {
+    conversation?.onPendingChange?.(Boolean(comment) || sending)
+  }, [comment, sending, conversation?.onPendingChange])
+  useEffect(() => () => conversation?.onPendingChange?.(false), [conversation?.onPendingChange])
+  useEffect(() => {
+    if (!conversation || !comment) return
+    const warn = (event: BeforeUnloadEvent) => { event.preventDefault(); event.returnValue = '' }
+    window.addEventListener('beforeunload', warn)
+    return () => window.removeEventListener('beforeunload', warn)
+  }, [Boolean(conversation), Boolean(comment)])
 
   // --- Fetch comments on mount ---
   useEffect(() => {
+    if (conversation) return
     let cancelled = false
     let refreshVersion = 0
-    const request = personalComments ? personalComments.list(currentUrl) : fetchProjectComments(apiBase, projectId)
+    const request = personalComments ? personalComments.list(currentUrl) : fetchProjectComments(apiBase, projectId, (required) => { if (!cancelled) setPrivateProject(required) })
     request.then((nextComments) => {
-      if (!cancelled) setComments(nextComments)
+      if (!cancelled) setComments(nextComments.map(normalizeCommentAnchor))
     }).catch((error) => { if (!cancelled) setApiError(String(error.message)) })
     const refresh = async () => {
-      if (!personalComments) return
       const version = ++refreshVersion
       try {
-        const fresh = await personalComments.list(currentUrl)
-        if (!cancelled && version === refreshVersion) setComments(fresh)
+        const fresh = await (personalComments ? personalComments.list(currentUrl) : fetchProjectComments(apiBase, projectId, (required) => { if (!cancelled) setPrivateProject(required) }))
+        if (!cancelled && version === refreshVersion) setComments(fresh.map(normalizeCommentAnchor))
       } catch { /* Preserve drafts and loaded comments while offline. */ }
     }
-    const timer = personalComments ? window.setInterval(refresh, 240_000) : undefined
+    const timer = window.setInterval(refresh, 240_000)
     window.addEventListener('focus', refresh)
     return () => {
       cancelled = true
@@ -605,11 +679,11 @@ function FeedbackWidgetInner({
   }, [projectId, apiBase, personalComments, currentUrl])
 
   useEffect(() => {
-    if (!personalComments || !sidebarOpen) return
+    if (conversation || !personalComments || !sidebarOpen) return
     let cancelled = false
     const timer = window.setInterval(() => {
       void personalComments.list(currentUrl).then((fresh) => {
-        if (!cancelled) setComments(fresh)
+        if (!cancelled) setComments(fresh.map(normalizeCommentAnchor))
       }).catch(() => { /* Keep the last synchronized project state while offline. */ })
     }, 15_000)
     return () => { cancelled = true; window.clearInterval(timer) }
@@ -626,53 +700,56 @@ function FeedbackWidgetInner({
     }
   }, [mode, textHover])
 
-  // --- Highlight hovered element ---
-  useEffect(() => {
-    if (mode !== 'selecting' || page) {
-      setHovered(null)
-      setTextHover(false)
-      return
-    }
-
-    function onMove(e: MouseEvent) {
-      const el = e.target as HTMLElement
-      if (el && !el.closest?.(`[${WIDGET_ATTR}]`)) {
-        setHovered(el)
-        setTextHover(isTextAtPoint(e.clientX, e.clientY))
-      } else {
-        setHovered(null)
-        setTextHover(false)
-      }
-    }
-
-    window.addEventListener('mousemove', onMove)
-    return () => window.removeEventListener('mousemove', onMove)
-  }, [mode])
-
-  // --- Apply/remove highlight outline on hovered element ---
-  useEffect(() => {
-    if (!hovered) return
-    const el = hovered as HTMLElement
-    const prev = el.style.outline
-    const prevOffset = el.style.outlineOffset
-    el.style.outline = '2px solid rgba(232, 133, 61, 0.6)'
-    el.style.outlineOffset = '2px'
-    return () => {
-      el.style.outline = prev
-      el.style.outlineOffset = prevOffset
-    }
-  }, [hovered])
+  const captureBlocked = Boolean(conversation?.readOnly || conversation?.disabled || conversation?.draftLocked)
+  useEffect(() => { if (captureBlocked && mode === 'selecting') setMode('idle') }, [captureBlocked, mode])
 
   // --- Handle element click / text selection in selecting mode ---
   useEffect(() => {
     if (mode !== 'selecting' || page) return
 
-    function onClick(e: MouseEvent) {
-      const el = e.target as HTMLElement
-      if (el.closest?.(`[${WIDGET_ATTR}]`)) return
+    let press: { element: Element; target: ClickTarget; x: number; y: number } | undefined
+    const selectable = (node: EventTarget | null): node is Element =>
+      node instanceof Element && !node.closest(`[${WIDGET_ATTR}]`)
+      && (!conversation || Boolean(node.closest(conversation.containerSelector ?? 'body')))
 
+    function pointTarget(el: Element, x: number, y: number): ClickTarget {
+      return {
+        targetType: 'element_point',
+        selector: conversation
+          ? conversationSelector(el, conversation.containerSelector ?? 'body')
+          : getSelector(el),
+        ...elementOffset(el.getBoundingClientRect(), x, y),
+        ...clientToPagePercent(x, y),
+        url: window.location.href,
+      }
+    }
+
+    const onLink = (e: Event) => e.composedPath().some(node => node instanceof Element && node.matches('a[href], [role="link"]'))
+
+    function onPointerDown(e: PointerEvent) {
+      press = undefined
+      if (!e.isPrimary || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || !selectable(e.target)) return
+      press = { element: e.target, target: pointTarget(e.target, e.clientX, e.clientY), x: e.clientX, y: e.clientY }
+      // Some routers navigate when a link is pressed. Other presses reach the page
+      // so carousels and sliders still drag. Preserve the browser's default action
+      // so the same gesture can still select text.
+      if (onLink(e)) e.stopPropagation()
+    }
+
+    function onPointerCancel() { press = undefined }
+    // Compatibility events follow the same press; routers that navigate on them would otherwise leave the page.
+    function onFollowingPress(e: Event) { if (press && onLink(e)) e.stopPropagation() }
+
+    function onClick(e: MouseEvent) {
+      const picked = e.detail > 0 ? press : undefined
+      press = undefined
+      if (!selectable(e.target)) return
+      const el = picked?.element ?? e.target
       e.preventDefault()
       e.stopPropagation()
+      // A press that moved over 10px dragged a carousel or slider; its release click isn't a pick.
+      // A drag that selected text still comments on the selection.
+      if (picked && Math.hypot(e.clientX - picked.x, e.clientY - picked.y) > 10 && window.getSelection()?.isCollapsed !== false) return
       setShowSelectingHint(false)
 
       setSelectedPin(null)
@@ -681,30 +758,38 @@ function FeedbackWidgetInner({
 
       const sel = window.getSelection()
       if (sel && sel.rangeCount > 0 && !sel.isCollapsed) {
-        const built = buildTextRangeAnchor(sel.getRangeAt(0), {
-          getSelector,
+        const range = sel.getRangeAt(0)
+        const origin = layoutViewportOrigin()
+        const built = buildTextRangeAnchor(range, {
+          getSelector: conversation ? (element) => conversationSelector(element, conversation.containerSelector ?? 'body') : getSelector,
           url: window.location.href,
           viewport: {
             width: window.innerWidth,
             height: window.innerHeight,
-            scrollX: window.scrollX,
-            scrollY: window.scrollY,
+            scrollX: origin.x,
+            scrollY: origin.y,
           },
           isExcluded: (node) => node.closest(`[${WIDGET_ATTR}]`) !== null,
         })
         if (built) {
-          const pct = toPagePercent(
-            built.midpointClient.x + window.scrollX,
-            built.midpointClient.y + window.scrollY,
-          )
-          setTarget({
+          if (conversation?.onTextSelection?.(range) === false) return
+          const pct = clientToPagePercent(built.midpointClient.x, built.midpointClient.y)
+          const selectedTarget: ClickTarget = {
             selector: built.anchor.containerSelector,
             x: pct.x,
             y: pct.y,
             url: window.location.href,
             targetType: 'text_range',
             anchor: built.anchor,
-          })
+          }
+          setTarget(conversation ? positionAt(selectedTarget, built.midpointClient.x, built.midpointClient.y) : selectedTarget)
+          if (!conversation) {
+            const capturedRange = range.cloneRange()
+            void captureImage(() => built.container.isConnected ? {
+              rect: getRangeRect(capturedRange, built.container),
+              element: built.container,
+            } : null)
+          }
 
           if (!authorNameRef.current) {
             setShowNameModal(true)
@@ -716,21 +801,10 @@ function FeedbackWidgetInner({
         }
       }
 
-      const pct = toPagePercent(e.pageX, e.pageY)
-      setTarget({
-        selector: getSelector(el),
-        x: pct.x,
-        y: pct.y,
-        url: window.location.href,
-      })
+      conversation?.onClearSelection()
+      setTarget(picked?.target ?? pointTarget(el, e.clientX, e.clientY))
 
-      const rect = el.getBoundingClientRect()
-      captureImage({
-        left: rect.left,
-        top: rect.top,
-        width: rect.width,
-        height: rect.height,
-      })
+      if (!conversation) void captureImage(() => el.isConnected ? { rect: el.getBoundingClientRect(), element: el } : null)
 
       if (!authorNameRef.current) {
         setShowNameModal(true)
@@ -740,25 +814,33 @@ function FeedbackWidgetInner({
       setMode('commenting')
     }
 
+    window.addEventListener('pointerdown', onPointerDown, true)
+    window.addEventListener('pointercancel', onPointerCancel, true)
+    window.addEventListener('mousedown', onFollowingPress, true)
+    window.addEventListener('touchstart', onFollowingPress, true)
     window.addEventListener('click', onClick, true)
     return () => {
+      window.removeEventListener('pointerdown', onPointerDown, true)
+      window.removeEventListener('pointercancel', onPointerCancel, true)
+      window.removeEventListener('mousedown', onFollowingPress, true)
+      window.removeEventListener('touchstart', onFollowingPress, true)
       window.removeEventListener('click', onClick, true)
     }
-  }, [mode])
+  }, [mode, conversation?.readOnly, conversation?.disabled, conversation?.draftLocked, conversation?.containerSelector, conversation?.onTextSelection])
 
   // --- Auto-focus textarea ---
   useEffect(() => {
     if (mode === 'commenting' && textareaRef.current) {
-      textareaRef.current.focus()
+      textareaRef.current.focus({ preventScroll: true })
     }
   }, [mode])
 
   // --- Send comment ---
   const handleSend = useCallback(async () => {
-    if (!comment.trim() || !target || sendingRef.current || screenshotCapturing) return
+    if (!comment.trim() || !target || sendingRef.current || screenshotCapturing || conversation?.disabled || conversation?.readOnly) return
     setSpeechStopSignal((signal) => signal + 1)
 
-    if (!authorNameRef.current) {
+    if (!authorNameRef.current || (privateProject && !personalComments)) {
       pendingSendAfterName.current = true
       setNameInput('')
       setShowNameModal(true)
@@ -773,6 +855,11 @@ function FeedbackWidgetInner({
     const targetData = { ...target }
 
     try {
+      if (conversation) {
+        await conversation.onComment({ body: commentText, author: authorNameRef.current!, ...(reply ? { parentId: reply.id, version: reply.version } : { target: savedPosition(targetData) }) })
+        setComment(''); setReply(null); setTarget(null); setMode('idle'); setSidebarOpen(true); conversation.onClearSelection()
+        return
+      }
       const payload: Record<string, unknown> = {
         projectKey: projectId,
         pageUrl: targetData.url,
@@ -788,9 +875,15 @@ function FeedbackWidgetInner({
         payload.authorName = authorNameRef.current
       }
 
-      if (targetData.anchor) {
+      if (targetData.targetType === 'text_range') {
         payload.targetType = 'text_range'
         payload.anchor = targetData.anchor
+      } else {
+        const anchor = readElementPoint({ elementX: targetData.elementX, elementY: targetData.elementY })
+        if (anchor) {
+          payload.targetType = 'element_point'
+          payload.anchor = anchor
+        }
       }
 
       const encoded = await encodeImage()
@@ -799,7 +892,7 @@ function FeedbackWidgetInner({
         payload.imageMimeType = encoded.mimeType
       }
 
-      const data = await (personalComments ? personalComments.create(payload) : postComment(apiBase, payload))
+      const data = await (personalComments ? personalComments.create(payload) : postComment(apiBase, payload, () => { setPrivateProject(true); setShowNameModal(true); pendingSendAfterName.current = true }))
       if (!data) return
 
       const newComment: Comment = {
@@ -817,6 +910,8 @@ function FeedbackWidgetInner({
         authorName: data.authorName ?? authorNameRef.current ?? undefined,
         targetType: targetData.targetType,
         anchor: targetData.anchor ?? null,
+        elementX: targetData.elementX,
+        elementY: targetData.elementY,
       }
 
       setComments((prev) => [newComment, ...prev])
@@ -833,17 +928,37 @@ function FeedbackWidgetInner({
       setTarget(null)
       setComment('')
       clearImage()
-      setHovered(null)
       setMode('selecting')
       setSidebarOpen(false)
     } catch (err) {
-      setApiError(err instanceof Error ? err.message : 'Could not save comment')
+      setApiError(conversation ? conversation.errorMessage(err) : err instanceof Error ? err.message : 'Could not save comment')
       console.warn('[FeedbackWidget] API error:', err)
     } finally {
       sendingRef.current = false
       setSending(false)
     }
-  }, [comment, target, projectId, apiBase, encodeImage, clearImage, screenshotCapturing, personalComments])
+  }, [comment, target, projectId, apiBase, encodeImage, clearImage, screenshotCapturing, personalComments, privateProject, conversation, reply])
+
+  useEffect(() => {
+    if (!widgetLogin.session || !resumeAfterLogin.current) return
+    resumeAfterLogin.current = false
+    setShowNameModal(false)
+    if (pendingSendAfterName.current) {
+      pendingSendAfterName.current = false
+      void handleSend()
+    } else if (target) setMode('commenting')
+  }, [widgetLogin.session, handleSend])
+
+  const openAgentBridge = useCallback(() => {
+    if (suppliedPersonalComments || conversation) return
+    setLauncherOpen(false)
+    setSidebarOpen(false)
+    if (agentOpen) {
+      document.querySelector<HTMLElement>('[data-fw-agent-dialog]')?.focus()
+      return
+    }
+    setAgentOpen(true)
+  }, [agentOpen, suppliedPersonalComments, Boolean(conversation)])
 
   // --- Keyboard shortcuts ---
   useEffect(() => {
@@ -853,13 +968,20 @@ function FeedbackWidgetInner({
       const isTyping = tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || element.isContentEditable
 
       if (e.key === 'Escape') {
-        if (showNameModal) {
-          setShowNameModal(false)
-          setNameInput('')
+        // The "Send to…" dialogs sit above the pin popover, so they close first.
+        // A send in progress can't be dismissed (its Cancel button is disabled too).
+        if (externalWork) {
+          if (!externalWork.busy) setExternalWork(null)
+        } else if (externalProviderCommentId) {
+          setExternalProviderCommentId(null)
+        } else if (showNameModal) {
+          handleNameCancel()
         } else if (selectedPin) {
           setSelectedPin(null)
         } else if (mode === 'commenting') {
+          if (conversation && comment) { clearNativeSelection(); setMode('idle'); return }
           clearNativeSelection()
+          conversation?.onClearSelection()
           setTarget(null)
           setComment('')
           clearImage()
@@ -873,6 +995,7 @@ function FeedbackWidgetInner({
           setLauncherOpen(false)
         }
       }
+      if (!shortcutsEnabled) return
       if (e.key === 'Enter' && (e.metaKey || e.ctrlKey) && mode === 'commenting') {
         handleSend()
       }
@@ -888,6 +1011,7 @@ function FeedbackWidgetInner({
       }
 
       if (e.key === 'c' || e.key === 'C') {
+        if (e.metaKey || e.ctrlKey || e.altKey || e.shiftKey) return
         if (mode === 'idle') {
           enterFeedbackMode()
           return
@@ -908,22 +1032,26 @@ function FeedbackWidgetInner({
       }
     }
     return listenForWidgetEvent(widgetRef.current!, 'keydown', onKey)
-  }, [mode, handleSend, launcherOpen, openAgentBridge, sidebarOpen, selectedPin, showNameModal])
+  }, [shortcutsEnabled, mode, handleSend, launcherOpen, openAgentBridge, sidebarOpen, selectedPin, showNameModal, conversation, comment, externalWork, externalProviderCommentId])
 
   function exitFeedbackMode() {
+    if (conversation && comment) { setMode('commenting'); return }
     clearNativeSelection()
+    conversation?.onClearSelection()
     setMode('idle')
     setShowSelectingHint(false)
     setTarget(null)
     setComment('')
     clearImage()
     setSending(false)
-    setHovered(null)
     setSelectedPin(null)
   }
 
   function enterFeedbackMode() {
+    if (conversation && comment) { setSidebarOpen(false); setLauncherOpen(false); setMode('commenting'); return }
+    if (conversation?.readOnly || conversation?.disabled || conversation?.draftLocked) return
     clearNativeSelection()
+    conversation?.onClearSelection()
     setSidebarOpen(false)
     setLauncherOpen(false)
     if (!selectingHintShown) {
@@ -937,21 +1065,6 @@ function FeedbackWidgetInner({
     exitFeedbackMode()
     setPostSendHint(false)
     setSidebarOpen(true)
-  }
-
-  function openAgentBridge() {
-    if (personalComments) return
-    setLauncherOpen(false)
-    setAgentGateOpen(false)
-    setSidebarOpen(false)
-    setAgentOpen(true)
-  }
-
-  async function ensureAgentAccess() {
-    const eligibility = await fetchAgentEligibility(apiBase, projectId)
-    if (eligibility?.canRequest && !eligibility.mustSignUp) return true
-    setAgentGateOpen(true)
-    return false
   }
 
   // Close the launcher menu on outside click.
@@ -972,18 +1085,23 @@ function FeedbackWidgetInner({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [mode])
 
-  function updateStatus(commentId: string, reviewStatus: ReviewStatus) {
+  // Optimistic: show the new status now, roll back and explain if the server refuses.
+  async function updateStatus(commentId: string, reviewStatus: ReviewStatus, previous: ReviewStatus) {
     setComments((prev) => prev.map((c) => c.id === commentId ? { ...c, reviewStatus } : c))
-    apiPatchReviewStatus(apiBase, commentId, reviewStatus)
+    try { await apiPatchReviewStatus(apiBase, commentId, reviewStatus); setApiError('') }
+    catch (error) {
+      setComments((prev) => prev.map((c) => c.id === commentId ? { ...c, reviewStatus: previous } : c))
+      setApiError((error as Error).message)
+    }
   }
 
   async function deleteComment(commentId: string) {
-    if (personalComments) {
-      try { await personalComments.remove(commentId); setApiError('') }
-      catch (error) { setApiError(String((error as Error).message)); return }
-    }
+    try {
+      if (personalComments) await personalComments.remove(commentId)
+      else await apiDeleteComment(apiBase, commentId, projectId)
+      setApiError('')
+    } catch (error) { setApiError(String((error as Error).message)); return }
     setComments((prev) => prev.filter((c) => c.id !== commentId))
-    if (!personalComments) apiDeleteComment(apiBase, commentId, projectId)
   }
 
   async function saveEdit(commentId: string) {
@@ -1055,15 +1173,19 @@ function FeedbackWidgetInner({
   const popoverStyle = (): React.CSSProperties => {
     if (!target) return { display: 'none' }
     const pad = 16
-    const popW = 300
+    const popW = conversation ? Math.min(340, window.innerWidth - 32) : 300
     const popH = 300
-    const { fixedX, fixedY } = pagePoint(target.x, target.y)
+    const { fixedX, fixedY } = pagePoint(target)
     let leftFixed = fixedX + pad
     let topFixed = fixedY + pad
     if (leftFixed + popW > window.innerWidth) leftFixed = fixedX - popW - pad
     if (topFixed + popH > window.innerHeight) topFixed = fixedY - popH - pad
     if (leftFixed < pad) leftFixed = pad
     if (topFixed < pad) topFixed = pad
+    if (conversation) {
+      leftFixed = Math.min(leftFixed, Math.max(pad, window.innerWidth - popW - pad))
+      topFixed = Math.min(topFixed, Math.max(pad, window.innerHeight - popH - pad))
+    }
     return {
       position: 'fixed',
       left: leftFixed,
@@ -1075,11 +1197,15 @@ function FeedbackWidgetInner({
   const pinPopoverStyle = (c: Comment): React.CSSProperties => {
     const pad = 16
     const popW = 280
-    const { fixedX, fixedY } = pagePoint(c.x, c.y)
+    const { fixedX, fixedY } = pagePoint(c)
     let leftFixed = fixedX + pad
-    let topFixed = fixedY - 20
     if (leftFixed + popW > window.innerWidth) leftFixed = fixedX - popW - pad
     if (leftFixed < pad) leftFixed = pad
+    // Pins in the lower half open upward so the popover and its actions stay on screen.
+    if (fixedY > window.innerHeight / 2) {
+      return { position: 'fixed', left: leftFixed, bottom: Math.max(pad, window.innerHeight - fixedY - 20), zIndex: 2147483646 }
+    }
+    let topFixed = fixedY - 20
     if (topFixed < pad) topFixed = fixedY + 40
     return {
       position: 'fixed',
@@ -1089,9 +1215,9 @@ function FeedbackWidgetInner({
     }
   }
 
-  const allRecentComments = useMemo(() => comments.filter((c) => (
+  const allRecentComments = useMemo(() => conversation ? conversationComments(conversation, projectId) : comments.filter((c) => (
     new Date(c.createdAt) >= COMMENT_CUTOFF
-  )), [comments])
+  )), [comments, conversation?.feedback, projectId])
   const visibleComments = useMemo(() => allRecentComments.filter((c) => {
     return samePage(c.pageUrl, currentUrl)
   }), [allRecentComments, currentUrl])
@@ -1124,40 +1250,12 @@ function FeedbackWidgetInner({
     : filterStatus === 'open'
       ? 'Open comments'
       : 'All comments'
-  // Pin only renders if its selector still resolves on the current DOM.
-  // Driven by a MutationObserver so we only recompute on real DOM changes,
-  // and only re-render when the live set actually differs.
-  const [liveCommentIds, setLiveCommentIds] = useState<Set<string>>(() => new Set())
-  const filteredCommentsRef = useRef(filteredComments)
-  filteredCommentsRef.current = filteredComments
-  useEffect(() => {
-    if (page) { setLiveCommentIds(new Set(page.liveIds)); return }
-    const recompute = () => {
-      const next = new Set<string>()
-      for (const c of filteredCommentsRef.current) {
-        try { if (document.querySelector(c.selector)) next.add(c.id) } catch { /* invalid selector */ }
-      }
-      setLiveCommentIds((prev) => {
-        if (prev.size !== next.size) return next
-        for (const id of next) if (!prev.has(id)) return next
-        return prev
-      })
-    }
-    recompute()
-    let pending = false
-    const obs = new MutationObserver(() => {
-      if (pending) return
-      pending = true
-      window.setTimeout(() => { pending = false; recompute() }, 250)
-    })
-    obs.observe(document.body, { childList: true, subtree: true, attributes: true })
-    return () => obs.disconnect()
-  }, [filteredComments, page?.liveIds])
   const commentCount = filteredComments.length
 
   // Sync on scroll when anything position:fixed is visible — popovers, the
   // commenting flow, or persisted pins. Gating keeps idle pages cheap.
   needsPositionSyncRef.current = selectedPin !== null || mode !== 'idle' || !!target || (pinsVisible && filteredComments.length > 0)
+  const clipCache: ClipCache = new Map()
 
   const pathDisplay = page ? new URL(page.url).pathname.slice(0, 28) : typeof window === 'undefined'
     ? '/'
@@ -1170,19 +1268,7 @@ function FeedbackWidgetInner({
   return (
     <div ref={widgetRef} {...{ [WIDGET_ATTR]: '', 'data-fw-crrt': '', 'data-crrt-project': projectId, 'data-crrt-theme': theme }}>
       {apiError && <div role="alert" style={{ position: 'fixed', bottom: 24, left: 24, zIndex: 2147483647, padding: 16, background: 'var(--fw-surface)', color: 'var(--fw-foreground)', borderRadius: 8 }}>{apiError}<button onClick={() => setApiError('')} aria-label="Dismiss error">×</button></div>}
-      {/* Overlay — purely visual, clicks pass through */}
-      {mode === 'selecting' && (
-        <div
-          {...{ [WIDGET_ATTR]: '' }}
-          style={{
-            position: 'fixed',
-            inset: 0,
-            zIndex: 2147483644,
-            pointerEvents: 'none',
-            background: 'transparent',
-          }}
-        />
-      )}
+      <SelectorFrame active={mode === 'selecting' && !page} onTextHover={setTextHover} />
 
       {/* Instruction tooltip */}
       {mode === 'selecting' && showSelectingHint && (
@@ -1197,6 +1283,9 @@ function FeedbackWidgetInner({
           onCancel={openReviewFromHint}
         />
       )}
+      {mode === 'selecting' && !showSelectingHint && !postSendHint && !sidebarOpen && !showNameModal && !agentOpen && (
+        <TouchSelectionExit onCancel={exitFeedbackMode} />
+      )}
 
       {/* Popover */}
       {mode === 'commenting' && target && (
@@ -1208,8 +1297,10 @@ function FeedbackWidgetInner({
               inset: 0,
               zIndex: 2147483645,
               background: 'rgba(0, 0, 0, 0.05)',
+              pointerEvents: conversation ? 'none' : undefined,
             }}
             onClick={() => {
+              if (conversation && comment) return
               clearNativeSelection()
               setTarget(null)
               setComment('')
@@ -1226,12 +1317,14 @@ function FeedbackWidgetInner({
               display: 'flex',
               flexDirection: 'column',
               width: 340,
+              maxWidth: conversation ? 'calc(100vw - 32px)' : undefined,
               background: 'var(--fw-surface)',
               border: '1px solid var(--fw-contrast-06)',
               borderRadius: 14,
               fontFamily: "'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif",
               boxShadow: '0 12px 32px rgba(10, 10, 10, 0.4), 0 2px 8px rgba(10, 10, 10, 0.2)',
-              overflow: 'hidden',
+              overflow: conversation ? 'auto' : 'hidden',
+              maxHeight: conversation ? 'calc(100dvh - 32px)' : undefined,
             }}
           >
             {/* Header: time pill (Phosphor amber) + location chip (Carrot tint) */}
@@ -1302,14 +1395,23 @@ function FeedbackWidgetInner({
               </span>
             </div>
 
+            {conversation && <div style={{ padding: '0 14px 8px', fontSize: 12, color: 'var(--fw-foreground-muted)' }}>
+              {conversation.readOnly || conversation.concealed ? 'Your access changed. Copy or discard your preserved feedback.' : reply ? `Replying to ${reply.author} · revision ${reply.version}` : 'Leave feedback'}
+              {reply && !conversation.concealed && <button type="button" aria-label="Cancel reply" disabled={sending || conversation.disabled || conversation.draftLocked} onClick={() => setReply(null)}>×</button>}
+              {conversation.selection && !reply && !conversation.concealed && <button type="button" aria-label="Clear selected passage" disabled={sending || conversation.disabled || conversation.draftLocked} onClick={() => { conversation.onClearSelection(); setTarget({ ...target, anchor: undefined }) }}>×</button>}
+            </div>}
             {/* Textarea */}
             <div style={{ padding: '0 14px 4px' }}>
               <textarea
                 ref={textareaRef}
+                aria-label={conversation ? (reply ? 'Reply' : 'Leave feedback') : undefined}
+                maxLength={conversation ? 8000 : undefined}
+                readOnly={conversation?.readOnly}
+                disabled={conversation ? (!conversation.readOnly && Boolean(sending || conversation.disabled || conversation.draftLocked)) : undefined}
                 value={comment}
                 onChange={(e) => setComment(e.target.value)}
                 onKeyDown={(e) => {
-                  if (e.key === 'Enter' && !e.shiftKey) {
+                  if (shortcutsEnabled && e.key === 'Enter' && !e.shiftKey) {
                     e.preventDefault()
                     if (comment.trim()) handleSend()
                   }
@@ -1331,7 +1433,7 @@ function FeedbackWidgetInner({
               />
             </div>
 
-            {target.anchor && (
+            {target.targetType === 'text_range' && target.anchor && !conversation?.concealed && (
               <TextRangeQuote
                 text={target.anchor.selectedText}
                 style={{ margin: '0 14px 8px' }}
@@ -1354,7 +1456,7 @@ function FeedbackWidgetInner({
                   <img
                     src={imagePreviewUrl}
                     alt="captured viewport"
-                    style={{ height: 36, width: 56, objectFit: 'cover', borderRadius: 4, flexShrink: 0, border: '1px solid var(--fw-contrast-08)' }}
+                    style={{ height: 36, width: 56, objectFit: 'contain', borderRadius: 4, flexShrink: 0, border: '1px solid var(--fw-contrast-08)' }}
                   />
                 ) : (
                   <div
@@ -1398,6 +1500,8 @@ function FeedbackWidgetInner({
               display: 'flex',
               alignItems: 'center',
               justifyContent: 'space-between',
+              flexWrap: 'wrap',
+              gap: 8,
               padding: '8px 10px 10px',
               borderTop: '1px solid var(--fw-contrast-06)',
               marginTop: 4,
@@ -1427,17 +1531,34 @@ function FeedbackWidgetInner({
                   stopSignal={speechStopSignal}
                   disabled={sending}
                 />
+                <button
+                  type="button"
+                  onClick={() => { void openRecord() }}
+                  aria-label="Record screen"
+                  title="Record screen, voice and marks"
+                  style={{
+                    position: 'relative', height: 28, display: 'inline-flex', alignItems: 'center', gap: 5,
+                    padding: '0 8px', borderRadius: 9999, border: '1px solid rgba(232,133,61,.35)',
+                    background: 'rgba(232,133,61,.08)', color: '#E8853D', cursor: 'pointer',
+                    fontFamily: 'inherit', fontSize: 11, fontWeight: 650,
+                  }}
+                >
+                  <Video size={13} /><span>Record</span>
+                  <span style={{ position: 'absolute', right: -3, top: -5, width: 6, height: 6, borderRadius: '50%', background: '#E8853D', boxShadow: '0 0 0 2px var(--fw-surface-card)' }} />
+                </button>
               </div>
 
               <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
                 <button
+                  disabled={sending || conversation?.disabled}
                   onClick={() => {
+                    if (conversation) { conversation.onDiscard?.(); conversation.onClearSelection(); setReply(null); setApiError('') }
                     clearNativeSelection()
                     setTarget(null)
                     setComment('')
                     clearImage()
                     setSending(false)
-                    setMode('selecting')
+                    setMode(conversation ? 'idle' : 'selecting')
                   }}
                   style={{
                     height: 30,
@@ -1455,12 +1576,12 @@ function FeedbackWidgetInner({
                   onMouseEnter={(e) => { e.currentTarget.style.background = 'var(--fw-contrast-04)'; e.currentTarget.style.color = 'var(--fw-foreground)' }}
                   onMouseLeave={(e) => { e.currentTarget.style.background = 'transparent'; e.currentTarget.style.color = 'var(--fw-foreground-muted)' }}
                 >
-                  Cancel
+                  {conversation ? 'Discard feedback' : 'Cancel'}
                 </button>
                 <button
                   onClick={handleSend}
                   disabled={sendDisabled}
-                  aria-label="Send"
+                  aria-label={conversation ? (reply ? 'Send reply' : 'Add feedback') : 'Send'}
                   style={{
                     display: 'inline-flex',
                     alignItems: 'center',
@@ -1482,7 +1603,7 @@ function FeedbackWidgetInner({
                   onMouseEnter={sendDisabled ? undefined : (e) => { e.currentTarget.style.background = '#B85F1F' }}
                   onMouseLeave={sendDisabled ? undefined : (e) => { e.currentTarget.style.background = '#E8853D' }}
                 >
-                  <span>Send</span>
+                  {conversation ? (sending ? 'Sending…' : reply ? 'Send reply' : 'Add feedback') : <span>Send</span>}
                   <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round">
                     <line x1="5" y1="12" x2="19" y2="12" />
                     <polyline points="12 5 19 12 12 19" />
@@ -1490,13 +1611,14 @@ function FeedbackWidgetInner({
                 </button>
               </div>
             </div>
+            {recordHint && <div role="status" style={{ margin: '-4px 10px 9px', padding: '8px 10px', borderRadius: 7, border: '1px solid rgba(232,133,61,.28)', background: 'rgba(232,133,61,.08)', color: 'var(--fw-foreground-muted)', fontSize: 11, lineHeight: 1.4 }}><strong style={{ color: 'var(--fw-foreground)' }}>Open the CRRT Chrome extension</strong><br />Choose Record or press ⌥⇧R. The recorder runs in the extension so Chrome can capture safely.</div>}
           </div>
         </>
       )}
 
       {/* New comment pin at clicked position */}
       {mode === 'commenting' && target && (() => {
-        const { fixedX, fixedY } = pagePoint(target.x, target.y)
+        const { fixedX, fixedY } = pagePoint(target)
         return (
           <div
             {...{ [WIDGET_ATTR]: '' }}
@@ -1517,10 +1639,14 @@ function FeedbackWidgetInner({
 
       {/* Persisted comment pins */}
       {pinsVisible && filteredComments.map((c, i) => {
-        if (!liveCommentIds.has(c.id)) return null
-        const point = pagePoint(c.x, c.y)
-        const pinPos = page ? { left: point.fixedX, top: point.fixedY } : getElementFixedPos(c.selector, c.x, c.y)
-        if (!pinPos) return null
+        if (page && !page.liveIds.includes(c.id)) return null
+        if (conversation && !conversation.feedback.find(item => item.id === c.id)?.target) return null
+        const element = page ? null : findPinElement(c.selector)
+        const point = pagePoint(c, element)
+        if (element && !pinTargetVisible(element, point.measured ? point : null, clipCache)) return null
+        // A pin whose element is gone (closed modal, collapsed section) would land on unrelated content.
+        if (!element && !page) return null
+        const pinPos = { left: point.fixedX, top: point.fixedY }
         const pinNumber = filteredComments.length - i
         const isSelected = selectedPin === c.id
         const isHovered = hoveredPin === c.id && !isSelected
@@ -1613,7 +1739,7 @@ function FeedbackWidgetInner({
                       <span style={{ fontSize: 13, fontWeight: 700, color: 'var(--fw-foreground)' }}>{pinAuthor}</span>
                       <span style={{ fontSize: 12, color: 'var(--fw-foreground-faint)' }}>{timeAgo(c.createdAt)}</span>
                     </div>
-                    {c.anchor && (
+                    {c.targetType === 'text_range' && c.anchor && (
                       <TextRangeQuote
                         text={c.anchor.selectedText}
                         style={{ fontSize: 12, marginBottom: 4, WebkitLineClamp: 2 }}
@@ -1673,12 +1799,13 @@ function FeedbackWidgetInner({
                         key={c.id}
                         reviewEnabled={!personalComments}
                         mutationEnabled={!personalComments || c.editable !== false}
+                        editEnabled={Boolean(personalComments) && c.editable !== false}
                         onSendTo={personalComments?.externalWork && c.reviewStatus !== 'rejected'
                           ? () => { setExternalProviderCommentId(c.id) }
                           : undefined}
                         isResolved={isResolved}
-                        onResolve={() => { updateStatus(c.id, 'accepted'); setSelectedPin(null) }}
-                        onToggleResolve={() => { updateStatus(c.id, isResolved ? 'open' : 'accepted'); setSelectedPin(null) }}
+                        onResolve={() => { updateStatus(c.id, 'accepted', c.reviewStatus); setSelectedPin(null) }}
+                        onToggleResolve={() => { updateStatus(c.id, isResolved ? 'open' : 'accepted', c.reviewStatus); setSelectedPin(null) }}
                         onViewList={() => { setSelectedPin(null); setSidebarOpen(true) }}
                         onEdit={() => { setEditingId(c.id); setEditText(c.body) }}
                         onDelete={() => { deleteComment(c.id); setSelectedPin(null) }}
@@ -1692,7 +1819,7 @@ function FeedbackWidgetInner({
                           value={editText}
                           onChange={(e) => setEditText(e.target.value)}
                           onKeyDown={(e) => {
-                            if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); saveEdit(c.id) }
+                            if (shortcutsEnabled && e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); saveEdit(c.id) }
                             if (e.key === 'Escape') { setEditingId(null) }
                           }}
                           rows={3}
@@ -1719,7 +1846,7 @@ function FeedbackWidgetInner({
                       </div>
                     ) : (
                       <>
-                        {c.anchor && (
+                        {c.targetType === 'text_range' && c.anchor && (
                           <TextRangeQuote
                             text={c.anchor.selectedText}
                             style={{ marginBottom: 10 }}
@@ -1735,7 +1862,7 @@ function FeedbackWidgetInner({
                       <img
                         src={c.imageUrl}
                         alt=""
-                        onClick={() => window.open(c.imageUrl!, '_blank')}
+                        onClick={(e) => openScreenshot(e.currentTarget.src)}
                         style={{ width: '100%', borderRadius: 8, border: '1px solid var(--fw-contrast-08)', cursor: 'zoom-in', display: 'block', marginBottom: 14 }}
                       />
                     )}
@@ -1765,6 +1892,7 @@ function FeedbackWidgetInner({
           right: 0,
           bottom: 0,
           width: 340,
+          maxWidth: conversation ? '100vw' : undefined,
           zIndex: 2147483647,
           background: 'var(--fw-surface-deep)',
           transform: sidebarOpen ? 'translateX(0)' : 'translateX(100%)',
@@ -1819,8 +1947,9 @@ function FeedbackWidgetInner({
           </button>
         </div>
 
+        {conversation?.readOnly && <p style={{ padding: '12px 16px', color: 'var(--fw-foreground-muted)', fontSize: 12 }}>View-only access</p>}
         {/* Agent CTA — visible path into agent flow, not only Shift+A. */}
-        {!personalComments && <div
+        {!suppliedPersonalComments && !conversation && <div
           style={{
             padding: '14px 16px 12px',
             borderBottom: '1px solid var(--fw-contrast-04)',
@@ -1878,7 +2007,7 @@ function FeedbackWidgetInner({
                     : 'Approve comments to queue work'}
                 </span>
               </span>
-            <span
+            {shortcutsEnabled && <span
               style={{
                 flexShrink: 0,
                 padding: '3px 7px',
@@ -1890,7 +2019,7 @@ function FeedbackWidgetInner({
               }}
             >
               Shift + A
-            </span>
+            </span>}
           </button>
         </div>}
 
@@ -2031,7 +2160,7 @@ function FeedbackWidgetInner({
                     <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexShrink: 0 }}>
                       {!personalComments && isPending && (
                         <button
-                          onClick={(e) => { e.stopPropagation(); updateStatus(c.id, 'accepted') }}
+                          onClick={(e) => { e.stopPropagation(); updateStatus(c.id, 'accepted', c.reviewStatus) }}
                           title="Approve"
                           aria-label="Approve"
                           style={{
@@ -2077,7 +2206,6 @@ function FeedbackWidgetInner({
                       </button>}
                     </div>
                   </div>
-
                   {/* Body */}
                   {isEditing ? (
                     <div onClick={(e) => e.stopPropagation()}>
@@ -2086,7 +2214,7 @@ function FeedbackWidgetInner({
                         value={editText}
                         onChange={(e) => setEditText(e.target.value)}
                         onKeyDown={(e) => {
-                          if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); saveEdit(c.id) }
+                          if (shortcutsEnabled && e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); saveEdit(c.id) }
                           if (e.key === 'Escape') { setEditingId(null) }
                         }}
                         rows={2}
@@ -2107,7 +2235,7 @@ function FeedbackWidgetInner({
                     </div>
                   ) : (
                     <>
-                      {c.anchor && (
+                      {c.targetType === 'text_range' && c.anchor && (
                         <TextRangeQuote
                           text={c.anchor.selectedText}
                           style={{ marginLeft: 32, marginBottom: 6 }}
@@ -2128,7 +2256,7 @@ function FeedbackWidgetInner({
                         <img
                           src={c.imageUrl}
                           alt=""
-                          onClick={(e) => { e.stopPropagation(); window.open(c.imageUrl!, '_blank') }}
+                          onClick={(e) => { e.stopPropagation(); openScreenshot(e.currentTarget.src) }}
                           style={{
                             marginTop: 8,
                             marginLeft: 32,
@@ -2143,6 +2271,11 @@ function FeedbackWidgetInner({
                       )}
                     </>
                   )}
+
+                  {conversation && <ConversationDetails conversation={conversation} comment={conversation.feedback.find(item => item.id === c.id)!} disabled={sending || Boolean(conversation.disabled)} onReply={() => {
+                    setReply({ id: c.id, version: conversation.feedback.find(item => item.id === c.id)!.version, author: c.authorName! }); setTarget(conversationTarget('', conversation.containerSelector)); setSidebarOpen(false); setSelectedPin(null); setMode('commenting')
+                    if (!authorNameRef.current) setShowNameModal(true)
+                  }} />}
 
                   {/* Dropdown menu */}
                   {isMenuOpen && (
@@ -2170,7 +2303,7 @@ function FeedbackWidgetInner({
                         <span aria-hidden="true">↗</span> Send to…
                       </button>}
                       {!personalComments && <button
-                        onClick={() => { updateStatus(c.id, c.reviewStatus === 'accepted' ? 'open' : 'accepted'); setMenuOpenId(null) }}
+                        onClick={() => { updateStatus(c.id, c.reviewStatus === 'accepted' ? 'open' : 'accepted', c.reviewStatus); setMenuOpenId(null) }}
                         style={{ width: '100%', padding: '8px 14px', background: 'none', border: 'none', color: 'var(--fw-foreground-subtle)', fontSize: 12, textAlign: 'left', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: 8 }}
                         onMouseEnter={(e) => (e.currentTarget.style.background = 'var(--fw-surface-hover)')}
                         onMouseLeave={(e) => (e.currentTarget.style.background = 'none')}
@@ -2178,7 +2311,8 @@ function FeedbackWidgetInner({
                         <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M20 6L9 17l-5-5" /></svg>
                         {c.reviewStatus === 'accepted' ? 'Reopen' : 'Approve'}
                       </button>}
-                      <button
+                      {/* Public widgets cannot save body edits, so only adapters offer Edit. */}
+                      {personalComments && c.editable !== false && <button
                         onClick={() => { setEditingId(c.id); setEditText(c.body); setMenuOpenId(null) }}
                         style={{ width: '100%', padding: '8px 14px', background: 'none', border: 'none', color: 'var(--fw-foreground-subtle)', fontSize: 12, textAlign: 'left', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: 8 }}
                         onMouseEnter={(e) => (e.currentTarget.style.background = 'var(--fw-surface-hover)')}
@@ -2186,7 +2320,7 @@ function FeedbackWidgetInner({
                       >
                         <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M11 4H4a2 2 0 00-2 2v14a2 2 0 002 2h14a2 2 0 002-2v-7" /><path d="M18.5 2.5a2.121 2.121 0 013 3L12 15l-4 1 1-4 9.5-9.5z" /></svg>
                         Edit
-                      </button>
+                      </button>}
                       <div style={{ height: 1, background: 'var(--fw-surface-divider)', margin: '4px 0' }} />
                       <button
                         onClick={() => { deleteComment(c.id); setMenuOpenId(null) }}
@@ -2223,6 +2357,7 @@ function FeedbackWidgetInner({
           userSelect: 'none',
           fontFamily: "'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif",
           opacity: sidebarOpen ? 0 : 1,
+          visibility: mode === 'commenting' && window.innerWidth < 480 ? 'hidden' : undefined,
           transform: sidebarOpen ? 'translateY(calc(-50% + 8px))' : 'translateY(-50%)',
           pointerEvents: sidebarOpen ? 'none' : 'auto',
           transition: 'opacity 200ms cubic-bezier(0.16, 1, 0.3, 1), transform 200ms cubic-bezier(0.16, 1, 0.3, 1)',
@@ -2277,6 +2412,7 @@ function FeedbackWidgetInner({
               width: 282,
               padding: 8,
               borderRadius: 16,
+              fontFamily: "'Figtree Variable', system-ui, sans-serif",
               lineHeight: 1.2,
               background: 'var(--fw-menu-translucent)',
               border: '1px solid var(--fw-contrast-10)',
@@ -2292,19 +2428,26 @@ function FeedbackWidgetInner({
           >
             <LauncherAction
               icon={<MessageCircle size={17} />}
+              disabled={Boolean(conversation?.readOnly || conversation?.disabled || conversation?.draftLocked)}
               title="Drop comment"
               subtitle="Pin feedback on the page"
-              shortcut="C"
+              shortcut={shortcutsEnabled ? "C" : undefined}
               onClick={() => {
                 setLauncherOpen(false)
                 enterFeedbackMode()
               }}
             />
+            {conversation && <LauncherAction icon={<MessageCircle size={17} />} title={comment ? "Resume draft" : "Add note"} subtitle="Feedback on the whole document" disabled={!comment && Boolean(conversation.readOnly || conversation.disabled || conversation.draftLocked)} onClick={() => {
+              if (comment) { setLauncherOpen(false); setMode('commenting'); return }
+              clearNativeSelection(); conversation.onClearSelection()
+              setLauncherOpen(false); setReply(null); setTarget(conversationTarget('', conversation.containerSelector)); setMode('commenting')
+              if (!authorNameRef.current) setShowNameModal(true)
+            }} />}
             <LauncherAction
               icon={<PanelRightOpen size={17} />}
               title="Open sidebar"
               subtitle="Review active comments"
-              shortcut="F"
+              shortcut={shortcutsEnabled ? "F" : undefined}
               onClick={() => {
                 setLauncherOpen(false)
                 setSidebarOpen(true)
@@ -2314,12 +2457,23 @@ function FeedbackWidgetInner({
               icon={<Bot size={17} />}
               title="Open agent"
               subtitle="Send context to agent"
-              shortcut="Shift + A"
+              shortcut={shortcutsEnabled ? "Shift + A" : undefined}
               onClick={() => {
                 setLauncherOpen(false)
                 openAgentBridge()
               }}
             />}
+            <button
+              type="button"
+              role="menuitemcheckbox"
+              aria-checked={shortcutsEnabled}
+              aria-label="Keyboard shortcuts"
+              onClick={() => setShortcutsEnabled(!shortcutsEnabled)}
+              style={{ width: '100%', display: 'flex', justifyContent: 'space-between', padding: 8, marginTop: 8, border: 0, borderTop: '1px solid var(--fw-contrast-10)', background: 'transparent', color: 'var(--fw-foreground)', fontFamily: 'inherit', fontSize: 12, cursor: 'pointer' }}
+              title="Remembered on this site. Escape still closes or cancels."
+            >
+              <span>Keyboard shortcuts</span><span>{shortcutsEnabled ? 'On' : 'Off'}</span>
+            </button>
           </div>
 
           {/* Primary launcher — click toggles menu; active state uses Paper orange border. */}
@@ -2386,20 +2540,25 @@ function FeedbackWidgetInner({
       </div>
 
       {/* Agent bridge modal */}
-      {agentOpen && !agentGateOpen && (
+      {agentOpen && (
         <AgentBridgeModal
           apiBase={apiBase}
           projectId={projectId}
+          pageUrl={currentUrl}
+          widgetSession={widgetLogin.session}
+          loginBusy={widgetLogin.busy}
+          loginError={widgetLogin.error}
+          onLogin={widgetLogin.login}
           onClose={() => setAgentOpen(false)}
-          onBeforeCopy={ensureAgentAccess}
-        />
-      )}
-      {agentGateOpen && (
-        <AgentAuthGate
-          readyCount={readyForAgentCount}
-          signUpUrl={signUpUrl}
-          loginUrl={loginUrl}
-          onClose={() => setAgentGateOpen(false)}
+          onFeedbackChanged={() => {
+            // Agent can only reach this callback after the widget session has
+            // passed server-side eligibility. Never fall back to the anonymous
+            // project feed while reconciling private lifecycle changes.
+            const context = feedbackContextGeneration.current
+            void widgetLogin.comments!.list(currentUrl).then((fresh) => {
+              if (context === feedbackContextGeneration.current) setComments(fresh.map(normalizeCommentAnchor))
+            }).catch(() => {})
+          }}
         />
       )}
 
@@ -2461,6 +2620,12 @@ function FeedbackWidgetInner({
           onSubmit={handleNameSubmit}
           onCancel={handleNameCancel}
           existingName={authorNameRef.current}
+          loginRequired={privateProject}
+          onLogin={conversation ? undefined : () => { resumeAfterLogin.current = true; void widgetLogin.login() }}
+          onLogout={widgetLogin.logout}
+          signedIn={Boolean(widgetLogin.session)}
+          busy={widgetLogin.busy}
+          error={widgetLogin.error}
         />
       )}
     </div>

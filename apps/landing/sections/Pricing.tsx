@@ -1,124 +1,103 @@
-import { PillButton } from '../components/PillButton'
-import { activateCRRT } from '../lib/crrt'
-import { useReveal } from '../lib/useReveal'
+import { useEffect, useRef, useState } from 'react'
+import { Check, CheckCheck } from 'lucide-react'
+import { Button } from '../../../src/design-system/components/button'
+import { SegmentedControl } from '../../../src/design-system/components/segmented-control'
+import { cloudPlanStartUrl, startCloudCheckout, type BillingCycle, type CloudPlanKey } from '../lib/billing'
+import './pricing.css'
 
-/**
- * Pricing — a single Free card. Removes the silent "how much?" objection
- * before the visitor hits the install. When paid tiers exist, add columns
- * here; the dark-soft card surface scales horizontally.
- */
-export function Pricing() {
-  const reveal = useReveal<HTMLDivElement>()
+const plans = [
+  {
+    key: 'community', name: 'Self-hosted', monthly: 0, yearly: 0,
+    description: 'Your infrastructure. Your data.',
+    features: ['Unlimited projects and users', 'Unlimited comments and audits', 'Your infrastructure and data'],
+  },
+  {
+    key: 'pro', name: 'Pro', monthly: 18, yearly: 192, recommended: true,
+    description: 'For teams turning feedback into fixes.',
+    features: ['Private projects · 10 internal collaborators', 'Storybook review and component context', 'MCP connection and agent handoff', 'GitHub, Linear, and Jira integrations', 'Record agent handoff · private preview', '2,000 comments · 5 Product Audits / month', 'Unlimited guests'],
+  },
+  {
+    key: 'studio', name: 'Studio', monthly: 54, yearly: 492, includes: 'Pro',
+    description: 'For agencies managing multiple client projects.',
+    features: ['50 projects · 25 internal collaborators', '10,000 comments / month', '30 Product Audits / month', 'Unlimited guests'],
+  },
+] as const
+
+export function Pricing({ authenticated = false, accessToken, apiBase = '/api' }: { authenticated?: boolean; accessToken?: string; apiBase?: string }) {
+  const [cycle, setCycle] = useState<BillingCycle>('monthly')
+  const [busyPlan, setBusyPlan] = useState<CloudPlanKey | null>(null)
+  const [error, setError] = useState('')
+  const checkoutRef = useRef(false)
+  const lifetime = useRef(0)
+
+  useEffect(() => {
+    lifetime.current += 1
+    checkoutRef.current = false
+    setBusyPlan(null)
+    setError('')
+    return () => { lifetime.current += 1 }
+  }, [authenticated, accessToken, apiBase])
+
+  async function checkout(plan: CloudPlanKey, token: string) {
+    if (checkoutRef.current) return
+    const request = lifetime.current
+    checkoutRef.current = true
+    setBusyPlan(plan)
+    setError('')
+    try {
+      const destination = await startCloudCheckout(apiBase, token, plan, cycle)
+      if (request !== lifetime.current) return
+      window.location.assign(destination)
+    } catch (reason) {
+      if (request !== lifetime.current) return
+      setError(reason instanceof Error ? reason.message : 'Cloud checkout is temporarily unavailable')
+      setBusyPlan(null)
+      checkoutRef.current = false
+    }
+  }
+
+  const annual = cycle === 'yearly'
   return (
-    <section
-      style={{
-        background: 'var(--crrt-bg-deep)',
-        padding: '120px 32px',
-        borderTop: '1px solid var(--crrt-rule-dark)',
-      }}
-    >
-      <div ref={reveal.ref} className={`mx-auto ${reveal.className}`} style={{ maxWidth: 1120 }}>
-        {/* Eyebrow */}
-        <div className="flex items-center gap-3" style={{ marginBottom: 24 }}>
-          <span className="section-marker">/ 06 pricing</span>
-          <span style={{ width: 40, height: 1, background: 'var(--crrt-rule-dark)' }} />
-          <span className="phosphor-eyebrow">no card. no signup.</span>
-        </div>
-
-        {/* Heading */}
-        <h2
-          style={{
-            fontFamily: 'var(--crrt-font-mono)',
-            fontWeight: 700,
-            fontSize: 'var(--crrt-text-h2)',
-            lineHeight: 'var(--crrt-leading-h2)',
-            letterSpacing: 'var(--crrt-tracking-h2)',
-            color: 'var(--crrt-white)',
-            margin: '0 0 56px',
-            maxWidth: 720,
-          }}
-        >
-          Free while it's<br />
-          <span style={{ color: 'var(--crrt-carrot)', fontStyle: 'italic' }}>growing.</span>
-        </h2>
-
-        {/* Single pricing card */}
-        <div style={{ display: 'flex', justifyContent: 'flex-start' }}>
-          <article
-            className="hover-lift"
-            style={{
-              background: 'var(--crrt-bg-deep-soft)',
-              border: '1px solid var(--crrt-rule-dark)',
-              borderRadius: 'var(--crrt-radius-2xl)',
-              padding: '40px 36px',
-              maxWidth: 420,
-              width: '100%',
-              display: 'flex',
-              flexDirection: 'column',
-              gap: 24,
-            }}
-          >
-            <div style={{ display: 'flex', alignItems: 'baseline', gap: 12 }}>
-              <span
-                style={{
-                  fontFamily: 'var(--crrt-font-mono)',
-                  fontSize: 48,
-                  fontWeight: 700,
-                  color: 'var(--crrt-white)',
-                  letterSpacing: '-0.02em',
-                  lineHeight: 1,
-                }}
-              >
-                $0
-              </span>
-              <span
-                style={{
-                  fontFamily: 'var(--crrt-font-crt)',
-                  fontSize: 14,
-                  color: 'var(--crrt-ink-faint)',
-                  letterSpacing: '0.08em',
-                  textTransform: 'uppercase',
-                }}
-              >
-                forever, while in beta
-              </span>
-            </div>
-
-            <ul
-              style={{
-                margin: 0,
-                padding: 0,
-                listStyle: 'none',
-                display: 'flex',
-                flexDirection: 'column',
-                gap: 10,
-                fontFamily: 'var(--crrt-font-sans)',
-                fontSize: 15,
-                lineHeight: 1.55,
-                color: 'var(--crrt-ink-faint)',
-              }}
-            >
-              {[
-                'Unlimited comments on any URL',
-                'Drop-in widget, no auth required',
-                'Approved pins → prompts for Claude / Codex',
-                'Self-hosted backend if you want it',
-              ].map((line) => (
-                <li key={line} style={{ display: 'flex', alignItems: 'flex-start', gap: 10 }}>
-                  <span style={{ color: 'var(--crrt-carrot)', flexShrink: 0 }}>✓</span>
-                  <span>{line}</span>
-                </li>
-              ))}
-            </ul>
-
-            <div style={{ marginTop: 8 }}>
-              <PillButton variant="carrot" size="lg" onClick={activateCRRT}>
-                Drop a CRRT →
-              </PillButton>
-            </div>
-          </article>
-        </div>
+    <section id="pricing" className="landing-section landing-pricing">
+      <header className="plan-intro">
+        <h2>Choose how CRRT runs.</h2>
+        <p>Self-host CRRT for free, or choose Cloud when you want it managed and ready for your team. Cloud plans start with a 14-day trial.</p>
+        <SegmentedControl label="Billing cycle" value={cycle} onChange={setCycle} options={[{ value: 'monthly', label: 'Monthly' }, { value: 'yearly', label: 'Yearly', note: 'Save with yearly' }]} />
+      </header>
+      <div className="plan-grid">
+        {plans.map((plan) => {
+          const community = plan.key === 'community'
+          const recommended = 'recommended' in plan
+          const price = annual ? plan.yearly / 12 : plan.monthly
+          return (
+            <article key={plan.key} className={`plan${recommended ? ' is-recommended' : ''}`}>
+              {recommended ? <p className="plan-flag">Recommended</p> : null}
+              <h3>{plan.name}</h3>
+              <p className="plan-description">{plan.description}</p>
+              <div className="plan-price">
+                <strong><sup>$</sup>{price}</strong>
+                <span>{community ? <>Free forever<small>Runs on your infrastructure</small></> : <>Per month<small>{annual ? `Billed yearly at $${plan.yearly}` : 'Billed monthly'}</small></>}</span>
+              </div>
+              {community ? (
+                <a className="ds-button ds-button-secondary ds-button-md plan-button" href="/docs/self-host">Read self-host guide</a>
+              ) : authenticated && accessToken ? (
+                <Button tone={recommended ? 'primary' : 'secondary'} className="plan-button" disabled={busyPlan !== null} onClick={() => { void checkout(plan.key, accessToken) }}>
+                  {busyPlan === plan.key ? 'Opening secure checkout…' : 'Start 14-day trial'}
+                </Button>
+              ) : (
+                <a className={`ds-button ${recommended ? 'ds-button-primary' : 'ds-button-secondary'} ds-button-md plan-button`} href={cloudPlanStartUrl(apiBase, plan.key, cycle)}>Start 14-day trial</a>
+              )}
+              <small className="plan-fine-print">{community ? 'Free forever. Your infrastructure.' : 'Card required · cancel anytime'}</small>
+              <ul className="plan-features">
+                {'includes' in plan ? <li className="plan-includes"><CheckCheck size={18} aria-hidden="true" />Everything in {plan.includes}</li> : null}
+                {plan.features.map((feature) => <li key={feature}><Check size={16} aria-hidden="true" />{feature}</li>)}
+              </ul>
+              {!community && <small className="plan-fine-print plan-record-note">Record preview: capture & transcription free; agent access requires sign-in.</small>}
+            </article>
+          )
+        })}
       </div>
+      {error ? <p className="plan-error" role="alert" aria-live="polite">{error} <button type="button" onClick={() => setError('')}>Dismiss</button></p> : null}
     </section>
   )
 }

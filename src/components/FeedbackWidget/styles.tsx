@@ -45,6 +45,9 @@ export function FeedbackWidgetStyles() {
           --fw-contrast-14: rgba(255, 255, 255, 0.14);
           --fw-contrast-15: rgba(255, 255, 255, 0.15);
           --fw-contrast-18: rgba(255, 255, 255, 0.18);
+          --crrt-selector-motion-duration: 250ms;
+          --crrt-selector-motion-easing: cubic-bezier(.22, 1.18, .36, 1);
+          --crrt-selector-opacity-duration: 120ms;
         }
         [data-fw-crrt][data-crrt-theme='light'] {
           color-scheme: light;
@@ -180,6 +183,21 @@ export function FeedbackWidgetStyles() {
           0% { opacity: 0; transform: translateX(-50%) translateY(10px); }
           100% { opacity: 1; transform: translateX(-50%) translateY(0); }
         }
+        [data-fw-crrt] .fw-touch-selection-exit {
+          display: none;
+        }
+        @media (any-pointer: coarse) {
+          [data-fw-crrt] .fw-touch-selection-exit {
+            display: inline-flex;
+            bottom: calc(24px + env(safe-area-inset-bottom, 0px));
+          }
+          [data-fw-crrt] .fw-touch-selection-exit,
+          [data-fw-crrt] .fw-selecting-instruction-action {
+            min-width: 44px;
+            min-height: 44px;
+            flex-shrink: 0;
+          }
+        }
         .fw-rec-dot {
           animation: fw-rec-pulse 1.5s ease-in-out infinite;
         }
@@ -263,6 +281,9 @@ export function FeedbackWidgetStyles() {
           [data-fw-crrt] * {
             animation-duration: 0.01ms !important;
             transition-duration: 0.01ms !important;
+          }
+          [data-fw-crrt] .fw-selector-frame {
+            transition: none !important;
           }
           .fw-rec-dot { animation: none !important; }
         }
