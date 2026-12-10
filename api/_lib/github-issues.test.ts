@@ -110,6 +110,17 @@ describe('GitHub issue formatting', () => {
     expect(body).not.toContain('Suffix:')
   })
 
+  it('keeps element selectors clean and leaves the text-range section out of a point issue', () => {
+    const body = formatGithubIssueBody({
+      ...comment,
+      targetType: 'element_point',
+      anchor: { elementX: .25, elementY: .75, selectedText: 'unexpected legacy field' },
+    }, content, '<!-- marker -->')
+    expect(body).toContain('Selector: `#hero`')
+    expect(body).toContain('Target type: element_point')
+    expect(body).not.toContain('Selected text:')
+  })
+
   it('sanitizes embedded markers in an editable draft and appends the signed marker once', () => {
     const body = formatEditableGithubIssueBody('Custom body\n\n<!-- crrt-comment:copied:bad -->', '<!-- signed -->')
     expect(body).toBe('Custom body\n\n<!-- signed -->')
@@ -383,4 +394,14 @@ describe('GitHub issue requests', () => {
       })).rejects.toThrow('github_issue_result_indeterminate')
     }
   })
+})
+
+it('cancels outbound issue creation when its dispatch coordination is lost',async()=>{
+ const controller=new AbortController()
+ fetchMock.mockResolvedValueOnce(new Response(JSON.stringify({number:7,html_url:'https://github.com/a/b/issues/7',created_at:'now'}),{status:201}))
+ await createGithubIssue({accessToken:'t',owner:'a',repo:'b',title:'Title',body:'Body',signal:controller.signal})
+ expect(fetchMock.mock.calls[0][1].signal.aborted).toBe(false)
+ controller.abort();fetchMock.mockClear()
+ await expect(createGithubIssue({accessToken:'t',owner:'a',repo:'b',title:'Title',body:'Body',signal:controller.signal})).rejects.toThrow()
+ expect(fetchMock).not.toHaveBeenCalled()
 })

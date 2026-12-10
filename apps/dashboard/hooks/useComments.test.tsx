@@ -9,7 +9,7 @@ vi.mock('../lib/mocks', () => ({
 vi.mock('../api', () => ({ listComments: vi.fn() }))
 
 import { listComments, type CommentRecord } from '../api'
-import { useComments } from './useComments'
+import { SCREENSHOT_REFRESH_MS, useComments } from './useComments'
 
 function deferred<T>() {
   let resolve!: (value: T) => void
@@ -132,4 +132,86 @@ describe('useComments refresh ordering', () => {
     await act(async () => { await pending.promise.catch(() => undefined) })
     expect(second.result.current.error).toBeNull()
   })
+})
+
+it('clears previously loaded private comments when focus revalidation denies access', async () => {
+  vi.mocked(listComments).mockResolvedValueOnce([comment('private')]).mockRejectedValueOnce(Object.assign(new Error('Forbidden'),{status:403}))
+  const {result}=renderHook(()=>useComments('/api','token','project'))
+  await waitFor(()=>expect(result.current.comments).toHaveLength(1))
+  await act(async()=>window.dispatchEvent(new Event('focus')))
+  await waitFor(()=>expect(result.current.comments).toEqual([]))
+  expect(result.current.commentsProjectId).toBeNull()
+  expect(result.current.error).toBe('Forbidden')
+})
+
+it('revalidates on visible tabs, ignores hidden transitions, and removes listeners on unmount', async () => {
+  vi.mocked(listComments).mockResolvedValue([comment('private')])
+  const {result,unmount}=renderHook(()=>useComments('/api','token','project'))
+  await waitFor(()=>expect(result.current.comments).toHaveLength(1))
+  const before=vi.mocked(listComments).mock.calls.length
+  const visibility=vi.spyOn(document,'visibilityState','get').mockReturnValue('hidden')
+  await act(async()=>document.dispatchEvent(new Event('visibilitychange')))
+  expect(listComments).toHaveBeenCalledTimes(before)
+  visibility.mockReturnValue('visible')
+  vi.mocked(listComments).mockRejectedValueOnce(Object.assign(new Error('Expired'),{status:401}))
+  await act(async()=>document.dispatchEvent(new Event('visibilitychange')))
+  expect(result.current.comments).toEqual([])
+  expect(result.current.error).toBe('Expired')
+  const after=vi.mocked(listComments).mock.calls.length
+  unmount()
+  window.dispatchEvent(new Event('focus'))
+  document.dispatchEvent(new Event('visibilitychange'))
+  expect(listComments).toHaveBeenCalledTimes(after)
+  visibility.mockRestore()
+})
+
+it.each(['success', 'failure'])('discards a reconciliation %s invalidated during its request', async (outcome) => {
+ const pending = deferred<CommentRecord[]>()
+ vi.mocked(listComments).mockResolvedValueOnce([comment('current')]).mockReturnValueOnce(pending.promise)
+ const { result } = renderHook(() => useComments('/api', 'token', 'project'))
+ await waitFor(() => expect(result.current.comments[0]?.body).toBe('current'))
+ let canApply = true
+ let refresh!: Promise<void>
+ act(() => { refresh = result.current.refresh(() => canApply) })
+ canApply = false
+ if (outcome === 'success') pending.resolve([comment('stale')])
+ else pending.reject(Object.assign(new Error('stale denial'), {status:403}))
+ await act(async () => refresh)
+ expect(result.current.comments[0]?.body).toBe('current')
+ expect(result.current.error).toBeNull()
+ expect(result.current.loading).toBe(false)
+})
+
+it('renews signed screenshot links while the project stays open and visible', async () => {
+  vi.useFakeTimers()
+  try {
+    vi.mocked(listComments).mockResolvedValue([comment('fresh')])
+    const view = renderHook(({ project }) => useComments('/api', 'token', project), { initialProps: { project: 'project' as string | null } })
+    await act(async () => {})
+    expect(listComments).toHaveBeenCalledTimes(1)
+    await act(async () => { await vi.advanceTimersByTimeAsync(SCREENSHOT_REFRESH_MS) })
+    expect(listComments).toHaveBeenCalledTimes(2)
+    expect(view.result.current.loading).toBe(false)
+    const visibility = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden')
+    await act(async () => { await vi.advanceTimersByTimeAsync(SCREENSHOT_REFRESH_MS) })
+    expect(listComments).toHaveBeenCalledTimes(2)
+    visibility.mockRestore()
+    view.rerender({ project: null })
+    await act(async () => { await vi.advanceTimersByTimeAsync(SCREENSHOT_REFRESH_MS) })
+    expect(listComments).toHaveBeenCalledTimes(2)
+    view.unmount()
+  } finally { vi.useRealTimers() }
+})
+
+it('refreshes in the background without showing the loading state', async () => {
+  vi.mocked(listComments).mockResolvedValue([comment('first')])
+  const { result } = renderHook(() => useComments('/api', 'token', 'project'))
+  await waitFor(() => expect(result.current.loading).toBe(false))
+  let finish!: (value: CommentRecord[]) => void
+  vi.mocked(listComments).mockReturnValueOnce(new Promise(resolve => { finish = resolve }))
+  let pending!: Promise<void>
+  act(() => { pending = result.current.refreshInBackground() })
+  expect(result.current.loading).toBe(false)
+  await act(async () => { finish([comment('renewed')]); await pending })
+  expect(result.current.comments[0]?.body).toBe('renewed')
 })

@@ -1,25 +1,33 @@
+import posthog from '../../posthog'
 import { type ReactNode, useEffect, useRef, useState } from 'react'
-import { getExternalWorkDraft, retryExternalWorkSync, sendExternalWork, type ExternalWorkDraft, type ExternalWorkProvider, type ExternalWorkRecord } from '../api'
-import { cn } from '../lib/utils'
-import { getDisplayStatus } from '../lib/comment'
+import { useKeyboardShortcuts } from '../../../src/lib/useKeyboardShortcuts'
+import { getExternalWorkDraft, retryExternalWorkSync, resolvePendingExternalWork, sendExternalWork, type ExternalWorkDraft, type ExternalWorkProvider, type ExternalWorkRecord } from '../api'
 import { timeAgo, truncateUrl } from '../lib/format'
 import { asset } from '../lib/routes'
-import { DISPLAY_STATUS_LABELS, type Comment } from '../lib/types'
+import type { Comment } from '../lib/types'
 import {
   BotIcon,
   ChevronLeftIcon,
   ChevronRightIcon,
-  CursorIcon,
   DoneIcon,
   ExternalLinkIcon,
   ImageOffIcon,
-  SelectorIcon,
   XIcon,
 } from './icons'
-import { ActionBtn, Kbd } from './primitives'
+import { ActionBtn, Kbd, StatusBadge } from './primitives'
 import { ProjectEmptyState } from './ProjectEmptyState'
+import { EmptyState, Initials, PinnedPreview } from '@crrt/ui/crrt'
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuGroup,
+  DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from '@crrt/ui/components/dropdown-menu'
+import { Ellipsis, MousePointer2 } from 'lucide-react'
 import { ExternalWorkDialog } from './ExternalWorkDialog'
-import { ExternalWorkProviderDialog } from './ExternalWorkProviderDialog'
 
 const providerLabel = (provider: ExternalWorkProvider) =>
   provider === 'github' ? 'GitHub' : provider === 'linear' ? 'Linear' : 'Jira'
@@ -84,6 +92,17 @@ function preferRememberedWork(server: ExternalWorkRecord, remembered: ExternalWo
   return remembered.lifecycleStatus !== 'active' || server.lifecycleStatus === 'active'
 }
 
+/** Only http(s) page URLs become links; anything else stays plain text. */
+function pageHref(pageUrl: string | undefined | null) {
+  if (!pageUrl) return undefined
+  try {
+    const url = new URL(pageUrl)
+    return url.protocol === 'https:' || url.protocol === 'http:' ? url.toString() : undefined
+  } catch {
+    return undefined
+  }
+}
+
 function syncRemediation(work: ExternalWorkRecord) {
   const provider = providerLabel(work.provider)
   if (work.syncAction === 'reconnect') return `Reconnect ${provider} in Project Settings, then retry.`
@@ -91,6 +110,40 @@ function syncRemediation(work: ExternalWorkRecord) {
   if (work.syncAction === 'check_issue') return `Check that the ${provider} issue still exists and matches this project.`
   if (work.syncAction === 'configure_workflow') return `Configure a usable rejected or canceled workflow state in ${provider}, then retry.`
   return `Resolve the ${provider} issue configuration, then retry.`
+}
+
+// Signed screenshot links expire after a few minutes; never leave an empty frame behind.
+export function CommentScreenshot({ url, pageUrl, onRetry }: { url: string; pageUrl?: string | null; onRetry?: () => void | Promise<void> }) {
+  const [failedUrl, setFailedUrl] = useState<string | null>(null)
+  if (failedUrl === url) {
+    return (
+      <div className="flex items-center gap-3 px-5 py-8" role="status">
+        <span className="flex size-8 items-center justify-center rounded-lg bg-surface-2 ring-1 ring-inset ring-border">
+          <ImageOffIcon size={16} className="text-text-subtle" />
+        </span>
+        <div className="flex-1">
+          <p className="text-xs font-medium text-text-strong">Screenshot didn’t load</p>
+          <p className="text-[11px] text-text-subtle">The secure link may have expired or the connection dropped.</p>
+        </div>
+        {onRetry && (
+          <button type="button" onClick={() => { void onRetry() }} className="text-xs font-medium text-text-strong underline underline-offset-2">
+            Reload screenshot
+          </button>
+        )}
+      </div>
+    )
+  }
+  return (
+    <a href={url} target="_blank" rel="noopener noreferrer" className="flex justify-center bg-surface-1">
+      <img
+        src={url}
+        alt={pageUrl ? `Screenshot of ${pageUrl}` : 'Feedback screenshot'}
+        className="max-w-full max-h-[520px] w-auto h-auto object-contain"
+        draggable={false}
+        onError={() => setFailedUrl(url)}
+      />
+    </a>
+  )
 }
 
 interface CommentDetailProps {
@@ -110,8 +163,14 @@ interface CommentDetailProps {
   accessToken: string
   personal?: false
   readOnly?: boolean
+  /** Opens Settings at the Storybook source; omitted for people who can't manage it. */
+  onConnectStorybook?: () => void
+  /** Marks the empty project's Storybook step as done. */
+  storybookConnected?: boolean
   bodyEditor?: ReactNode
   personalActions?: ReactNode
+  /** Fetches fresh signed screenshot links after one fails to load. */
+  onScreenshotRetry?: () => void | Promise<void>
 }
 
 type PersonalDetailProps = Omit<CommentDetailProps, 'personal' | 'toggleReview' | 'handleToggleDone'> & { personal: true; toggleReview?: never; handleToggleDone?: never }
@@ -129,20 +188,23 @@ export function CommentDetail({
   toggleReview,
   handleToggleDone,
   onVisibilityChange,
+  onScreenshotRetry,
   apiBase,
   accessToken,
   personal = false,
   readOnly = false,
+  onConnectStorybook,
+  storybookConnected,
   bodyEditor,
   personalActions,
 }: CommentDetailProps | PersonalDetailProps) {
+  const [shortcutsEnabled] = useKeyboardShortcuts('dashboard')
   const [issueBusy, setIssueBusy] = useState(false)
   const [issueError, setIssueError] = useState<string | null>(null)
   const [syncBusy, setSyncBusy] = useState(false)
   const [createdExternalWork, setCreatedExternalWork] = useState<Record<string, ExternalWorkRecord[]>>({})
+  const [pendingRecovery, setPendingRecovery] = useState(false)
   const [externalWorkDraft, setExternalWorkDraft] = useState<ExternalWorkDraft | null>(null)
-  const [providerPickerOpen, setProviderPickerOpen] = useState(false)
-  const [selectorOpen, setSelectorOpen] = useState(false)
   const issueRequests = useRef(new Map<string, symbol>())
   const syncRequests = useRef(new Set<string>())
   const selectedId = selectedComment?.id ?? null
@@ -191,8 +253,6 @@ export function CommentDetail({
     setIssueError(null)
     setSyncBusy(selectedId !== null && syncRequests.current.has(selectedId))
     setExternalWorkDraft(null)
-    setProviderPickerOpen(false)
-    setSelectorOpen(false)
   }, [selectedId])
 
   const selectorContext = selectedComment?.targetType === 'text_range' && selectedComment.anchor
@@ -230,6 +290,8 @@ export function CommentDetail({
     }
   }
 
+  useEffect(() => { setPendingRecovery(false) }, [selectedId])
+
   const handleExternalWorkSubmit = async (draft: { title: string; body: string }) => {
     if (!selectedComment || issueBusy || issueRequests.current.has(selectedComment.id)) return
     const commentId = selectedComment.id
@@ -247,14 +309,34 @@ export function CommentDetail({
       const remembered = externalWorkRecord(provider, result)
       if (!remembered) throw new Error('missing_external_work_identity')
       rememberExternalWork(commentId, remembered)
+      posthog.capture('external_work_created', { provider })
       setExternalWorkDraft(null)
       if (provider !== 'github') openExternalWork(remembered)
-    } catch {
+    } catch (error) {
       if (selectedIdRef.current === commentId) {
-        setIssueError('Could not create the external issue. Try again.')
+        const pending = error instanceof Error && error.message.includes('recovery_pending')
+        setPendingRecovery(pending)
+        setIssueError(pending ? 'The previous export needs to be resolved before retrying.' : 'Could not create the external issue. Try again.')
       }
     } finally {
       issueRequests.current.delete(commentId)
+      if (selectedIdRef.current === commentId) setIssueBusy(false)
+    }
+  }
+
+  const handleResolveExternalWork = async () => {
+    const commentId = selectedComment!.id
+    setIssueBusy(true)
+    try {
+      await resolvePendingExternalWork(apiBase, accessToken, commentId, externalWorkDraft!.provider)
+      if (selectedIdRef.current === commentId) {
+        setPendingRecovery(false)
+        setExternalWorkDraft(null)
+        setIssueError('Pending export resolved. Check for an existing issue before sending again.')
+      }
+    } catch {
+      if (selectedIdRef.current === commentId) setIssueError('Only project admins can resolve an export after its sender confirms it stopped. If it crashed, contact an operator to confirm termination.')
+    } finally {
       if (selectedIdRef.current === commentId) setIssueBusy(false)
     }
   }
@@ -279,255 +361,194 @@ export function CommentDetail({
   }
 
   return (
-    <div className="flex-1 min-w-0 flex flex-col overflow-hidden bg-background">
+    <div className="dashboard-comment-detail flex-1 min-w-0 flex flex-col overflow-hidden bg-surface-0">
       {selectedComment ? (
         <>
-          <div className="flex items-center justify-between px-6 h-[44px] shrink-0 border-b border-border bg-card">
-            <div className="flex min-w-0 items-center gap-2 text-xs text-muted-foreground">
-              <span className="font-mono font-medium">#{selectedComment.id}</span>
-              {selectedComment.pageUrl ? (
-                <>
-                  <span>·</span>
-                  <span className="font-mono truncate" title={selectedComment.pageUrl}>{truncateUrl(selectedComment.pageUrl)}</span>
-                </>
-              ) : null}
-              {!personal && <span>·</span>}
-              {!personal && (() => {
-                const ds = getDisplayStatus(selectedComment)
-                return (
-                  <span className={cn(
-                    'font-semibold',
-                    ds === 'ready' && 'text-status-accepted',
-                    ds === 'ready_for_testing' && 'text-status-ready-for-testing',
-                    ds === 'rejected' && 'text-status-rejected',
-                    ds === 'done' && 'text-status-done',
-                    ds === 'open' && 'text-muted-foreground',
-                  )}>
-                    {DISPLAY_STATUS_LABELS[ds]}
-                  </span>
-                )
-              })()}
-            </div>
-          </div>
-
-          <div className="flex-1 overflow-y-auto">
-            <div key={selectedComment.id} className="max-w-2xl mx-auto px-4 sm:px-8 py-8 detail-enter">
-              {selectedComment.screenshotUrl ? (
-                <div className="rounded-xl border border-border overflow-hidden mb-6 bg-muted/40 flex items-center justify-center">
-                  <a
-                    href={selectedComment.screenshotUrl}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="block"
-                  >
-                    <img
-                      src={selectedComment.screenshotUrl}
-                      alt={selectedComment.pageUrl
-                        ? `Screenshot of ${selectedComment.pageUrl}`
-                        : 'Feedback screenshot'}
-                      className="max-w-full max-h-[520px] w-auto h-auto object-contain"
-                      draggable={false}
-                    />
-                  </a>
-                </div>
-              ) : (
-                <div className="rounded-xl border border-border bg-card p-5 mb-6">
-                  <div className="flex items-center gap-3 mb-3">
-                    <div className="w-8 h-8 rounded-lg bg-muted flex items-center justify-center">
-                      <ImageOffIcon size={16} className="text-muted-foreground" />
-                    </div>
-                    <div>
-                      <p className="text-xs font-semibold text-foreground">No screenshot captured</p>
-                      {Number.isFinite(selectedComment.x) && Number.isFinite(selectedComment.y) && (
-                        <p className="text-[11px] text-muted-foreground">
-                          Pin placed at ({selectedComment.x}, {selectedComment.y})
-                        </p>
-                      )}
-                    </div>
-                  </div>
-                </div>
-              )}
-
-              <div className="flex items-start gap-3 mb-8">
-                <div
-                  className="w-8 h-8 rounded-full shrink-0 flex items-center justify-center text-xs font-bold text-white"
-                  style={{ background: selectedComment.authorColor }}
-                >
-                  {selectedComment.authorInitial}
-                </div>
-                <div className="min-w-0 flex-1">
-                  <div className="flex items-center gap-2 mb-1">
-                    <span className="text-sm font-semibold text-foreground">{selectedComment.author}</span>
-                    <span className="text-xs text-muted-foreground">{timeAgo(selectedComment.createdAt)}</span>
-                  </div>
-                  {bodyEditor ?? <p className="text-[15px] leading-relaxed text-foreground whitespace-pre-wrap break-words">
-                    {selectedComment.body}
-                  </p>}
-                  {personal && <p className="mt-2 text-xs text-muted-foreground">Pin {selectedComment.x}%, {selectedComment.y}%</p>}
-                  {selectedComment.targetType === 'text_range' && selectedComment.anchor ? (
-                    <div className="mt-3">
-                      <p className="text-[13px] leading-relaxed border-l-2 border-primary bg-muted/60 px-3 py-2 rounded-md">
-                        <span className="text-muted-foreground">{selectedComment.anchor.prefix}</span>
-                        <span className="text-foreground font-medium">{selectedComment.anchor.selectedText}</span>
-                        <span className="text-muted-foreground">{selectedComment.anchor.suffix}</span>
-                      </p>
-                    </div>
-                  ) : null}
-                  {selectorContext && (
-                    <div className="mt-3">
-                      <button
-                        type="button"
-                        aria-expanded={selectorOpen}
-                        onClick={() => setSelectorOpen((open) => !open)}
-                        className="inline-flex items-center gap-1.5 text-xs font-medium text-muted-foreground hover:text-foreground transition-colors"
-                      >
-                        <SelectorIcon size={12} />
-                        {selectorOpen ? 'Hide selector' : 'Show selector'}
-                      </button>
-                      {selectorOpen && (
-                        <div className="mt-2 px-3 py-2 rounded-md bg-muted/60 border border-border text-xs font-mono text-muted-foreground break-all">
-                          <code>{selectorContext}</code>
-                          {selectedComment.targetType === 'text_range' && selectedComment.anchor && (
-                            <span> · chars {selectedComment.anchor.startOffset}–{selectedComment.anchor.endOffset}</span>
-                          )}
-                        </div>
-                      )}
-                    </div>
-                  )}
-                </div>
+          <header className="flex shrink-0 flex-wrap items-start gap-3 border-b border-border px-6 py-4">
+            <div className="flex min-w-0 flex-[1_1_16rem] flex-col gap-1">
+              <div className="flex min-w-0 items-center gap-2">
+                <h2 className="truncate text-lg font-semibold tracking-[-0.02em] text-text-strong" title={selectedComment.id}>
+                  Comment #{selectedIdx >= 0 ? selectedIdx + 1 : selectedComment.id}
+                </h2>
+                {!personal && <StatusBadge comment={selectedComment} />}
+                {!personal && selectedComment.visibility === 'internal' && (
+                  <span className="text-xs font-medium text-text-subtle">Internal</span>
+                )}
               </div>
+              <p className="truncate font-mono text-xs text-text-subtle" title={selectedComment.pageUrl ?? undefined}>
+                {[selectedComment.pageUrl ? truncateUrl(selectedComment.pageUrl) : null, selectorContext, timeAgo(selectedComment.createdAt)].filter(Boolean).join(' · ')}
+              </p>
             </div>
-          </div>
-
-          <div className="shrink-0 border-t border-border bg-card px-6 py-3">
-            <div className="flex flex-wrap items-center gap-2 max-w-2xl mx-auto">
-              {personalActions}
-              {!personal && (
-                readOnly ? (
-                  <span className="inline-flex h-8 items-center rounded-full border border-border px-3 text-[11px] font-semibold text-muted-foreground">
-                    Shared with project
-                  </span>
-                ) : (
-                  <label className="inline-flex h-8 items-center gap-2 rounded-full border border-border px-3 text-[11px] font-semibold text-muted-foreground">
-                    Audience
-                    <select
-                      aria-label="Feedback audience"
-                      value={selectedComment.visibility ?? 'shared'}
-                      onChange={(event) => onVisibilityChange?.(selectedComment.id, event.target.value as 'shared' | 'internal')}
-                      className="bg-transparent text-foreground outline-none"
-                    >
-                      <option value="shared">Shared</option>
-                      <option value="internal">Internal</option>
-                    </select>
-                  </label>
-                )
-              )}
-              {!personal && !readOnly && <><ActionBtn
-                active={selectedComment.reviewStatus === 'accepted' && selectedComment.implementationStatus !== 'done'}
-                variant="accept"
-                onClick={() => toggleReview!(selectedComment, 'accepted')}
-                shortcut="A"
-              >
-                <BotIcon size={14} /> Ready for Agent
-              </ActionBtn>
-              <ActionBtn
-                active={selectedComment.implementationStatus === 'done'}
-                variant="done"
-                onClick={() => handleToggleDone!(selectedComment.id)}
-                shortcut="M"
-              >
-                <DoneIcon size={14} /> {selectedComment.implementationStatus === 'done' ? 'Done' : 'Mark Done'}
-              </ActionBtn>
+            {!personal && readOnly && (
+              <span className="inline-flex h-8 items-center rounded-lg px-3 text-xs font-medium text-text-subtle ring-1 ring-inset ring-border">
+                Shared with project
+              </span>
+            )}
+            {!personal && !readOnly && <div className="flex items-center gap-1">
               <ActionBtn
                 active={selectedComment.reviewStatus === 'rejected'}
+                ghost
                 variant="reject"
                 onClick={() => toggleReview!(selectedComment, 'rejected')}
                 shortcut="D"
               >
                 <XIcon size={14} /> Reject
               </ActionBtn>
-
-              <div className="w-px h-5 bg-border mx-1" />
-              </>}
-
-              {selectedComment.pageUrl && (
-                <ActionBtn variant="neutral" onClick={() => {
-                  window.open(selectedComment.pageUrl!, '_blank', 'noopener,noreferrer')
-                }}>
-                  <ExternalLinkIcon size={13} /> Open page
-                </ActionBtn>
-              )}
-
-              {linkedExternalWork.map((work) => (
-                <ActionBtn key={work.provider} variant="neutral" onClick={() => openExternalWork(work)}>
-                  <ExternalLinkIcon size={13} /> Open {providerLabel(work.provider)} {work.externalKey}{lifecycleLabel(work.lifecycleStatus)}
-                </ActionBtn>
-              ))}
-
-              {selectedComment.reviewStatus === 'rejected' && linkedExternalWork
-                .filter((work) => work.lifecycleStatus === 'blocked')
-                .map((work) => (
-                  <span key={`${work.provider}-remediation`} className="text-xs text-status-rejected">
-                    {syncRemediation(work)}
-                  </span>
-                ))}
-
-              {selectedComment.reviewStatus === 'rejected' && linkedExternalWork.some((work) => work.lifecycleStatus === 'failed') && (
-                <ActionBtn variant="neutral" disabled={syncBusy} onClick={() => { void retryExternalWork(selectedComment) }}>
-                  {syncBusy ? 'Retrying close…' : 'Retry closing'}
-                </ActionBtn>
-              )}
-
-              {selectedComment.reviewStatus === 'rejected' && linkedExternalWork.some((work) => work.lifecycleStatus === 'blocked') && (
-                <ActionBtn variant="neutral" disabled={syncBusy} onClick={() => { void retryExternalWork(selectedComment) }}>
-                  {syncBusy ? 'Retrying close…' : 'Retry after fixing'}
-                </ActionBtn>
-              )}
-
-              {!personal && !readOnly && <span
-                className="relative inline-flex group"
+              <ActionBtn
+                active={selectedComment.reviewStatus === 'accepted' && selectedComment.implementationStatus !== 'done'}
+                primary
+                variant="accept"
+                onClick={() => toggleReview!(selectedComment, 'accepted')}
+                shortcut="A"
               >
-                <ActionBtn
-                  variant="neutral"
-                  onClick={() => setProviderPickerOpen(true)}
-                  disabled={!selectedProject || selectedComment.reviewStatus === 'rejected' || issueBusy}
+                <BotIcon size={14} /> Send to Agent
+              </ActionBtn>
+              <DropdownMenu>
+                <DropdownMenuTrigger
+                  aria-label="More actions"
+                  className="inline-flex size-8 items-center justify-center rounded-lg text-text-subtle transition-colors hover:bg-surface-3 hover:text-text-strong data-popup-open:bg-surface-3 data-popup-open:text-text-strong"
                 >
-                  <ExternalLinkIcon size={13} />
-                  {issueBusy
-                    ? 'Preparing issue…'
-                    : selectedComment.reviewStatus === 'rejected'
-                      ? 'Reopen to send'
-                      : 'Send to…'}
-                </ActionBtn>
-              </span>}
+                  <Ellipsis size={16} />
+                </DropdownMenuTrigger>
+                <DropdownMenuContent align="end" className="w-56">
+                  <DropdownMenuItem onClick={() => handleToggleDone!(selectedComment.id)}>
+                    <DoneIcon size={14} /> {selectedComment.implementationStatus === 'done' ? 'Mark not done' : 'Mark Done'}
+                  </DropdownMenuItem>
+                  <DropdownMenuItem onClick={() => onVisibilityChange?.(selectedComment.id, selectedComment.visibility === 'internal' ? 'shared' : 'internal')}>
+                    {selectedComment.visibility === 'internal' ? 'Share with project' : 'Make internal'}
+                  </DropdownMenuItem>
+                  <DropdownMenuSeparator />
+                  <DropdownMenuGroup>
+                    <DropdownMenuLabel>
+                      {selectedComment.reviewStatus === 'rejected' ? 'Send to · reopen to send' : 'Send to'}
+                    </DropdownMenuLabel>
+                    {(['github', 'linear', 'jira'] as const).map(provider => (
+                      <DropdownMenuItem
+                        key={provider}
+                        aria-label={`Send to ${providerLabel(provider)}`}
+                        disabled={!selectedProject || selectedComment.reviewStatus === 'rejected' || issueBusy}
+                        onClick={() => { void prepareExternalWork(selectedComment, provider) }}
+                      >
+                        <ExternalLinkIcon size={13} /> {providerLabel(provider)}
+                      </DropdownMenuItem>
+                    ))}
+                  </DropdownMenuGroup>
+                </DropdownMenuContent>
+              </DropdownMenu>
+            </div>}
+          </header>
 
-              {issueError && !externalWorkDraft && (
-                <span role="alert" className="text-xs text-status-rejected">{issueError}</span>
+          <div className="dashboard-detail-scroll flex-1 min-h-0 overflow-y-auto">
+            <div key={selectedComment.id} className="dashboard-detail-content mx-auto flex max-w-3xl flex-col gap-6 px-6 py-6 detail-enter">
+              <article className="dashboard-comment-body flex items-start gap-3">
+                <Initials name={selectedComment.author} />
+                <div className="min-w-0 flex-1">
+                  <p className="mb-1 flex items-baseline gap-2">
+                    <span className="text-sm font-medium text-text-strong">{selectedComment.author}</span>
+                    <span className="text-xs text-text-subtle">{timeAgo(selectedComment.createdAt)}</span>
+                  </p>
+                  {bodyEditor ?? <p className="text-[15px] leading-relaxed text-text-body whitespace-pre-wrap break-words">
+                    {selectedComment.body}
+                  </p>}
+                  {personal && <p className="mt-2 text-xs text-text-subtle">Pin {selectedComment.x}%, {selectedComment.y}%</p>}
+                  {selectedComment.targetType === 'text_range' && selectedComment.anchor ? (
+                    <p className="mt-3 rounded-md border-l-2 border-pin bg-surface-2 px-3 py-2 text-[13px] leading-relaxed">
+                      <span className="text-text-subtle">{selectedComment.anchor.prefix}</span>
+                      <span className="font-medium text-text-strong">{selectedComment.anchor.selectedText}</span>
+                      <span className="text-text-subtle">{selectedComment.anchor.suffix}</span>
+                    </p>
+                  ) : null}
+                </div>
+              </article>
+
+              {(linkedExternalWork.length > 0 || (issueError && !externalWorkDraft)) && (
+                <section aria-label="Linked work" className="flex flex-wrap items-center gap-2">
+                  {linkedExternalWork.map((work) => (
+                    <ActionBtn key={work.provider} variant="neutral" onClick={() => openExternalWork(work)}>
+                      <ExternalLinkIcon size={13} /> Open {providerLabel(work.provider)} {work.externalKey}{lifecycleLabel(work.lifecycleStatus)}
+                    </ActionBtn>
+                  ))}
+
+                  {selectedComment.reviewStatus === 'rejected' && linkedExternalWork
+                    .filter((work) => work.lifecycleStatus === 'blocked')
+                    .map((work) => (
+                      <span key={`${work.provider}-remediation`} className="text-xs text-status-rejected">
+                        {syncRemediation(work)}
+                      </span>
+                    ))}
+
+                  {selectedComment.reviewStatus === 'rejected' && linkedExternalWork.some((work) => work.lifecycleStatus === 'failed') && (
+                    <ActionBtn variant="neutral" disabled={syncBusy} onClick={() => { void retryExternalWork(selectedComment) }}>
+                      {syncBusy ? 'Retrying close…' : 'Retry closing'}
+                    </ActionBtn>
+                  )}
+
+                  {selectedComment.reviewStatus === 'rejected' && linkedExternalWork.some((work) => work.lifecycleStatus === 'blocked') && (
+                    <ActionBtn variant="neutral" disabled={syncBusy} onClick={() => { void retryExternalWork(selectedComment) }}>
+                      {syncBusy ? 'Retrying close…' : 'Retry after fixing'}
+                    </ActionBtn>
+                  )}
+
+                  {issueError && !externalWorkDraft && (
+                    <span role="alert" className="text-xs text-status-rejected">{issueError}</span>
+                  )}
+                </section>
               )}
 
-              <div className="flex-1" />
-
-              <button
-                onClick={goPrev}
-                aria-label="Previous comment"
-                disabled={selectedIdx <= 0}
-                className="p-1.5 rounded-md text-muted-foreground hover:text-foreground hover:bg-accent disabled:opacity-30 disabled:pointer-events-none transition-colors"
-              >
-                <ChevronLeftIcon size={16} />
-              </button>
-              <span className="text-xs font-mono text-muted-foreground tabular-nums">
-                {selectedIdx + 1}/{filteredComments.length}
-              </span>
-              <button
-                onClick={goNext}
-                aria-label="Next comment"
-                disabled={selectedIdx >= filteredComments.length - 1}
-                className="p-1.5 rounded-md text-muted-foreground hover:text-foreground hover:bg-accent disabled:opacity-30 disabled:pointer-events-none transition-colors"
-              >
-                <ChevronRightIcon size={16} />
-              </button>
+              <div className="flex flex-col gap-2">
+                <PinnedPreview
+                  url={selectedComment.pageUrl ? truncateUrl(selectedComment.pageUrl) : 'Page unknown'}
+                  href={pageHref(selectedComment.pageUrl)}
+                  pin={selectedIdx + 1}
+                >
+                  {selectedComment.screenshotUrl ? (
+                    <CommentScreenshot url={selectedComment.screenshotUrl} pageUrl={selectedComment.pageUrl} onRetry={onScreenshotRetry} />
+                  ) : (
+                    <div className="flex items-center gap-3 px-5 py-8">
+                      <span className="flex size-8 items-center justify-center rounded-lg bg-surface-2 ring-1 ring-inset ring-border">
+                        <ImageOffIcon size={16} className="text-text-subtle" />
+                      </span>
+                      <div>
+                        <p className="text-xs font-medium text-text-strong">No screenshot captured</p>
+                        {Number.isFinite(selectedComment.x) && Number.isFinite(selectedComment.y) && (
+                          <p className="font-mono text-[11px] text-text-subtle">
+                            Pin placed at ({selectedComment.x}, {selectedComment.y})
+                          </p>
+                        )}
+                      </div>
+                    </div>
+                  )}
+                </PinnedPreview>
+              </div>
             </div>
           </div>
+
+          {personal && <div className="dashboard-detail-actions shrink-0 border-t border-border bg-surface-1">
+            <div className="mx-auto flex max-w-3xl flex-wrap items-center gap-2">
+              {personalActions}
+              <div className="ml-auto flex items-center gap-1">
+                <button
+                  onClick={goPrev}
+                  aria-label="Previous comment"
+                  disabled={selectedIdx <= 0}
+                  className="rounded-md p-1.5 text-text-subtle transition-colors hover:bg-surface-3 hover:text-text-strong disabled:pointer-events-none disabled:opacity-30"
+                >
+                  <ChevronLeftIcon size={16} />
+                </button>
+                <span className="font-mono text-xs tabular-nums text-text-subtle">
+                  {selectedIdx + 1}/{filteredComments.length}
+                </span>
+                <button
+                  onClick={goNext}
+                  aria-label="Next comment"
+                  disabled={selectedIdx >= filteredComments.length - 1}
+                  className="rounded-md p-1.5 text-text-subtle transition-colors hover:bg-surface-3 hover:text-text-strong disabled:pointer-events-none disabled:opacity-30"
+                >
+                  <ChevronRightIcon size={16} />
+                </button>
+              </div>
+            </div>
+          </div>}
         </>
       ) : personal && !commentsLoading && !commentsError && projectComments.length === 0 ? (
         <div className="flex-1 overflow-y-auto px-8 py-8">
@@ -541,26 +562,20 @@ export function CommentDetail({
           </div>
         </div>
       ) : selectedProject && !commentsLoading && !commentsError && projectComments.length === 0 ? (
-        <ProjectEmptyState projectId={selectedProject} />
+        <ProjectEmptyState projectId={selectedProject} onConnectStorybook={onConnectStorybook} storybookConnected={storybookConnected} />
       ) : (
-        <div className="flex-1 flex flex-col items-center justify-center text-center px-8">
-          <div className="w-12 h-12 rounded-2xl bg-muted flex items-center justify-center mb-4">
-            <CursorIcon className="text-muted-foreground" />
-          </div>
-          <p className="text-base font-semibold text-foreground mb-1">{personal ? 'Select an extension comment' : 'Select a comment'}</p>
-          <p className="text-sm text-muted-foreground max-w-xs">
-            {personal
-              ? 'Pick one of your extension comments from the list to see its page context and screenshot.'
-              : 'Pick a feedback item from the list to see the full context, screenshot, and actions.'}
-          </p>
-          {!personal && <div className="flex gap-3 mt-6 text-xs text-muted-foreground font-mono">
-            <Kbd>J</Kbd><Kbd>K</Kbd> navigate
-            <span className="mx-1">·</span>
-            <Kbd>A</Kbd> ready
-            <span className="mx-1">·</span>
-            <Kbd>D</Kbd> reject
-          </div>}
-        </div>
+        <EmptyState
+          className="flex-1 justify-center"
+          icon={<MousePointer2 />}
+          title={personal ? 'Select an Inbox item' : 'Select a comment'}
+          action={!personal && shortcutsEnabled && <span className="flex items-center gap-1.5 font-mono text-xs text-text-subtle">
+            <Kbd>J</Kbd><Kbd>K</Kbd> navigate · <Kbd>A</Kbd> send to agent · <Kbd>D</Kbd> reject
+          </span>}
+        >
+          {personal
+            ? 'Pick an Inbox item to see its page context and screenshot.'
+            : 'See the pinned element, what the agent did and the thread.'}
+        </EmptyState>
       )}
       {externalWorkDraft && <ExternalWorkDialog
         key={selectedId}
@@ -569,18 +584,11 @@ export function CommentDetail({
         initialDraft={externalWorkDraft.draft}
         busy={issueBusy}
         error={issueError}
-        onCancel={() => { setExternalWorkDraft(null); setIssueError(null) }}
+        onCancel={() => { setExternalWorkDraft(null); setPendingRecovery(false); setIssueError(null) }}
         onSubmit={handleExternalWorkSubmit}
+        onResolve={pendingRecovery ? handleResolveExternalWork : undefined}
       />}
-      {providerPickerOpen && <ExternalWorkProviderDialog
-        onCancel={() => setProviderPickerOpen(false)}
-        onSelect={(provider) => {
-          setProviderPickerOpen(false)
-          // The picker is only mounted for a selected comment and is closed by
-          // the selection-change effect before a replacement render can use it.
-          void prepareExternalWork(selectedComment!, provider)
-        }}
-      />}
+
     </div>
   )
 }

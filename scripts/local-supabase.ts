@@ -1,6 +1,8 @@
 import { unlink } from 'node:fs/promises'
+import { fileURLToPath } from 'node:url'
+import { getPrivilegedHeaders } from '../api/_lib/supabase.js'
 
-const root = new URL('../', import.meta.url).pathname
+const root = fileURLToPath(new URL('../', import.meta.url))
 const managedStart = '# >>> CRRT LOCAL SUPABASE >>>'
 const managedEnd = '# <<< CRRT LOCAL SUPABASE <<<'
 
@@ -36,21 +38,28 @@ function ensureNetwork() {
 }
 
 function writeLocalEnv(status: Record<string, string>) {
-  const required = ['ANON_KEY', 'API_URL', 'DB_URL', 'SERVICE_ROLE_KEY']
-  if (required.some((key) => !status[key])) throw new Error('Supabase status is missing local credentials')
+  const required = ['ANON_KEY', 'API_URL', 'DB_URL']
+  if (required.some((key) => !status[key]) || (!status.SECRET_KEY && !status.SERVICE_ROLE_KEY)) {
+    throw new Error('Supabase status is missing local credentials')
+  }
 
   const values: Record<string, string> = {
     VITE_API_BASE: 'http://127.0.0.1:3001/api',
     VITE_PROJECT_ID: 'demo-project',
     SUPABASE_URL: status.API_URL,
     SUPABASE_KEY: status.ANON_KEY,
-    SUPABASE_SERVICE_ROLE_KEY: status.SERVICE_ROLE_KEY,
+    // Newer local CLI versions expose an opaque secret key. Keep the legacy
+    // service-role fallback for older CLI versions during the transition.
+    SUPABASE_SECRET_KEY: status.SECRET_KEY || status.SERVICE_ROLE_KEY,
     DATABASE_URL: status.DB_URL,
     REVIEWER_API_TOKEN: 'local-reviewer-token-do-not-use-in-production',
     SHARE_TOKEN_SECRET: 'local-share-token-secret-do-not-use-in-production',
     WIDGET_AUTH_SECRET: 'local-widget-auth-secret-do-not-use-in-production',
     APP_URL: 'http://127.0.0.1:3001',
     LOCAL_API_PORT: '3001',
+    MCP_ORIGIN: 'http://127.0.0.1:3001',
+    MCP_DASHBOARD_URL: 'http://127.0.0.1:5173/dashboard/mcp-auth',
+    MCP_BROWSER_ORIGINS: 'http://127.0.0.1:5173,http://localhost:6274',
   }
   const block = [managedStart, ...Object.entries(values).map(([key, value]) => `${key}=${JSON.stringify(value)}`), managedEnd].join('\n')
   const path = `${root}.env.docker.local`
@@ -87,10 +96,8 @@ function applyLocalGrants() {
 }
 
 async function smoke(status: Record<string, string>) {
-  const headers = {
-    apikey: status.SERVICE_ROLE_KEY,
-    Authorization: `Bearer ${status.SERVICE_ROLE_KEY}`,
-  }
+  const key = status.SECRET_KEY || status.SERVICE_ROLE_KEY
+  const headers = getPrivilegedHeaders(key)
 
   for (let attempt = 0; attempt < 20; attempt += 1) {
     const [auth, project, bucket] = await Promise.all([
@@ -111,8 +118,8 @@ async function smoke(status: Record<string, string>) {
 async function up() {
   run(['docker', 'info'])
   ensureNetwork()
-  runQuiet(['bunx', 'supabase', 'start', '--network-id', 'crrt-local', '-x', 'imgproxy'])
-  const status = captureJson(['bunx', 'supabase', 'status', '-o', 'json'])
+  runQuiet([process.execPath, 'x', 'supabase', 'start', '--network-id', 'crrt-local', '-x', 'imgproxy'])
+  const status = captureJson([process.execPath, 'x', 'supabase', 'status', '-o', 'json'])
   await writeLocalEnv(status)
   const env = { ...process.env, DATABASE_URL: status.DB_URL }
   run(['bun', 'run', 'db:migrate'], env)
@@ -124,12 +131,12 @@ async function up() {
 }
 
 const action = process.argv[2] || 'up'
-if (action === 'down') run(['bunx', 'supabase', 'stop'])
+if (action === 'down') run([process.execPath, 'x', 'supabase', 'stop'])
 else if (action === 'reset') {
-  run(['bunx', 'supabase', 'stop', '--no-backup'])
+  run([process.execPath, 'x', 'supabase', 'stop', '--no-backup'])
   await up()
 } else if (action === 'status') {
-  const status = captureJson(['bunx', 'supabase', 'status', '-o', 'json'])
+  const status = captureJson([process.execPath, 'x', 'supabase', 'status', '-o', 'json'])
   console.log(`API: ${status.API_URL}\nStudio: ${status.STUDIO_URL}\nMailpit: ${status.MAILPIT_URL}`)
 }
 else if (action === 'up') await up()

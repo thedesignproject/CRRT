@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useKeyboardShortcuts } from '../../../src/lib/useKeyboardShortcuts'
 import { cn } from '../lib/utils'
 import { truncateUrl } from '../lib/format'
 import type { Comment } from '../lib/types'
@@ -8,14 +9,14 @@ import { Kbd } from './primitives'
 type CmdItem = { id: string; type: 'comment' | 'action'; label: string; detail: string; icon: CmdIconType }
 
 const CMD_ACTIONS: CmdItem[] = [
-  { id: 'accept', type: 'action', label: 'Toggle Ready for Agent', detail: 'A', icon: 'check' },
+  { id: 'accept', type: 'action', label: 'Toggle Send to Agent', detail: 'A', icon: 'check' },
   { id: 'done', type: 'action', label: 'Toggle Done', detail: 'M', icon: 'check' },
   { id: 'reject', type: 'action', label: 'Toggle Reject', detail: 'D', icon: 'x' },
-  { id: 'toggle-sidebar', type: 'action', label: 'Toggle agent panel', detail: 'S', icon: 'sidebar' },
+  { id: 'toggle-sidebar', type: 'action', label: 'Open Next steps', detail: 'S', icon: 'sidebar' },
   { id: 'filter-all', type: 'action', label: 'Filter: All', detail: '', icon: 'filter' },
   { id: 'filter-open', type: 'action', label: 'Filter: Open', detail: '', icon: 'filter' },
-  { id: 'filter-ready', type: 'action', label: 'Filter: Ready for Agent', detail: '', icon: 'filter' },
-  { id: 'filter-ready-for-testing', type: 'action', label: 'Filter: Ready for testing', detail: '', icon: 'filter' },
+  { id: 'filter-ready', type: 'action', label: 'Filter: Agent', detail: '', icon: 'filter' },
+  { id: 'filter-ready-for-testing', type: 'action', label: 'Filter: Testing', detail: '', icon: 'filter' },
   { id: 'filter-done', type: 'action', label: 'Filter: Done', detail: '', icon: 'filter' },
 ]
 
@@ -38,6 +39,7 @@ export function CommandPalette({
   canManageFeedback = true,
   canOperateAgent = true,
 }: CommandPaletteProps) {
+  const [shortcutsEnabled] = useKeyboardShortcuts('dashboard')
   const [query, setQuery] = useState('')
   const [activeIdx, setActiveIdx] = useState(0)
   const inputRef = useRef<HTMLInputElement>(null)
@@ -188,14 +190,14 @@ export function CommandPalette({
                       )}>
                         {item.label}
                       </p>
-                      {item.detail && (
+                      {item.detail && (shortcutsEnabled || item.type === 'comment') && (
                         <p className="text-[11px] text-muted-foreground truncate mt-0.5">
                           {item.detail}
                         </p>
                       )}
                     </div>
 
-                    {item.type === 'action' && item.detail ? (
+                    {item.type === 'action' && item.detail && shortcutsEnabled ? (
                       <kbd className="px-1.5 py-0.5 rounded border border-border bg-muted text-[10px] font-mono text-muted-foreground shrink-0">
                         {item.detail}
                       </kbd>

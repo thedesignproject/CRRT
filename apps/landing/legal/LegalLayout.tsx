@@ -1,6 +1,7 @@
 import { useEffect, type ReactNode } from 'react'
 import { Wordmark } from '../components/Wordmark'
 import { Footer } from '../sections/Footer'
+import './legal.css'
 
 const linkStyle = {
   color: 'var(--crrt-white)',
@@ -30,7 +31,7 @@ export function LegalLayout({
   }, [title])
 
   return (
-    <div className="scanlines" style={{ minHeight: '100vh', background: 'var(--crrt-bg-deep)', color: 'var(--crrt-white)' }}>
+    <div className="scanlines legal-surface" style={{ minHeight: '100vh', background: 'var(--crrt-bg-deep)', color: 'var(--crrt-white)' }}>
       <header
         style={{
           borderBottom: '1px solid var(--crrt-rule-dark)',
@@ -58,6 +59,7 @@ export function LegalLayout({
           </a>
           <div style={{ display: 'flex', flexWrap: 'wrap', gap: 20, fontFamily: 'var(--crrt-font-mono)', fontSize: 12 }}>
             <a href="/privacy" style={linkStyle}>Privacy</a>
+            <a href="/terms" style={linkStyle}>Terms</a>
             <a href="/support" style={linkStyle}>Support</a>
             <a href="/docs/install" style={linkStyle}>Docs</a>
           </div>

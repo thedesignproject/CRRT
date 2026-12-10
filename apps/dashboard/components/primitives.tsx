@@ -1,6 +1,8 @@
+import { useKeyboardShortcuts } from '../../../src/lib/useKeyboardShortcuts'
 import { cn } from '../lib/utils'
 import { getDisplayStatus } from '../lib/comment'
-import { DISPLAY_STATUS_LABELS, type Comment } from '../lib/types'
+import { DISPLAY_STATUS_LABELS, type Comment, type DisplayStatus } from '../lib/types'
+import { StatusChip, type CommentStatus } from '@crrt/ui/crrt'
 
 export function Spinner({ size = 20, strokeWidth = 2.5, className = 'text-muted-foreground' }: {
   size?: number
@@ -23,52 +25,57 @@ export function Kbd({ children }: { children: React.ReactNode }) {
   )
 }
 
-export function StatusBadge({ comment }: { comment: Comment }) {
-  const ds = getDisplayStatus(comment)
-  return (
-    <span className={cn(
-      'inline-flex items-center px-2 py-0.5 rounded text-[10px] font-semibold',
-      ds === 'ready' && 'bg-status-accepted-bg text-status-accepted',
-      ds === 'ready_for_testing' && 'bg-status-ready-for-testing-bg text-status-ready-for-testing',
-      ds === 'rejected' && 'bg-status-rejected-bg text-status-rejected',
-      ds === 'open' && 'bg-status-open-bg text-status-open',
-      ds === 'done' && 'bg-status-done-bg text-status-done',
-    )}>
-      {DISPLAY_STATUS_LABELS[ds]}
-    </span>
-  )
+/** Studio lifecycle status for each feedback state; rejected has no Studio chip yet. */
+export const STUDIO_STATUS: Record<Exclude<DisplayStatus, 'rejected'>, CommentStatus> = {
+  open: 'open',
+  ready: 'agent',
+  ready_for_testing: 'testing',
+  done: 'fixed',
 }
 
-export function ActionBtn({ children, variant, active, onClick, shortcut, disabled }: {
+export function StatusBadge({ comment, className }: { comment: Comment; className?: string }) {
+  const ds = getDisplayStatus(comment)
+  if (ds === 'rejected') {
+    return <span className={cn('inline-flex h-5 items-center rounded-md bg-status-rejected-bg px-1.5 text-xs font-medium text-status-rejected', className)}>{DISPLAY_STATUS_LABELS.rejected}</span>
+  }
+  // Only a claimed comment has an agent on it right now; a queued one stays still.
+  return <StatusChip status={STUDIO_STATUS[ds]} working={Boolean(comment.claimedByAgentId)} className={className} />
+}
+
+/**
+ * Detail and footer action. `primary` is the one carrot action on screen and
+ * `ghost` the quiet one beside it. An active state reads as the status it sets
+ * (agent, done or rejected).
+ */
+export function ActionBtn({ children, variant, active, primary, ghost, onClick, shortcut, disabled }: {
   children: React.ReactNode
   variant: 'accept' | 'reject' | 'neutral' | 'done'
   active?: boolean
+  primary?: boolean
+  /** Quiet secondary action next to the primary one: no fill or ring until hover. */
+  ghost?: boolean
   onClick?: () => void
   shortcut?: string
   disabled?: boolean
 }) {
+  const [shortcutsEnabled] = useKeyboardShortcuts('dashboard')
+  const pressed = variant === 'neutral' ? undefined : Boolean(active)
   return (
     <button
       type="button"
       onClick={onClick}
       disabled={disabled}
-      title={shortcut ? `${shortcut}` : undefined}
+      aria-pressed={pressed}
+      title={shortcutsEnabled ? shortcut : undefined}
       className={cn(
-        'inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition-all',
+        'inline-flex h-8 items-center gap-1.5 rounded-lg px-3 text-xs font-medium transition-colors',
         'disabled:opacity-40 disabled:pointer-events-none btn-press',
-        variant === 'accept' && (active
-          ? 'bg-status-accepted-bg text-status-accepted border border-status-accepted/30'
-          : 'border border-border bg-card text-foreground hover:bg-status-accepted-bg hover:text-status-accepted hover:border-status-accepted/30'
-        ),
-        variant === 'reject' && (active
-          ? 'bg-status-rejected-bg text-status-rejected border border-status-rejected/30'
-          : 'border border-border bg-card text-foreground hover:bg-status-rejected-bg hover:text-status-rejected hover:border-status-rejected/30'
-        ),
-        variant === 'done' && (active
-          ? 'bg-status-done-bg text-status-done border border-status-done/30'
-          : 'border border-border bg-card text-foreground hover:bg-status-done-bg hover:text-status-done hover:border-status-done/30'
-        ),
-        variant === 'neutral' && 'border border-border bg-card text-foreground hover:bg-accent',
+        active && variant === 'accept' && 'bg-status-agent-bg text-status-agent-fg ring-1 ring-inset ring-border',
+        active && variant === 'done' && 'bg-status-fixed-bg text-status-fixed-fg ring-1 ring-inset ring-border',
+        active && variant === 'reject' && 'bg-status-rejected-bg text-status-rejected ring-1 ring-inset ring-border',
+        !active && primary && 'bg-primary text-primary-foreground hover:bg-primary/90',
+        !active && ghost && 'text-text-strong hover:bg-surface-3',
+        !active && !primary && !ghost && 'bg-surface-2 text-text-strong ring-1 ring-inset ring-border hover:bg-surface-3',
       )}
     >
       {children}
