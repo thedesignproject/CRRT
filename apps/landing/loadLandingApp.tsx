@@ -1,5 +1,6 @@
 import { ThemeProvider } from '../../src/design-system/theme'
 import { readResourceData } from './resources/readResourceData'
+import { isCoreTool } from './resources/model'
 import { resourcePath } from './resources/model'
 
 /** Leave prerendered content visible while loading only the requested surface. */
@@ -21,8 +22,13 @@ export async function loadLandingApp(pathname: string) {
       const { ResourceArticle } = await import('./resources/ResourceArticle')
       let tool
       if (article.tool) {
-        const { ResourceTool } = await import('./resources/ResourceTool')
-        tool = <ResourceTool kind={article.tool} />
+        if (isCoreTool(article.tool)) {
+          const { ResourceTool } = await import('./resources/ResourceTool')
+          tool = <ResourceTool kind={article.tool} />
+        } else {
+          const { ExtendedResourceTools } = await import('./resources/ExtendedResourceTools')
+          tool = <ExtendedResourceTools kind={article.tool} config={article.toolConfig} />
+        }
       }
       content = <ResourceArticle resource={article} tool={tool} />
     }

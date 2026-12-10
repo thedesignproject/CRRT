@@ -40,6 +40,16 @@ A human must create the handoff and provide its share slug and scoped token. Ann
 - [Text contrast checker for UI color pairs](https://crrt.ai/resources/text-contrast-checker): Check a color pair and copy a precise review note.
 - [px to rem converter with an adjustable root size](https://crrt.ai/resources/px-to-rem-converter): Convert a value using the root size your project actually uses.
 - [Visual feedback brief builder](https://crrt.ai/resources/visual-feedback-brief-builder): Build a clear, copyable UI change request.
+- [HEX / RGB converter](https://crrt.ai/resources/hex-rgb-converter): Convert opaque sRGB color notation while preserving channel values.
+- [Similar-color finder](https://crrt.ai/resources/similar-color-finder): Highlight opaque color pairs within an explicit RGB channel-distance threshold.
+- [Type-scale and line-height playground](https://crrt.ai/resources/type-scale-playground): Compare heading size, body size, and body line height on editable sample content.
+- [Spacing-scale mapper](https://crrt.ai/resources/spacing-scale-mapper): Suggest nearby scale values for entered pixel measurements and let you override each mapping.
+- [Token-file diff](https://crrt.ai/resources/token-file-diff): Compare supported JSON token structures for added, removed, and changed values.
+- [Screenshot overlay and before/after slider](https://crrt.ai/resources/screenshot-overlay): Compare two local screenshots as an opacity overlay or a before/after divider.
+- [Image-crop playground](https://crrt.ai/resources/image-crop-playground): Preview a local image inside an adjustable container with fit and focal-position controls.
+- [Component-state matrix](https://crrt.ai/resources/component-state-matrix): Record reviewed and missing component states in an editable matrix.
+- [Text stress-test generator](https://crrt.ai/resources/text-stress-test-generator): Generate fictional long, empty, repeated, and unbroken content for layout review.
+- [Screenshot annotator](https://crrt.ai/resources/screenshot-annotator): Load a local screenshot, adjust a rectangular marker, and add an exported note.
 
 ## Access and formats
 

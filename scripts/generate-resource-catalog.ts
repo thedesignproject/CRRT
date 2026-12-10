@@ -1,7 +1,7 @@
 import { readFile, writeFile } from 'node:fs/promises'
 import { resources, resourceMinutes, resourcePath } from '../apps/landing/resources/content.ts'
 
-const catalog = resources.map(({ answer, sections, questions, sources, related, seoTitle, ...metadata }) => ({
+const catalog = resources.map(({ answer, sections, questions, sources, related, seoTitle, briefId, utilityId, toolConfig, ...metadata }) => ({
   ...metadata,
   minutes: resourceMinutes({ ...metadata, related, seoTitle, answer, sections, questions, sources }),
 }))

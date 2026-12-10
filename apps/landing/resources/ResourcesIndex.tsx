@@ -47,7 +47,7 @@ export function ResourcesIndex() {
           <button type="button" aria-pressed={trackFilter === 'all'} onClick={() => setTrackFilter('all')}>All resources <span>{resources.length}</span></button>
           {resourceTracks.map(track => <button type="button" key={track.id} aria-pressed={trackFilter === track.id} onClick={() => setTrackFilter(track.id)}>{track.label}</button>)}
         </div>
-        <div className="resource-search"><Search size={16} aria-hidden="true" /><input type="search" aria-label="Search resources" placeholder="Find a guide…" value={query} onChange={event => setQuery(event.target.value)} />{query && <button type="button" onClick={() => setQuery('')} aria-label="Clear search"><X size={14} aria-hidden="true" /></button>}</div>
+        <div className="resource-search"><Search size={16} aria-hidden="true" /><input type="search" aria-label="Search resources" placeholder="Find a guide or tool…" value={query} onChange={event => setQuery(event.target.value)} />{query && <button type="button" onClick={() => setQuery('')} aria-label="Clear search"><X size={14} aria-hidden="true" /></button>}</div>
       </div>
       <p className="resource-results" role="status" aria-live="polite">{matches.length} {matches.length === 1 ? 'resource' : 'resources'}{normalizedQuery ? ` matching “${query.trim()}”` : ' to explore'}</p>
       {resourceTracks.map((track, index) => {
