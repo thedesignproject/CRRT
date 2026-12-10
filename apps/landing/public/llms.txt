@@ -59,8 +59,19 @@ A human must create the handoff and provide its share slug and scoped token. Ann
 - [How to review a shared-component change across consumers](https://crrt.ai/resources/how-to-review-a-shared-component-change-across-consumers): Find known consumers. Record migration and gaps.
 - [How to retire duplicate components safely](https://crrt.ai/resources/how-to-retire-duplicate-components-safely): Compare the real contracts. Confirm removal conditions.
 - [How to turn repeated UI feedback into system improvements](https://crrt.ai/resources/how-to-turn-repeated-ui-feedback-into-system-improvements): Group the underlying observation. Review adoption.
+- [How to make an agent reuse components instead of inventing them](https://crrt.ai/resources/how-to-make-an-agent-reuse-components-instead-of-inventing-them): Locate the existing pattern. Inspect the output.
+- [Which design rules belong in linters versus human review?](https://crrt.ai/resources/which-design-rules-belong-in-linters-versus-human-review): Separate rules from judgments. Evaluate enforcement on real changes.
+- [How to evaluate whether design-system context improves agent output](https://crrt.ai/resources/how-to-evaluate-whether-design-system-context-improves-agent-output): Define the task and comparison. Improve the missing context.
+- [How to break a large design change into reviewable tasks](https://crrt.ai/resources/how-to-break-a-large-design-change-into-reviewable-tasks): Define the final experience. Integrate and verify the flow.
+- [How to pass screenshots and element context to an agent](https://crrt.ai/resources/how-to-pass-screenshots-and-element-context-to-an-agent): Capture the relevant state. Verify on the same path.
+- [How to handle ambiguous feedback before an agent starts](https://crrt.ai/resources/how-to-handle-ambiguous-feedback-before-an-agent-starts): Name the ambiguity. Update the accepted task.
+- [How to report an unsuccessful agent fix](https://crrt.ai/resources/how-to-report-an-unsuccessful-agent-fix): Recover the original expectation. Repeat the relevant checks.
+- [How to distinguish a convincing mockup from a working flow](https://crrt.ai/resources/how-to-distinguish-a-convincing-mockup-from-a-working-flow): Identify the task boundary. Communicate prototype limits.
+- [How to review generated tables with realistic data](https://crrt.ai/resources/how-to-review-generated-tables-with-realistic-data): Choose representative fixtures. Verify the accepted correction.
+- [How to check navigation and back-button behavior in a prototype](https://crrt.ai/resources/how-to-check-navigation-and-back-button-behavior-in-a-prototype): Map the meaningful routes. Verify the full route sequence.
 - [How to define review rounds without endless revisions](https://crrt.ai/resources/how-to-define-review-rounds-without-endless-revisions): Set the round’s purpose. Close and hand back.
 - [How to distinguish product feedback from new project scope](https://crrt.ai/resources/how-to-distinguish-product-feedback-from-new-project-scope): Recover the agreement. Record and verify the accepted work.
+- [Manual prompts versus MCP feedback handoff](https://crrt.ai/resources/manual-prompts-versus-mcp-feedback-handoff): Compare freshness requirements. Verify after implementation.
 - [HEX / RGB converter](https://crrt.ai/resources/hex-rgb-converter): Convert opaque sRGB color notation while preserving channel values.
 - [Similar-color finder](https://crrt.ai/resources/similar-color-finder): Highlight opaque color pairs within an explicit RGB channel-distance threshold.
 - [Type-scale and line-height playground](https://crrt.ai/resources/type-scale-playground): Compare heading size, body size, and body line height on editable sample content.

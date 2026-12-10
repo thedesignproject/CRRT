@@ -201,6 +201,56 @@ export const resourcePages = [
     "description": "Turn repeated UI feedback into system improvements by identifying the recurring rule, checking independent consumers, and deciding whether the cause…"
   },
   {
+    "path": "/resources/how-to-make-an-agent-reuse-components-instead-of-inventing-them",
+    "title": "How to make an agent reuse components instead of inventing them | CRRT",
+    "description": "Help an agent reuse components by naming the actual implementation, showing a supported usage, and defining when new patterns require approval. Verify…"
+  },
+  {
+    "path": "/resources/which-design-rules-belong-in-linters-versus-human-review",
+    "title": "Which design rules belong in linters versus human review? | CRRT",
+    "description": "Put mechanically checkable design rules in automation when the project can express them reliably. Keep contextual hierarchy, product meaning, and…"
+  },
+  {
+    "path": "/resources/how-to-evaluate-whether-design-system-context-improves-agent-output",
+    "title": "How to evaluate whether design-system context improves agent output | CRRT",
+    "description": "Evaluate design-system context by comparing similar bounded tasks under recorded conditions and reviewing reuse, correctness, and verification effort.…"
+  },
+  {
+    "path": "/resources/how-to-break-a-large-design-change-into-reviewable-tasks",
+    "title": "How to break a large design change into reviewable tasks | CRRT",
+    "description": "Break a large design change into tasks with independently observable outcomes, explicit dependencies, and useful review boundaries. Preserve the…"
+  },
+  {
+    "path": "/resources/how-to-pass-screenshots-and-element-context-to-an-agent",
+    "title": "How to pass screenshots and element context to an agent | CRRT",
+    "description": "Pass screenshots to an agent with a discoverable element reference, build, viewport, theme, state, and written outcome. Visual evidence explains the…"
+  },
+  {
+    "path": "/resources/how-to-handle-ambiguous-feedback-before-an-agent-starts",
+    "title": "How to handle ambiguous feedback before an agent starts | CRRT",
+    "description": "Handle ambiguous feedback by identifying the unresolved choice and obtaining a decision before implementing dependent work. An agent should receive one…"
+  },
+  {
+    "path": "/resources/how-to-report-an-unsuccessful-agent-fix",
+    "title": "How to report an unsuccessful agent fix | CRRT",
+    "description": "Report an unsuccessful agent fix by linking the accepted request, describing the attempted result, and showing the remaining failure under reproducible…"
+  },
+  {
+    "path": "/resources/how-to-distinguish-a-convincing-mockup-from-a-working-flow",
+    "title": "How to distinguish a convincing mockup from a working flow | CRRT",
+    "description": "Distinguish a convincing mockup from a working flow by attempting a complete task with realistic data, failure, recovery, navigation, and observable…"
+  },
+  {
+    "path": "/resources/how-to-review-generated-tables-with-realistic-data",
+    "title": "How to review generated tables with realistic data | CRRT",
+    "description": "Review generated tables with realistic row counts, long labels, empty values, sorting, selection, and narrow layouts. Test the tasks the table supports…"
+  },
+  {
+    "path": "/resources/how-to-check-navigation-and-back-button-behavior-in-a-prototype",
+    "title": "How to check navigation and back-button behavior in a prototype | CRRT",
+    "description": "Review prototype navigation by checking direct links, in-app transitions, Back and Forward, reload, and state restoration. Record which behavior the…"
+  },
+  {
     "path": "/resources/how-to-define-review-rounds-without-endless-revisions",
     "title": "How to define review rounds without endless revisions | CRRT",
     "description": "Define review rounds with a named build, decision scope, response window, owner, and completion criteria. Preserve new requests without silently…"
@@ -209,6 +259,11 @@ export const resourcePages = [
     "path": "/resources/how-to-distinguish-product-feedback-from-new-project-scope",
     "title": "How to distinguish product feedback from new project scope | CRRT",
     "description": "Distinguish product feedback from new project scope by comparing the request with the accepted task, behavior, and review criteria. A newly discovered…"
+  },
+  {
+    "path": "/resources/manual-prompts-versus-mcp-feedback-handoff",
+    "title": "Manual prompts versus MCP feedback handoff | CRRT",
+    "description": "Manual prompts and MCP retrieval differ in how context reaches an agent. A copied prompt is a reviewed snapshot; a supported MCP connection can…"
   },
   {
     "path": "/resources/hex-rgb-converter",
