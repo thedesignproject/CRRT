@@ -1,19 +1,23 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
-  "buildCommand": "bunx bun@1.4.0 run deploy-build",
-  "installCommand": "bunx bun@1.4.0 install --frozen-lockfile",
+  "buildCommand": "npx --yes bun@1.4.0 run deploy-build",
+  "installCommand": "npx --yes bun@1.4.0 install --frozen-lockfile",
   "devCommand": "vite --config apps/landing/vite.config.ts --port $PORT",
   "outputDirectory": "apps/landing/dist",
   "git": {
     "deploymentEnabled": false
   },
-  "functions": {
-    "api/**/*.ts": {
-      "memory": 128,
-      "maxDuration": 60
-    }
-  },
+  "builds": [
+    { "src": "package.json", "use": "@vercel/static-build" }
+  ],
   "crons": [
+    { "path": "/api/v1/internal/record-worker", "schedule": "* * * * *" },
+    { "path": "/api/v1/internal/mcp-cleanup", "schedule": "23 3 * * *" },
+    { "path": "/api/v1/internal/extension-image-cleanup", "schedule": "* * * * *" },
+    {
+      "path": "/api/v1/internal/comment-email-deliveries",
+      "schedule": "* * * * *"
+    },
     {
       "path": "/api/v1/extension/auth/cleanup",
       "schedule": "17 3 * * *"
@@ -23,6 +27,8 @@
     { "source": "/d/:slug", "destination": "/index.html" },
     { "source": "/privacy", "destination": "/index.html" },
     { "source": "/support", "destination": "/index.html" },
+    { "source": "/terms", "destination": "/index.html" },
+    { "source": "/appsumo", "destination": "/index.html" },
     { "source": "/dashboard", "destination": "/dashboard/index.html" },
     { "source": "/dashboard/:path*", "destination": "/dashboard/index.html" }
   ],

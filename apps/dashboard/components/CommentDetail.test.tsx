@@ -1,18 +1,20 @@
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { act, fireEvent, render, renderHook, screen, waitFor, within } from '@testing-library/react'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { useKeyboardShortcuts } from '../../../src/lib/useKeyboardShortcuts'
 
 vi.mock('../api', () => ({
   getExternalWorkDraft: vi.fn(),
   retryExternalWorkSync: vi.fn(),
   sendExternalWork: vi.fn(),
+  resolvePendingExternalWork: vi.fn(),
 }))
 
-import { getExternalWorkDraft, retryExternalWorkSync, sendExternalWork } from '../api'
+import { getExternalWorkDraft, retryExternalWorkSync, resolvePendingExternalWork, sendExternalWork } from '../api'
 import type { CommentRecord } from '../api'
 import { mapServerComment } from '../lib/comment'
 import type { Comment } from '../lib/types'
 import { CommandPalette } from './CommandPalette'
-import { CommentDetail } from './CommentDetail'
+import { CommentDetail, CommentScreenshot } from './CommentDetail'
 import { CommentList } from './CommentList'
 import { ExternalWorkDialog } from './ExternalWorkDialog'
 import { ExternalWorkProviderDialog } from './ExternalWorkProviderDialog'
@@ -84,23 +86,113 @@ const props = {
 
 beforeEach(() => {
   vi.clearAllMocks()
+  vi.mocked(resolvePendingExternalWork).mockReset().mockResolvedValue({resolved:true})
   vi.mocked(retryExternalWorkSync).mockResolvedValue({ externalWork: [] })
   vi.mocked(sendExternalWork).mockResolvedValue({ ...issue, created: true })
   vi.mocked(getExternalWorkDraft).mockResolvedValue({ provider: 'github', connected: true, destination: 'acme/site', existing: null, draft: { title: 'Improve contrast', body: 'Issue body' } })
 })
 
+function openMoreActions() {
+  fireEvent.click(screen.getByRole('button', { name: 'More actions' }))
+}
+
+async function sendToItem(provider: 'GitHub' | 'Linear' | 'Jira') {
+  if (!screen.queryByRole('menu')) openMoreActions()
+  const item = await screen.findByRole('menuitem', { name: `Send to ${provider}` })
+  await waitFor(() => expect(item).not.toHaveAttribute('aria-disabled', 'true'))
+  return item
+}
+
+async function sendTo(provider: 'GitHub' | 'Linear' | 'Jira') {
+  fireEvent.click(await sendToItem(provider))
+}
+
+async function expectSendDisabled(provider: 'GitHub' | 'Linear' | 'Jira') {
+  openMoreActions()
+  expect(await screen.findByRole('menuitem', { name: `Send to ${provider}` })).toHaveAttribute('aria-disabled', 'true')
+}
+
 async function openExternalWorkDraft() {
-  const button = screen.getByRole('button', { name: 'Send to…' })
-  await waitFor(() => expect(button).toBeEnabled())
-  fireEvent.click(button)
-  fireEvent.click(await screen.findByRole('button', { name: 'GitHub' }))
+  await sendTo('GitHub')
   const create = await screen.findByRole('button', { name: 'Create issue' })
   await waitFor(() => expect(create).toBeEnabled())
   return create
 }
 
+describe('dashboard shortcut hints', () => {
+  beforeEach(() => {
+    const data = new Map<string, string>()
+    vi.stubGlobal('localStorage', {
+      getItem: (key: string) => data.get(key) ?? null,
+      setItem: (key: string, value: string) => data.set(key, value),
+    })
+  })
+  afterEach(() => vi.unstubAllGlobals())
+
+  it('updates empty comment-panel hints when shortcuts are toggled', () => {
+    const preference = renderHook(() => useKeyboardShortcuts('dashboard'))
+    const view = render(<CommentDetail {...props} selectedComment={null} />)
+    const keys = () => [...view.container.querySelectorAll('kbd')].map(key => key.textContent)
+    expect(keys()).toEqual(['J', 'K', 'A', 'D'])
+    act(() => preference.result.current[1](false))
+    expect(keys()).toEqual([])
+    expect(screen.getByText('Select a comment')).toBeInTheDocument()
+    act(() => preference.result.current[1](true))
+    expect(keys()).toEqual(['J', 'K', 'A', 'D'])
+  })
+
+  it('hides empty comment-panel hints when the saved preference is off', () => {
+    localStorage.setItem('crrt:keyboard-shortcuts:dashboard', 'disabled')
+    const view = render(<CommentDetail {...props} selectedComment={null} />)
+    expect(view.container.querySelector('kbd')).toBeNull()
+    expect(screen.getByText('Select a comment')).toBeInTheDocument()
+  })
+
+  it('hides palette action hints while retaining comment metadata, mouse actions, and dialog keys', () => {
+    localStorage.setItem('crrt:keyboard-shortcuts:dashboard', 'disabled')
+    const preference = renderHook(() => useKeyboardShortcuts('dashboard'))
+    const onAction = vi.fn()
+    const onSelect = vi.fn()
+    const onClose = vi.fn()
+    const view = render(<CommandPalette
+      comments={[{ ...comment, pageUrl: 'https://example.com/page' }]}
+      onAction={onAction}
+      onSelect={onSelect}
+      onClose={onClose}
+      selectedCommentId=""
+    />)
+    const actionHints = [
+      ['Toggle Send to Agent', 'A'], ['Toggle Done', 'M'],
+      ['Toggle Reject', 'D'], ['Open Next steps', 'S'],
+    ]
+    for (const [label, key] of actionHints) {
+      expect(within(screen.getByRole('button', { name: label })).queryByText(key)).toBeNull()
+    }
+    expect(screen.getByText('Ada · /page')).toBeInTheDocument()
+    expect([...view.container.querySelectorAll('kbd')].map(key => key.textContent))
+      .toEqual(['ESC', '↑', '↓', '↵', 'esc'])
+    fireEvent.click(screen.getByRole('button', { name: 'Toggle Done' }))
+    expect(onAction).toHaveBeenLastCalledWith('done')
+    fireEvent.click(screen.getByRole('button', { name: /Increase contrast/ }))
+    expect(onSelect).toHaveBeenCalledWith('comment-1')
+    const input = screen.getByRole('textbox')
+    fireEvent.keyDown(input, { key: 'ArrowDown' })
+    fireEvent.keyDown(input, { key: 'ArrowUp' })
+    fireEvent.keyDown(input, { key: 'Enter' })
+    expect(onAction).toHaveBeenLastCalledWith('accept')
+    fireEvent.keyDown(input, { key: 'Escape' })
+    expect(onClose).toHaveBeenCalledOnce()
+    act(() => preference.result.current[1](true))
+    for (const [label, key] of actionHints) {
+      const button = screen.getByRole('button', { name: new RegExp(label) })
+      expect(within(button).getByText(key, { selector: 'kbd' })).toBeInTheDocument()
+      expect(within(button).getByText(key, { selector: 'p' })).toBeInTheDocument()
+    }
+  })
+})
+
 describe('<CommentDetail /> feedback audience', () => {
-  it('lets internal members change visibility and presents guests as shared-only', () => {
+  it('lets internal members change visibility and presents guests as shared-only', async () => {
     const onVisibilityChange = vi.fn()
     const view = render(
       <CommentDetail
@@ -109,10 +201,21 @@ describe('<CommentDetail /> feedback audience', () => {
         onVisibilityChange={onVisibilityChange}
       />,
     )
-    const audience = screen.getByRole('combobox', { name: 'Feedback audience' })
-    expect(audience).toHaveValue('internal')
-    fireEvent.change(audience, { target: { value: 'shared' } })
+    expect(screen.getByText('Internal')).toBeInTheDocument()
+    openMoreActions()
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Share with project' }))
     expect(onVisibilityChange).toHaveBeenCalledWith('comment-1', 'shared')
+
+    view.rerender(
+      <CommentDetail
+        {...props}
+        selectedComment={{ ...comment, visibility: 'shared' }}
+        onVisibilityChange={onVisibilityChange}
+      />,
+    )
+    openMoreActions()
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Make internal' }))
+    expect(onVisibilityChange).toHaveBeenCalledWith('comment-1', 'internal')
 
     view.rerender(
       <CommentDetail
@@ -121,7 +224,7 @@ describe('<CommentDetail /> feedback audience', () => {
         readOnly
       />,
     )
-    expect(screen.queryByRole('combobox', { name: 'Feedback audience' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'More actions' })).toBeNull()
     expect(screen.getByText('Shared with project')).toBeInTheDocument()
   })
 })
@@ -152,7 +255,7 @@ describe('<CommentDetail /> GitHub issue action', () => {
 
   it('requires rejected feedback to be reopened before sending', async () => {
     render(<CommentDetail {...props} selectedComment={{ ...comment, reviewStatus: 'rejected' }} />)
-    expect(screen.getByRole('button', { name: 'Reopen to send' })).toBeDisabled()
+    await expectSendDisabled('GitHub')
     expect(getExternalWorkDraft).not.toHaveBeenCalled()
   })
 
@@ -192,7 +295,8 @@ describe('<CommentDetail /> GitHub issue action', () => {
 
   it('retries failed close synchronization and refreshes the displayed state', async () => {
     const failed = { provider: 'linear' as const, externalId: 'linear', externalKey: 'WEB-7', externalUrl: 'https://linear.app/issue/WEB-7', lifecycleStatus: 'failed' as const, closedAt: null, createdAt: issue.createdAt, updatedAt: issue.createdAt }
-    vi.mocked(retryExternalWorkSync).mockResolvedValueOnce({ externalWork: [{ ...failed, lifecycleStatus: 'closed', closedAt: 'later', updatedAt: 'later' }] })
+    vi.mocked(resolvePendingExternalWork).mockReset().mockResolvedValue({resolved:true})
+  vi.mocked(retryExternalWorkSync).mockResolvedValueOnce({ externalWork: [{ ...failed, lifecycleStatus: 'closed', closedAt: 'later', updatedAt: 'later' }] })
     const view = render(<CommentDetail {...props} selectedComment={{ ...comment, reviewStatus: 'rejected', externalWork: [failed] }} />)
     fireEvent.click(screen.getByRole('button', { name: 'Retry closing' }))
     expect(screen.getByRole('button', { name: 'Retrying close…' })).toBeDisabled()
@@ -361,13 +465,9 @@ describe('<CommentDetail /> GitHub issue action', () => {
       .mockRejectedValueOnce(new Error('response contained a secret'))
       .mockResolvedValueOnce({ provider: 'github', connected: false, destination: null, existing: null, draft: { title: 'Title', body: 'Body' } })
     render(<CommentDetail {...props} />)
-    const button = screen.getByRole('button', { name: 'Send to…' })
-    await waitFor(() => expect(button).toBeEnabled())
-    fireEvent.click(button)
-    fireEvent.click(await screen.findByRole('button', { name: 'GitHub' }))
+    await sendTo('GitHub')
     expect(await screen.findByRole('alert')).toHaveTextContent('Could not prepare the GitHub issue. Check Project Settings and try again.')
-    fireEvent.click(button)
-    fireEvent.click(await screen.findByRole('button', { name: 'GitHub' }))
+    await sendTo('GitHub')
     expect(await screen.findByRole('alert')).toHaveTextContent('Could not prepare the GitHub issue. Check Project Settings and try again.')
   })
 
@@ -379,10 +479,7 @@ describe('<CommentDetail /> GitHub issue action', () => {
       draft: { title: '', body: '' },
     })
     render(<CommentDetail {...props} />)
-    const button = screen.getByRole('button', { name: 'Send to…' })
-    await waitFor(() => expect(button).toBeEnabled())
-    fireEvent.click(button)
-    fireEvent.click(await screen.findByRole('button', { name: 'GitHub' }))
+    await sendTo('GitHub')
     await waitFor(() => expect(open).toHaveBeenCalledWith(issue.issueUrl, '_blank', 'noopener,noreferrer'))
     expect(opened.opener).toBeNull()
   })
@@ -394,20 +491,14 @@ describe('<CommentDetail /> GitHub issue action', () => {
       draft: { title: '', body: '' },
     })
     const first = render(<CommentDetail {...props} />)
-    const button = screen.getByRole('button', { name: 'Send to…' })
-    await waitFor(() => expect(button).toBeEnabled())
-    fireEvent.click(button)
-    fireEvent.click(await screen.findByRole('button', { name: 'GitHub' }))
+    await sendTo('GitHub')
     await waitFor(() => expect(open).toHaveBeenCalled())
     first.unmount()
 
     let rejectDraft!: (reason: Error) => void
     vi.mocked(getExternalWorkDraft).mockReturnValueOnce(new Promise((_resolve, reject) => { rejectDraft = reject }))
     const view = render(<CommentDetail {...props} />)
-    const pending = screen.getByRole('button', { name: 'Send to…' })
-    await waitFor(() => expect(pending).toBeEnabled())
-    fireEvent.click(pending)
-    fireEvent.click(await screen.findByRole('button', { name: 'GitHub' }))
+    await sendTo('GitHub')
     const next = { ...comment, id: 'comment-2', body: 'Move the button' }
     view.rerender(<CommentDetail {...props} selectedComment={next} projectComments={[next]} filteredComments={[next]} />)
     rejectDraft(new Error('late failure'))
@@ -448,10 +539,7 @@ describe('<CommentDetail /> GitHub issue action', () => {
     vi.mocked(getExternalWorkDraft)
       .mockReturnValueOnce(new Promise((resolve) => { resolveFirst = resolve }))
     const { rerender } = render(<CommentDetail {...props} />)
-    const firstButton = screen.getByRole('button', { name: 'Send to…' })
-    await waitFor(() => expect(firstButton).toBeEnabled())
-    fireEvent.click(firstButton)
-    fireEvent.click(await screen.findByRole('button', { name: 'GitHub' }))
+    await sendTo('GitHub')
 
     const next = { ...comment, id: 'comment-2', body: 'Move the button' }
     rerender(<CommentDetail
@@ -484,23 +572,24 @@ describe('<CommentDetail /> GitHub issue action', () => {
     expect(screen.queryByText(/Pin placed at/)).not.toBeInTheDocument()
   })
 
-  it('hides selector context behind a toggle and resets it for the next comment', () => {
+  it('shows the selector in the meta line and follows the selected comment', () => {
     const view = render(<CommentDetail {...props} />)
-    const toggle = screen.getByRole('button', { name: 'Show selector' })
-    expect(toggle).toHaveAttribute('aria-expanded', 'false')
-    expect(screen.queryByText('#hero')).not.toBeInTheDocument()
-
-    fireEvent.click(toggle)
-    expect(screen.getByText('#hero')).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'Hide selector' })).toHaveAttribute('aria-expanded', 'true')
+    expect(screen.getByText(/#hero/)).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Show selector' })).toBeNull()
 
     const next = { ...comment, id: 'comment-2', selector: '#footer' }
     view.rerender(<CommentDetail {...props} selectedComment={next} projectComments={[next]} filteredComments={[next]} />)
-    expect(screen.getByRole('button', { name: 'Show selector' })).toHaveAttribute('aria-expanded', 'false')
-    expect(screen.queryByText('#footer')).not.toBeInTheDocument()
+    expect(screen.getByText(/#footer/)).toBeInTheDocument()
+    expect(screen.queryByText(/#hero/)).toBeNull()
   })
 
-  it('reveals text-range selector and character offsets on demand', () => {
+  it('falls back to the comment id when it is outside the current filter', () => {
+    const other = { ...comment, id: 'comment-9' }
+    render(<CommentDetail {...props} selectedComment={other} selectedIdx={-1} />)
+    expect(screen.getByRole('heading', { name: 'Comment #comment-9' })).toBeInTheDocument()
+  })
+
+  it('uses the text-range container as the selector context', () => {
     const textRange = {
       ...comment,
       targetType: 'text_range' as const,
@@ -518,26 +607,38 @@ describe('<CommentDetail /> GitHub issue action', () => {
     }
     render(<CommentDetail {...props} selectedComment={textRange} projectComments={[textRange]} filteredComments={[textRange]} />)
     expect(screen.getByText('selected')).toBeInTheDocument()
-    expect(screen.queryByText('#article > p')).not.toBeInTheDocument()
-    fireEvent.click(screen.getByRole('button', { name: 'Show selector' }))
-    expect(screen.getByText('#article > p')).toBeInTheDocument()
-    expect(screen.getByText(/chars 7–15/)).toBeInTheDocument()
+    expect(screen.getByText(/#article > p/)).toBeInTheDocument()
   })
 
-  it('renders screenshot and action variants and invokes nearby controls', () => {
+  it('links the preview URL only for http pages', () => {
+    const view = render(<CommentDetail {...props} />)
+    const link = screen.getByRole('link')
+    expect(link.getAttribute('href')).toMatch(/^https:\/\/example\.com\/?$/)
+    expect(link).toHaveAttribute('rel', 'noopener noreferrer')
+
+    const unsafe = { ...comment, pageUrl: 'javascript:alert(1)' }
+    view.rerender(<CommentDetail {...props} selectedComment={unsafe} projectComments={[unsafe]} filteredComments={[unsafe]} />)
+    expect(screen.queryByRole('link')).toBeNull()
+
+    const malformed = { ...comment, pageUrl: 'not a url' }
+    view.rerender(<CommentDetail {...props} selectedComment={malformed} projectComments={[malformed]} filteredComments={[malformed]} />)
+    expect(screen.queryByRole('link')).toBeNull()
+  })
+
+  it('renders screenshot and action variants and invokes nearby controls', async () => {
     const open = vi.spyOn(window, 'open').mockReturnValue(null)
     const { rerender } = render(<CommentDetail
       {...props}
       selectedComment={{ ...comment, screenshotUrl: 'https://cdn.example/image.png' }}
     />)
     expect(screen.getByAltText('Screenshot of https://example.com')).toBeInTheDocument()
-    fireEvent.click(screen.getByRole('button', { name: /Ready for Agent/ }))
-    fireEvent.click(screen.getByRole('button', { name: /Mark Done/ }))
+    fireEvent.click(screen.getByRole('button', { name: /Send to Agent/ }))
     fireEvent.click(screen.getByRole('button', { name: /Reject/ }))
-    fireEvent.click(screen.getByRole('button', { name: /Open page/ }))
+    openMoreActions()
+    fireEvent.click(await screen.findByRole('menuitem', { name: /Mark Done/ }))
     expect(props.toggleReview).toHaveBeenCalledTimes(2)
     expect(props.handleToggleDone).toHaveBeenCalledWith('comment-1')
-    expect(open).toHaveBeenCalledWith('https://example.com', '_blank', 'noopener,noreferrer')
+    expect(open).not.toHaveBeenCalled()
 
     rerender(<CommentDetail
       {...props}
@@ -549,13 +650,16 @@ describe('<CommentDetail /> GitHub issue action', () => {
       }}
     />)
     expect(screen.getByAltText('Feedback screenshot')).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: /Done/ })).toBeInTheDocument()
+    openMoreActions()
+    expect(await screen.findByRole('menuitem', { name: /Mark not done/ })).toBeInTheDocument()
 
     rerender(<CommentDetail
       {...props}
       selectedComment={{ ...comment, implementationStatus: 'ready_for_testing' }}
     />)
-    expect(screen.getByText('Ready for testing')).toHaveClass('text-status-ready-for-testing')
+    expect(screen.getByText('Testing')).toHaveClass('text-status-testing-fg')
+    expect(screen.getByRole('heading', { name: 'Comment #1' })).toHaveAttribute('title', 'comment-1')
+    expect(screen.getByText('No screenshot captured').closest('figure')).toBeInTheDocument()
     open.mockRestore()
   })
 
@@ -565,11 +669,8 @@ describe('<CommentDetail /> GitHub issue action', () => {
       resolveDraft = resolve
     }))
     render(<CommentDetail {...props} />)
-    const button = screen.getByRole('button', { name: 'Send to…' })
-    await waitFor(() => expect(button).toBeEnabled())
-    fireEvent.click(button)
-    const github = await screen.findByRole('button', { name: 'GitHub' })
-    act(() => { github.click(); github.click() })
+    const item = await sendToItem('GitHub')
+    act(() => { item.click(); item.click() })
     expect(getExternalWorkDraft).toHaveBeenCalledTimes(1)
     resolveDraft({ provider: 'github', connected: true, destination: 'acme/site', existing: null, draft: { title: 'Title', body: 'Body' } })
     await screen.findByRole('dialog')
@@ -605,36 +706,42 @@ describe('<CommentDetail /> GitHub issue action', () => {
   it('renders the no-selection state safely', () => {
     render(<CommentDetail {...props} selectedComment={null} />)
     expect(screen.getByText('Select a comment')).toBeInTheDocument()
-    expect(screen.getByText('Pick a feedback item from the list to see the full context, screenshot, and actions.')).toBeInTheDocument()
+    expect(screen.getByText('See the pinned element, what the agent did and the thread.')).toBeInTheDocument()
     expect(screen.queryByText('Select an extension comment')).toBeNull()
+  })
+
+  it('renders project onboarding when the selected project has no feedback', () => {
+    render(
+      <CommentDetail
+        {...props}
+        selectedComment={null}
+        projectComments={[]}
+        filteredComments={[]}
+      />,
+    )
+    expect(screen.getByRole('heading', { name: 'Bring feedback into this project' })).toBeInTheDocument()
   })
 
   it('explains when the selected provider is not connected', async () => {
     vi.mocked(getExternalWorkDraft).mockResolvedValueOnce({ provider: 'github', connected: false, destination: null, existing: null, draft: { title: 'T', body: 'B' } })
     render(<CommentDetail {...props} />)
-    const button = screen.getByRole('button', { name: 'Send to…' })
-    fireEvent.click(button)
-    fireEvent.click(await screen.findByRole('button', { name: 'GitHub' }))
+    await sendTo('Jira')
     expect(await screen.findByRole('alert')).toHaveTextContent('Check Project Settings')
 
     vi.mocked(getExternalWorkDraft).mockResolvedValueOnce({ provider: 'jira', connected: false, destination: null, existing: null, draft: { title: 'T', body: 'B' } })
-    fireEvent.click(button)
-    fireEvent.click(await screen.findByRole('button', { name: 'Jira' }))
+    await sendTo('Jira')
     expect(await screen.findByRole('alert')).toHaveTextContent('Could not prepare the Jira issue')
   })
 
-  it('does not request connection status when no project is selected', () => {
+  it('does not request connection status when no project is selected', async () => {
     render(<CommentDetail {...props} selectedProject="" />)
-    expect(screen.getByRole('button', { name: 'Send to…' })).toBeDisabled()
+    await expectSendDisabled('GitHub')
   })
 
   it('keeps a saved issue openable without a current repository connection', async () => {
     const open = vi.spyOn(window, 'open').mockReturnValue(null)
     render(<CommentDetail {...props} selectedComment={{ ...comment, githubIssue: issue }} />)
-    const button = screen.getByRole('button', { name: 'Send to…' })
-    expect(button).toBeEnabled()
-    fireEvent.click(button)
-    fireEvent.click(await screen.findByRole('button', { name: 'GitHub' }))
+    await sendTo('GitHub')
     expect(open).toHaveBeenCalledWith(issue.issueUrl, '_blank', 'noopener,noreferrer')
     open.mockRestore()
   })
@@ -648,8 +755,7 @@ describe('<CommentDetail /> GitHub issue action', () => {
     })
     vi.mocked(sendExternalWork).mockResolvedValueOnce({ externalId: 'i', externalKey: 'WEB-1', externalUrl: 'https://linear.app/issue/WEB-1', createdAt: 'now', created: true })
     render(<CommentDetail {...props} />)
-    fireEvent.click(screen.getByRole('button', { name: 'Send to…' }))
-    fireEvent.click(await screen.findByRole('button', { name: 'Linear' }))
+    await sendTo('Linear')
     fireEvent.click(await screen.findByRole('button', { name: 'Create issue' }))
     await waitFor(() => expect(open).toHaveBeenCalledWith('https://linear.app/issue/WEB-1', '_blank', 'noopener,noreferrer'))
     expect(opened.opener).toBeNull()
@@ -663,8 +769,7 @@ describe('<CommentDetail /> GitHub issue action', () => {
     })
     vi.mocked(sendExternalWork).mockResolvedValueOnce({ externalId: 'i', externalKey: 'WEB-1', externalUrl: 'https://acme.atlassian.net/browse/WEB-1', createdAt: 'now', created: true })
     render(<CommentDetail {...props} />)
-    fireEvent.click(screen.getByRole('button', { name: 'Send to…' }))
-    fireEvent.click(await screen.findByRole('button', { name: 'Jira' }))
+    await sendTo('Jira')
     expect(await screen.findByRole('dialog')).toHaveTextContent('Send to Jira')
     fireEvent.click(screen.getByRole('button', { name: 'Create issue' }))
     await waitFor(() => expect(sendExternalWork).toHaveBeenCalledWith(
@@ -683,9 +788,7 @@ describe('<CommentDetail /> GitHub issue action', () => {
       })
     vi.spyOn(window, 'open').mockReturnValue(null)
     render(<CommentDetail {...props} />)
-    const send = screen.getByRole('button', { name: 'Send to…' })
-    fireEvent.click(send)
-    fireEvent.click(await screen.findByRole('button', { name: 'Linear' }))
+    await sendTo('Linear')
     fireEvent.click(await screen.findByRole('button', { name: 'Create issue' }))
     expect(await screen.findByRole('alert')).toHaveTextContent('Could not create the external issue')
     fireEvent.click(screen.getByRole('button', { name: 'Create issue' }))
@@ -694,25 +797,19 @@ describe('<CommentDetail /> GitHub issue action', () => {
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
   })
 
-  it('handles incomplete existing work, blocked Linear tabs, and provider-picker cancellation', async () => {
+  it('handles incomplete existing work and blocked Linear tabs', async () => {
     const open = vi.spyOn(window, 'open').mockReturnValue(null)
     vi.mocked(getExternalWorkDraft)
       .mockResolvedValueOnce({ provider: 'linear', connected: true, destination: 'WEB · Web', existing: { externalId: 'i', externalKey: 'WEB-1', externalUrl: '', createdAt: 'now' }, draft: { title: '', body: '' } })
       .mockResolvedValueOnce({ provider: 'linear', connected: true, destination: 'WEB · Web', existing: { externalId: '', externalKey: '', externalUrl: 'https://linear.app/issue/WEB-1', createdAt: 'now' }, draft: { title: '', body: '' } })
       .mockResolvedValueOnce({ provider: 'linear', connected: true, destination: 'WEB · Web', existing: { externalId: 'i', externalKey: 'WEB-1', externalUrl: 'https://linear.app/issue/WEB-1', createdAt: 'now' }, draft: { title: '', body: '' } })
     render(<CommentDetail {...props} />)
-    const send = screen.getByRole('button', { name: 'Send to…' })
-    fireEvent.click(send)
-    fireEvent.click(await screen.findByRole('button', { name: 'Linear' }))
+    await sendTo('Linear')
     expect(await screen.findByRole('alert')).toHaveTextContent('Could not prepare the Linear issue')
-    fireEvent.click(send)
-    fireEvent.click(await screen.findByRole('button', { name: 'Linear' }))
+    await sendTo('Linear')
     expect(await screen.findByRole('alert')).toHaveTextContent('Could not prepare the Linear issue')
-    fireEvent.click(send)
-    fireEvent.click(await screen.findByRole('button', { name: 'Linear' }))
+    await sendTo('Linear')
     await waitFor(() => expect(open).toHaveBeenCalled())
-    fireEvent.click(send)
-    fireEvent.click(await screen.findByRole('button', { name: 'Cancel' }))
     expect(screen.queryByText('Choose a connected project integration.')).toBeNull()
   })
 
@@ -752,7 +849,6 @@ describe('<CommentDetail /> GitHub issue action', () => {
         exitBulkMode={vi.fn()}
         bulkSelectedIds={new Set()}
         toggleSelectAllVisible={vi.fn()}
-        applyBulkAction={vi.fn()}
         toggleBulkSelect={vi.fn()}
         commentsLoading={false}
         commentsError={null}
@@ -869,5 +965,59 @@ describe('<ExternalWorkProviderDialog />', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
     fireEvent.mouseDown(screen.getByRole('presentation'))
     expect(onCancel).toHaveBeenCalledTimes(2)
+  })
+})
+
+it('requires tracker acknowledgment before resolving a pending export',async()=>{
+ vi.mocked(sendExternalWork).mockRejectedValueOnce(new Error('github_issue_recovery_pending'))
+ render(<CommentDetail {...props} />)
+ fireEvent.click(await openExternalWorkDraft())
+ const resolve=await screen.findByRole('button',{name:'Resolve pending export'})
+ expect(resolve).toBeDisabled()
+ fireEvent.click(screen.getByRole('checkbox',{name:'I checked the tracker for an existing issue.'}))
+ fireEvent.click(resolve)
+ await waitFor(()=>expect(resolvePendingExternalWork).toHaveBeenCalledWith('/api','session-token','comment-1','github'))
+ await waitFor(()=>expect(screen.queryByRole('dialog')).toBeNull())
+ expect(screen.getByRole('alert')).toHaveTextContent('Pending export resolved')
+})
+it.each(['reject','success'])('does not apply a late recovery %s to the next comment',async outcome=>{
+ vi.mocked(sendExternalWork).mockRejectedValueOnce(new Error('github_issue_recovery_pending'))
+ let resolve!:(v:{resolved:boolean})=>void,reject!:(e:Error)=>void
+ vi.mocked(resolvePendingExternalWork).mockReturnValueOnce(new Promise((yes,no)=>{resolve=yes;reject=no}))
+ const view=render(<CommentDetail {...props} />);fireEvent.click(await openExternalWorkDraft())
+ fireEvent.click(await screen.findByRole('checkbox',{name:'I checked the tracker for an existing issue.'}))
+ fireEvent.click(screen.getByRole('button',{name:'Resolve pending export'}))
+ const next={...comment,id:'other',body:'Other'}
+ view.rerender(<CommentDetail {...props} selectedComment={next} projectComments={[next]} filteredComments={[next]} />)
+ await act(async()=>{if(outcome==='reject')reject(Error('failed'));else resolve({resolved:true})})
+ expect(screen.queryByRole('alert')).toBeNull()
+})
+it('keeps recovery available if the server reports an active export or non-admin caller',async()=>{
+ vi.mocked(sendExternalWork).mockRejectedValueOnce(new Error('github_issue_recovery_pending'))
+ vi.mocked(resolvePendingExternalWork).mockRejectedValueOnce(Error('tracker_dispatch_active'))
+ render(<CommentDetail {...props} />);fireEvent.click(await openExternalWorkDraft())
+ fireEvent.click(await screen.findByRole('checkbox',{name:'I checked the tracker for an existing issue.'}))
+ fireEvent.click(screen.getByRole('button',{name:'Resolve pending export'}))
+ await waitFor(()=>expect(screen.getByRole('alert')).toHaveTextContent('Only project admins'))
+ expect(screen.getByRole('button',{name:'Resolve pending export'})).toBeEnabled()
+})
+
+describe('CommentScreenshot', () => {
+  it('replaces an expired or broken signed image with a reload action, then retries a fresh link', () => {
+    const retry = vi.fn()
+    const view = render(<CommentScreenshot url="https://signed/old" pageUrl="https://site.test/" onRetry={retry} />)
+    fireEvent.error(screen.getByRole('img', { name: 'Screenshot of https://site.test/' }))
+    expect(screen.getByRole('status')).toHaveTextContent('Screenshot didn’t load')
+    fireEvent.click(screen.getByRole('button', { name: 'Reload screenshot' }))
+    expect(retry).toHaveBeenCalledOnce()
+    view.rerender(<CommentScreenshot url="https://signed/new" pageUrl={null} onRetry={retry} />)
+    expect(screen.getByRole('img', { name: 'Feedback screenshot' })).toHaveAttribute('src', 'https://signed/new')
+  })
+
+  it('explains a failed image without a retry when no refresh is available', () => {
+    render(<CommentScreenshot url="https://signed/old" />)
+    fireEvent.error(screen.getByRole('img', { name: 'Feedback screenshot' }))
+    expect(screen.getByRole('status')).toHaveTextContent('secure link may have expired')
+    expect(screen.queryByRole('button', { name: 'Reload screenshot' })).not.toBeInTheDocument()
   })
 })

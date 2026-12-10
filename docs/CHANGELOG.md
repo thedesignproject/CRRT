@@ -7,6 +7,91 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- Touch screens show an Exit button while choosing what to comment on, so you can leave comment mode without a keyboard.
+
+### Changed
+- New comments save a selector that points at the clicked element even when an active state moves to another tab or card, or nearby ids repeat. Classes that usually mark state, such as `active`, `is-open` or `tab--selected`, are left out of new selectors. If a page names its active state another way, the pin hides instead of moving to the other tab. Selectors shown in the dashboard, issues and agent context can look different from before; saved selectors still resolve.
+- Comment thumbnails show the whole screenshot instead of cropping it to fill the preview.
+
+### Fixed
+- Comment screenshots show the element you selected. Previously, scrolling right after a click, smooth scrolling, or entrance animations could capture a different part of the page or a blank area, as on the crrt.ai home page.
+- Comments on selected text now include a screenshot of the selection.
+- In comment mode, links that navigate as soon as they are pressed (as in the Next.js docs sidebar) no longer leave the page; the click drops a comment instead.
+- In comment mode, dragging a carousel or slider moves it without opening a comment. Click a slide afterwards to comment on it.
+- Screenshots no longer fail on pages using some multi-value font settings (as in the Vercel docs), and no longer paint closed menus kept in hidden web-component slots over the selected element (as on MDN).
+- No screenshot is attached when the selected element is entirely outside the visible area, instead of a picture of something else.
+- Pins stay on their spot in the element through scrolling, resizing, switching between desktop and mobile widths, and content loading above them, including on iPhone Safari. Pins hide while their element is hidden, removed, or scrolled out of its panel.
+- Saved screenshots stored in the page open when clicked, instead of opening a blank tab.
+- On narrow screens, the launcher no longer covers the screenshot while you write a comment.
+
+## [0.3.27] - Unreleased
+
+### Fixed
+- Public widgets now show an error when the server rejects a new comment, keeping the draft so it can be sent again. Previously the send failed silently.
+- Public widgets no longer offer Edit, which only changed the text on screen and was lost on reload. Widgets with a comments adapter keep Edit.
+- Public widgets now show an error and undo the change when the server rejects an approval, instead of showing it as approved until the next reload.
+- Public widgets keep a comment and show an error when the server rejects a delete, instead of hiding it until the next reload.
+- The feedback name dialog keeps keyboard focus on "Log in to CRRT" while it connects, instead of dropping focus out of the dialog.
+- Pin popovers near the bottom of the window open upward, and their action menu opens above the button when there is no room below, so Approve, Edit and Delete stay reachable.
+- Escape closes the "Send feedback to…" and "Send to GitHub/Linear/Jira" dialogs, instead of closing the pin popover behind them. A send in progress can't be dismissed.
+- The widget keeps you signed in across reloads and when opening the agent.
+- Avatar initials keep emoji and other non-basic characters whole, instead of showing a broken character for names that start with one.
+
+This version is prepared for review. Publishing requires the reviewed release commit, release tag, and successful npm workflow.
+
+## [0.3.26] - Unreleased
+
+### Fixed
+- Hosted documents open text feedback only after activating capture with C or the feedback menu, preserving ordinary text selection and copying.
+- Hosted reply and note composers stay within the viewport when their document target is offscreen.
+- Escape dismisses an unsent hosted comment or reply while preserving the draft; C or Resume draft restores it.
+- New hosted comments no longer display the redundant "open" status label.
+
+### Added
+- Conversation adapters can validate and capture quote context through `onTextSelection` during explicit feedback capture.
+
+This version is prepared for review. Publishing requires the reviewed release commit, release tag, and successful npm workflow.
+
+## [0.3.25] - Unreleased
+
+### Added
+- `FeedbackWidget` supports an optional `conversation` data adapter for its standard launcher, pins, composer, and sidebar; it supports host-owned feedback, replies, review actions, and in-memory draft recovery. Hosted documents import this package's source entry point, so shared widget UI changes apply to documents without copying components or updating a second widget dependency.
+- Exported TypeScript types describe the widget props and conversation adapter.
+
+### Changed
+- Hosted document feedback uses the existing widget UI. Pin positions are persisted relative to the clicked element and preserved through reloads, layout changes, and in-memory draft recovery.
+
+### Fixed
+- Starting a whole-document note or a new point clears an abandoned passage, so feedback is saved against the intended target. Pending submissions retain their original selection.
+- Hosted feedback preserves the actual captured text range and content-relative selector, including repeated text and nested paragraphs.
+- Document reader confirmations respect newer session and access decisions; the workspace Feedback tab displays the published body for pinning while keeping unpublished edits separate.
+
+This version is prepared locally. Publishing still requires the release PR, release tag, and successful npm workflow.
+
+## [0.3.24] - Unreleased
+
+### Added
+- The feedback composer includes a Record action. Integrations can supply the optional `onRecord` callback to launch the Chrome-extension recorder; otherwise the widget dispatches `crrt:record-request` and displays instructions for opening the extension.
+
+This version is prepared for the Record stack and is not published until its release tag and npm publish workflow complete. Recording storage, processing, and the Chrome extension are deployed separately from the widget package.
+
+## [0.3.23] - 2026-10-29
+
+Scope: changes that ship in the published `@thedesignproject/crrt` package. Dashboard, API, extension, Storybook addon, and MCP work since `v0.3.22` moves on `trunk` and is not part of this tarball. No public API change — `src/index.ts` still exports only `FeedbackWidget`, with unchanged props — hence a patch release.
+
+### Fixed
+- Modified `C` keypresses no longer open feedback mode. `Cmd`/`Ctrl`/`Alt`/`Shift`+`C` are ignored, so browser and OS shortcuts such as copy pass through to the host app.
+- Screenshot capture supports modern CSS color functions (`oklab()` / `oklch()`). Capture now renders through `html2canvas-pro` 2.5.2, replacing the hand-rolled color-function parser that rewrote inline styles on a cloned document.
+- A comment POST rejected by a Cloud plan limit (HTTP 402/409 with `code: "plan_limit"`) now throws the server's error message instead of returning `null`, so the widget surfaces the limit instead of appearing to fail silently.
+
+### Changed
+- `html2canvas` is gone; screenshot capture bundles `html2canvas-pro` (dev dependency, inlined into `dist/`, not externalized).
+- Agent seat-limit copy now describes the plan's internal-user capacity rather than a fixed five-collaborator limit.
+
+### Added
+- Internal design-system primitives under `src/design-system/` (button, segmented control, section intro). Not part of the published entry point.
+
 ## [0.3.17] - 2026-08-13
 
 ### Added

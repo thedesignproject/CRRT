@@ -197,6 +197,195 @@
       "when": 1789651537642,
       "tag": "0027_uneven_hedge_knight",
       "breakpoints": true
+    },
+    {
+      "idx": 28,
+      "version": "7",
+      "when": 1790154221656,
+      "tag": "0028_cheerful_strong_guy",
+      "breakpoints": true
+    },
+    {
+      "idx": 29,
+      "version": "7",
+      "when": 1790241201172,
+      "tag": "0029_parallel_lifeguard",
+      "breakpoints": true
+    },
+    {
+      "idx": 30,
+      "version": "7",
+      "when": 1790755685554,
+      "tag": "0030_aromatic_prism",
+      "breakpoints": true
+    },
+    {
+      "idx": 31,
+      "version": "7",
+      "when": 1790858334861,
+      "tag": "0031_mushy_frightful_four",
+      "breakpoints": true
+    },
+    {
+      "idx": 32,
+      "version": "7",
+      "when": 1791189707913,
+      "tag": "0032_serious_victor_mancha",
+      "breakpoints": true
+    },
+    {
+      "idx": 33,
+      "version": "7",
+      "when": 1791294898721,
+      "tag": "0033_tracker_recovery_rollout",
+      "breakpoints": true
+    },
+    {
+      "idx": 34,
+      "version": "7",
+      "when": 1791316570474,
+      "tag": "0034_icy_fabian_cortez",
+      "breakpoints": true
+    },
+    {
+      "idx": 35,
+      "version": "7",
+      "when": 1791317113030,
+      "tag": "0035_agent_collaborator_seats",
+      "breakpoints": true
+    },
+    {
+      "idx": 36,
+      "version": "7",
+      "when": 1791319036721,
+      "tag": "0036_widget_agent_workflow",
+      "breakpoints": true
+    },
+    {
+      "idx": 37,
+      "version": "7",
+      "when": 1791464874637,
+      "tag": "0037_widget_share_review_events",
+      "breakpoints": true
+    },
+    {
+      "idx": 38,
+      "version": "7",
+      "when": 1791464968793,
+      "tag": "0038_agent_collaborator_seats_upgrade",
+      "breakpoints": true
+    },
+    {
+      "idx": 39,
+      "version": "7",
+      "when": 1791465212082,
+      "tag": "0039_widget_agent_workflow_upgrade",
+      "breakpoints": true
+    },
+    {
+      "idx": 40,
+      "version": "7",
+      "when": 1791966065485,
+      "tag": "0040_inbox_bulk_assignment",
+      "breakpoints": true
+    },
+    {
+      "idx": 41,
+      "version": "7",
+      "when": 1791969236335,
+      "tag": "0041_cloud_plans",
+      "breakpoints": true
+    },
+    {
+      "idx": 42,
+      "version": "7",
+      "when": 1792062713530,
+      "tag": "0042_storybook_private_feedback",
+      "breakpoints": true
+    },
+    {
+      "idx": 43,
+      "version": "7",
+      "when": 1792134014890,
+      "tag": "0043_legacy_users",
+      "breakpoints": true
+    },
+    {
+      "idx": 44,
+      "version": "7",
+      "when": 1792157758527,
+      "tag": "0044_yearly_billing_windows",
+      "breakpoints": true
+    },
+    {
+      "idx": 45,
+      "version": "7",
+      "when": 1792161845018,
+      "tag": "0045_storybook_screenshots",
+      "breakpoints": true
+    },
+    {
+      "idx": 46,
+      "version": "7",
+      "when": 1793084555804,
+      "tag": "0046_mcp_scoped",
+      "breakpoints": true
+    },
+    {
+      "idx": 47,
+      "version": "7",
+      "when": 1793303533602,
+      "tag": "0047_feedback_version_guard",
+      "breakpoints": true
+    },
+    {
+      "idx": 48,
+      "version": "7",
+      "when": 1793365066252,
+      "tag": "0048_inbox_restore",
+      "breakpoints": true
+    },
+    {
+      "idx": 49,
+      "version": "7",
+      "when": 1793600462660,
+      "tag": "0049_inbox_restore_cloud_fences",
+      "breakpoints": true
+    },
+    {
+      "idx": 50,
+      "version": "7",
+      "when": 1793607214793,
+      "tag": "0050_record_v1",
+      "breakpoints": true
+    },
+    {
+      "idx": 51,
+      "version": "7",
+      "when": 1794377626867,
+      "tag": "0051_mcp_dashboard",
+      "breakpoints": true
+    },
+    {
+      "idx": 52,
+      "version": "7",
+      "when": 1794469906021,
+      "tag": "0052_hosted_documents",
+      "breakpoints": true
+    },
+    {
+      "idx": 53,
+      "version": "7",
+      "when": 1795535780534,
+      "tag": "0053_appsumo_codes",
+      "breakpoints": true
+    },
+    {
+      "idx": 54,
+      "version": "7",
+      "when": 1795591024775,
+      "tag": "0054_included_pro",
+      "breakpoints": true
     }
   ]
 }

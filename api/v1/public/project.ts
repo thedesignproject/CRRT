@@ -1,5 +1,5 @@
 import type { VercelRequest, VercelResponse } from '@vercel/node'
-import { createShare, getProject, getProjectShare, rotateShareToken } from '../../_lib/store.js'
+import { createSystemShare, getProject, getProjectShare, rotateShareToken } from '../../_lib/store.js'
 import { encryptToken, generateAccessToken, generateSlug, hashToken } from '../../_lib/tokens.js'
 import { decryptToken } from '../../_lib/tokens.js'
 import { getAppUrl, getStringQuery, handleOptions, jsonError, methodNotAllowed, setCors } from '../../_lib/http.js'
@@ -12,9 +12,12 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     const projectKey = getStringQuery(req.query.projectKey)
     if (!projectKey) return jsonError(req, res, 400, 'Missing projectKey')
 
+    console.warn('[public/project] deprecated legacy widget Agent session requested', { projectKey })
+
     const project = await getProject(projectKey)
     if (!project) return jsonError(req, res, 404, 'Project not found')
 
+    if (project.widgetPrivate) return jsonError(req, res, 403, 'Use CRRT to share private project feedback')
     let share = await getProjectShare(projectKey)
     let token: string
 
@@ -55,14 +58,11 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       token = generateAccessToken()
       const slug = generateSlug()
       const expiresAt = new Date(Date.now() + 10 * 365 * 24 * 60 * 60 * 1000).toISOString()
-      share = await createShare({
+      share = await createSystemShare({
         projectKey,
-        scopeType: 'project',
-        scopePageUrl: null,
         slug,
         accessTokenHash: hashToken(token),
         accessTokenCiphertext: encryptToken(token),
-        createdBy: 'system',
         expiresAt,
       })
     }

@@ -2,6 +2,8 @@ import type { SupabaseClient } from '@supabase/supabase-js'
 import { getServiceSupabase } from './supabase.js'
 import { parseCommentTarget } from './anchor.js'
 import { reserveExtensionComment } from './extension-comment-limit.js'
+import { uploadExtensionScreenshot } from './extension-screenshot-upload.js'
+import { processExtensionImageCleanup } from './extension-image-cleanup.js'
 import { fromLegacyStatus } from './status.js'
 
 const BUCKET = 'extension-feedback-images'
@@ -10,7 +12,9 @@ const MAX_BODY = 8_000
 const MAX_SELECTOR = 1_000
 const MAX_URL = 2_048
 const MAX_IMAGE_BYTES = 5 * 1024 * 1024
+const MAX_BULK_IDS = 500
 const IMAGE_TYPES = new Set(['image/png', 'image/jpeg', 'image/webp'])
+const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i
 
 export class ExtensionCommentError extends Error {
   constructor(public status: number, message: string) {
@@ -60,6 +64,156 @@ export type ExtensionComment = {
   anchor: Record<string, unknown> | null
 }
 
+export type ExtensionCommentBulkSelection =
+  | { mode: 'ids'; ids: string[] }
+  | { mode: 'all'; excludedIds: string[] }
+
+export type ExtensionCommentBulkResult = {
+  undoItems?: Array<{ id: string; updatedAt: string }>
+  processedIds: string[]
+  skipped: Array<{ id: string; reason: 'not_in_inbox' | 'concurrent_change' | 'storage_delete_failed' | 'mutation_failed' | 'access_changed' }>
+  selectedTotal: number
+}
+
+type InboxBulkRow = { id: string; screenshot_storage_path: string | null }
+
+function bulkIds(value: unknown, name: string, allowEmpty: boolean) {
+  if (!Array.isArray(value) || (!allowEmpty && value.length === 0) || value.length > MAX_BULK_IDS) {
+    throw new ExtensionCommentError(400, `${name} must contain ${allowEmpty ? `at most ${MAX_BULK_IDS}` : `between 1 and ${MAX_BULK_IDS}`} comment ids`)
+  }
+  const ids = [...new Set(value)]
+  if (ids.some((id) => typeof id !== 'string' || !UUID_PATTERN.test(id))) {
+    throw new ExtensionCommentError(400, `${name} must contain valid comment ids`)
+  }
+  return ids as string[]
+}
+
+export function parseExtensionCommentBulkSelection(value: unknown): ExtensionCommentBulkSelection {
+  if (!value || typeof value !== 'object') throw new ExtensionCommentError(400, 'selection is required')
+  const selection = value as { mode?: unknown; ids?: unknown; excludedIds?: unknown }
+  if (selection.mode === 'ids') return { mode: 'ids', ids: bulkIds(selection.ids, 'selection.ids', false) }
+  if (selection.mode === 'all') return { mode: 'all', excludedIds: bulkIds(selection.excludedIds ?? [], 'selection.excludedIds', true) }
+  throw new ExtensionCommentError(400, 'selection.mode must be ids or all')
+}
+
+async function resolveInboxBulkRows(userId: string, selection: ExtensionCommentBulkSelection) {
+  const client = getServiceSupabase()
+  const rows: InboxBulkRow[] = []
+  const excluded = new Set(selection.mode === 'all' ? selection.excludedIds : [])
+  let cursor: string | undefined
+  // Keyset pagination survives rows disappearing between pages without skipping
+  // the next page, and never relies on PostgREST's default row cap.
+  for (;;) {
+    let query = client.from('comments').select('id,screenshot_storage_path')
+      .eq('source', 'extension').eq('created_by_user_id', userId).is('project_id', null)
+      .order('id', { ascending: true }).limit(500)
+    if (selection.mode === 'ids') query = query.in('id', selection.ids)
+    if (cursor) query = query.gt('id', cursor)
+    const { data, error } = await query
+    if (error) throw new Error(error.message)
+    const page = (data as InboxBulkRow[] | null) ?? []
+    rows.push(...page.filter((row) => !excluded.has(row.id)))
+    if (page.length < 500) break
+    cursor = page[page.length - 1]!.id
+  }
+  return rows
+}
+
+function missingSelectionIds(selection: ExtensionCommentBulkSelection, rows: InboxBulkRow[]) {
+  if (selection.mode !== 'ids') return []
+  const found = new Set(rows.map((row) => row.id))
+  return selection.ids.filter((id) => !found.has(id))
+}
+
+export async function bulkAssignExtensionCommentsToProject(
+  userId: string,
+  selection: ExtensionCommentBulkSelection,
+  projectId: string,
+  visibility: 'shared' | 'internal' = 'shared',
+  captureUndo = false,
+): Promise<ExtensionCommentBulkResult> {
+  const rows = await resolveInboxBulkRows(userId, selection)
+  const skipped: ExtensionCommentBulkResult['skipped'] = missingSelectionIds(selection, rows)
+    .map((id) => ({ id, reason: 'not_in_inbox' }))
+  if (rows.length === 0) return { processedIds: [], skipped, selectedTotal: selection.mode === 'ids' ? selection.ids.length : 0 }
+
+  const client = getServiceSupabase()
+  const processedIds: string[] = []
+  const undoItems: Array<{id:string;updatedAt:string}> = []
+  for (let offset = 0; offset < rows.length; offset += 500) {
+    try {
+      const { data, error } = await client.rpc(captureUndo ? 'assign_actor_inbox_feedback_with_versions' : 'assign_actor_inbox_feedback', {
+        p_actor: userId, p_project: projectId, p_ids: rows.slice(offset, offset + 500).map((row) => row.id), p_visibility: visibility,
+      })
+      if (error) {
+        if (error.message === 'forbidden') throw new ExtensionCommentError(403, 'Project access changed. Review the destination and retry.')
+        throw new Error(error.message)
+      }
+      if (captureUndo) undoItems.push(...((data as Array<{id:string;updated_at:string}> | null) ?? []).map(row => ({id:row.id,updatedAt:row.updated_at})))
+      processedIds.push(...((data as Array<{ id: string }> | null) ?? []).map((row) => row.id))
+    } catch (error) {
+      if (processedIds.length === 0) throw error
+      const reason = error instanceof ExtensionCommentError ? 'access_changed' : 'mutation_failed'
+      skipped.push(...rows.slice(offset).map((row) => ({ id: row.id, reason } as const)))
+      break
+    }
+  }
+  const processed = new Set([...processedIds, ...skipped.map((item) => item.id)])
+  for (const row of rows) {
+    if (!processed.has(row.id)) skipped.push({ id: row.id, reason: 'concurrent_change' })
+  }
+  return {
+    processedIds,
+    ...(captureUndo ? {undoItems} : {}),
+    skipped,
+    selectedTotal: selection.mode === 'ids' ? selection.ids.length : rows.length,
+  }
+}
+
+export async function bulkDeleteExtensionComments(
+  userId: string,
+  selection: ExtensionCommentBulkSelection,
+): Promise<ExtensionCommentBulkResult> {
+  const rows = await resolveInboxBulkRows(userId, selection)
+  const skipped: ExtensionCommentBulkResult['skipped'] = missingSelectionIds(selection, rows)
+    .map((id) => ({ id, reason: 'not_in_inbox' }))
+  const client = getServiceSupabase()
+  const deletedRows: InboxBulkRow[] = []
+  // Only the row snapshots returned by DELETE may have their images removed.
+  // A concurrent move, ownership change, or failed DELETE retains its image.
+  for (let offset = 0; offset < rows.length; offset += 100) {
+    try {
+      const { data, error } = await client.from('comments').delete()
+        .eq('source', 'extension').eq('created_by_user_id', userId).is('project_id', null)
+        .in('id', rows.slice(offset, offset + 100).map((row) => row.id))
+        .select('id,screenshot_storage_path')
+      if (error) throw new Error(error.message)
+      const batch = (data as InboxBulkRow[] | null) ?? []
+      deletedRows.push(...batch)
+      const paths = batch.flatMap((row) => row.screenshot_storage_path ? [row.screenshot_storage_path] : [])
+      if (paths.length) {
+        try { await processExtensionImageCleanup(paths) }
+        catch (error) { console.error('Inbox image cleanup deferred to durable queue', error) }
+      }
+    } catch (error) {
+      if (deletedRows.length === 0) throw error
+      skipped.push(...rows.slice(offset).map((row) => ({ id: row.id, reason: 'mutation_failed' } as const)))
+      break
+    }
+  }
+  const processedIds = deletedRows.map((row) => row.id)
+  const processed = new Set([...processedIds, ...skipped.map((item) => item.id)])
+  for (const row of rows) {
+    if (!processed.has(row.id)) skipped.push({ id: row.id, reason: 'concurrent_change' })
+  }
+
+  return {
+    processedIds,
+    skipped,
+    selectedTotal: selection.mode === 'ids' ? selection.ids.length : rows.length,
+  }
+}
+
 export function normalizeExtensionPageUrl(raw: unknown) {
   if (typeof raw !== 'string' || !raw || raw.length > MAX_URL) {
     throw new ExtensionCommentError(400, 'pageUrl must be between 1 and 2048 characters')
@@ -100,7 +254,7 @@ function position(value: unknown, name: string) {
   return value
 }
 
-function parseScreenshot(input: unknown) {
+export function parseScreenshot(input: unknown) {
   if (input === undefined || input === null) return null
   const value = input as { base64?: unknown; mimeType?: unknown }
   if (typeof value.base64 !== 'string' || typeof value.mimeType !== 'string' || !IMAGE_TYPES.has(value.mimeType)) {
@@ -159,7 +313,9 @@ export async function listExtensionComments(
 ) {
   const client = getServiceSupabase()
   const { page, limit } = parseExtensionPagination(input)
-  let query = client.from('comments').select(SELECT, { count: 'exact' })
+  let query = (input.projectId
+    ? client.rpc('read_project_feedback', { p_project: input.projectId, p_actor: userId } as never)
+    : client.from('comments')).select(SELECT, { count: 'exact' })
   if (input.projectId) {
     query = query.eq('project_id', input.projectId)
       .not('url', 'is', null)
@@ -173,8 +329,11 @@ export async function listExtensionComments(
   query = query.order('created_at', { ascending: false }).range((page - 1) * limit, page * limit - 1)
   if (input.pageUrl !== undefined) query = query.eq('url', normalizeExtensionPageUrl(input.pageUrl).pageUrl)
   const { data, error, count } = await query
-  if (error) throw new Error(error.message)
-  const renderable = (data ?? []).filter(hasRenderableTarget)
+  if (error) {
+    if (error.message === 'forbidden') throw new ExtensionCommentError(403, 'Forbidden')
+    throw new Error(error.message)
+  }
+  const renderable = ((data as unknown as Parameters<typeof serialize>[1][] | null) ?? []).filter(hasRenderableTarget)
   return { items: await Promise.all(renderable.map((row) => serialize(client, row, userId))), page, limit, total: count ?? 0 }
 }
 
@@ -211,14 +370,14 @@ export async function createExtensionComment(
   }).select(SELECT).single()
   if (error) throw new Error(error.message)
   // Persist the cleanup reference before writing an object. If upload and its
-  // rollback both fail, the owned row remains visible and DELETE is retryable.
+  // rollback both fail, durable deletion receipts remain eligible for cleanup.
   if (screenshot && screenshotStoragePath) {
-    const { error: uploadError } = await client.storage.from(BUCKET).upload(screenshotStoragePath, screenshot.buffer, {
-      contentType: screenshot.mimeType, upsert: false,
-    })
+    let uploadError:{message:string}|null
+    try { ({error:uploadError}=await uploadExtensionScreenshot(client,userId,data.id,screenshotStoragePath,screenshot.buffer,screenshot.mimeType)) }
+    catch(error){uploadError={message:error instanceof Error ? error.message : 'Upload unavailable'}}
     if (uploadError) {
       try { await deleteExtensionComment(userId, data.id) }
-      catch { throw new Error('Screenshot upload failed; comment retained for cleanup. Reload your comments before retrying.') }
+      catch { throw new Error('Screenshot upload failed; cleanup reference retained. Reload your comments before retrying.') }
       throw new Error(`Screenshot upload failed: ${uploadError.message}`)
     }
   }
@@ -257,16 +416,13 @@ export async function assignExtensionCommentToProject(
   visibility: 'shared' | 'internal' = 'shared',
 ) {
   const client = getServiceSupabase()
-  const { data, error } = await client.from('comments')
-    .update({ project_id: projectId, visibility, updated_at: new Date().toISOString() })
-    .eq('id', commentId)
-    .eq('source', 'extension')
-    .eq('created_by_user_id', userId)
-    .is('project_id', null)
-    .select(SELECT)
-    .maybeSingle()
-  if (error) throw new Error(error.message)
-  if (data) return serialize(client, data as CommentRow, userId)
+  const { error } = await client.rpc('assign_actor_inbox_feedback', {
+    p_actor: userId, p_project: projectId, p_ids: [commentId], p_visibility: visibility,
+  })
+  if (error) {
+    if (error.message === 'forbidden') throw new ExtensionCommentError(403, 'Project access changed. Review the destination and retry.')
+    throw new Error(error.message)
+  }
 
   const { data: current, error: currentError } = await client.from('comments')
     .select(SELECT)
@@ -282,20 +438,15 @@ export async function assignExtensionCommentToProject(
   return serialize(client, current as CommentRow, userId)
 }
 
-export async function deleteExtensionComment(userId: string, commentId: string) {
+export async function deleteExtensionComment(userId: string, commentId: string, cleanupOnly = false) {
   const client = getServiceSupabase()
-  const { data, error } = await client.from('comments')
-    .select('screenshot_storage_path')
-    .eq('id', commentId).eq('source', 'extension').eq('created_by_user_id', userId)
-    .maybeSingle()
+  // Delete + durable cleanup receipt commit atomically. An owned tombstone lets
+  // a retry recover even when the first response or storage removal was lost.
+  const { data, error } = await client.rpc(cleanupOnly ? 'get_deleted_extension_feedback' : 'delete_actor_extension_feedback', { p_actor: userId, p_id: commentId })
   if (error) throw new Error(error.message)
   if (!data) throw new ExtensionCommentError(404, 'Comment not found')
-  if (data.screenshot_storage_path) {
-    const { error: storageError } = await client.storage.from(BUCKET).remove([data.screenshot_storage_path])
+  if (data.path) {
+    const { error: storageError } = await client.storage.from(BUCKET).remove([data.path])
     if (storageError) throw new Error(`Screenshot deletion failed: ${storageError.message}`)
   }
-  // Retain the row/path on storage failure so a later DELETE can retry cleanup.
-  const { error: deleteError } = await client.from('comments').delete()
-    .eq('id', commentId).eq('source', 'extension').eq('created_by_user_id', userId)
-  if (deleteError) throw new Error(deleteError.message)
 }

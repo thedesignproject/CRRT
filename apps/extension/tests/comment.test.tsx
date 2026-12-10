@@ -3,6 +3,21 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { useState } from 'react'
 import { readFileSync } from 'node:fs'
 
+// Reuse deterministic record fixtures across adapters; these mocked functions never make requests.
+vi.mock('../lib/local-feedback', async () => {
+  const api = await import('../lib/comments-api')
+  const map = (row: any) => ({ ...row, projectId: 'local', reviewStatus: row.reviewStatus ?? 'open', imageUrl: row.screenshotUrl, authorName: row.authorName ?? 'You' })
+  return { localComments: {
+    label: 'Local feedback · This browser only',
+    async list(pageUrl: string) {
+      const items: any[] = []; let page = 1; let total = 0
+      do { const result = await api.listPageComments(pageUrl, page++); items.push(...result.items.map(map)); total = result.total; if (!result.items.length) break } while (items.length < total)
+      return items
+    },
+    async create(payload: any) { return map(await api.createPageComment({ ...payload, screenshot: payload.imageBase64 ? { base64: payload.imageBase64, mimeType: payload.imageMimeType } : null })) },
+    update: api.updatePageComment, remove: api.deletePageComment,
+  } }
+})
 const storage = vi.hoisted(() => ({ addListener: vi.fn(), removeListener: vi.fn() }))
 const sendMessage = vi.hoisted(() => vi.fn())
 const disconnectPageHost = vi.hoisted(() => vi.fn())
@@ -35,7 +50,7 @@ let target: HTMLElement
 beforeEach(() => {
   vi.clearAllMocks()
   sendMessage.mockResolvedValue({ ok: true })
-  vi.mocked(extensionSession).mockResolvedValue({ email: 'user@example.com', accessToken: 'token' })
+  vi.mocked(extensionSession).mockResolvedValue({ email: 'user@example.com', accessToken: 'token', userId: 'user-1' })
   vi.mocked(listExtensionProjects).mockResolvedValue([])
   resolveProjectForPage.mockReset().mockResolvedValue(null)
   vi.mocked(listPageComments).mockResolvedValue({ items: [comment], total: 1 })
@@ -76,8 +91,10 @@ async function selectTarget(view: ReturnType<typeof setup>) {
   expect(view.ui.getByRole('menuitem', { name: /Drop comment/ })).toBe(drop)
   fireEvent.click(drop)
   fireEvent.mouseMove(target)
-  expect(target.style.outlineWidth).toBe('2px')
-  fireEvent.mouseMove(view.host); expect(target.style.outline).toBe('')
+  await waitFor(() => expect(view.container.querySelector<HTMLElement>('[data-fw-selector-frame]')?.style.opacity).toBe('1'))
+  expect(target.style.outline).toBe('')
+  fireEvent.mouseMove(view.host)
+  await waitFor(() => expect(view.container.querySelector<HTMLElement>('[data-fw-selector-frame]')?.style.opacity).toBe('0'))
   fireEvent.mouseMove(target)
   fireEvent.click(target, { clientX: 30, clientY: 40 })
   return view.ui.findByPlaceholderText('Leave your comment…')
@@ -507,7 +524,7 @@ it('preserves a draft and screenshot when tokens refresh for the same account', 
   await act(async () => {})
   const textarea = await selectTarget(view)
   fireEvent.change(textarea, { target: { value: 'Do not lose this draft' } })
-  vi.mocked(extensionSession).mockResolvedValue({ email: 'user@example.com', accessToken: 'refreshed-token' })
+  vi.mocked(extensionSession).mockResolvedValue({ email: 'user@example.com', accessToken: 'refreshed-token', userId: 'user-1' })
   await act(async () => { storage.addListener.mock.calls[0][0]() })
   expect(view.ui.getByPlaceholderText('Leave your comment…')).toBe(textarea)
   expect(textarea).toHaveValue('Do not lose this draft')
@@ -519,7 +536,7 @@ it('preserves a draft and screenshot when tokens refresh for the same account', 
 })
 
 it('uses the current account email initial without asking for a display name', async () => {
-  vi.mocked(extensionSession).mockResolvedValue({ email: 'admin@crrt.local', accessToken: 'token' })
+  vi.mocked(extensionSession).mockResolvedValue({ email: 'admin@crrt.local', accessToken: 'token', userId: 'user-1' })
   const view = setup()
   await view.ui.findByRole('button', { name: 'Open CRRT menu' })
   await selectTarget(view)
@@ -614,42 +631,24 @@ it('renews private pin images without resetting edits and ignores offline or lat
   await act(async () => resolve({ items: [], total: 0 }))
 })
 
-it('opens extension sign-in from the logged-out carrot and restores the menu after login', async () => {
+it('opens the local carrot without requiring sign-in and preserves feedback across login', async () => {
   vi.mocked(extensionSession).mockResolvedValue(null)
-  const view = setup()
-  await act(async () => {})
+  const view = setup(); await act(async () => {})
+  fireEvent.click(view.ui.getByRole('button', { name: 'Open CRRT menu' }))
+  await view.ui.findByRole('menuitem', { name: /Drop comment/ })
   expect(sendMessage).not.toHaveBeenCalled()
-  expect(listPageComments).not.toHaveBeenCalled()
-  fireEvent.click(view.ui.getByRole('button', { name: 'Open CRRT menu' }))
-  await waitFor(() => expect(sendMessage).toHaveBeenCalledWith({ type: 'auth:open-popup' }))
-  expect(view.ui.getByRole('button', { name: 'Open CRRT menu' })).toHaveAttribute('aria-expanded', 'false')
-  expect(view.ui.queryByRole('menuitem', { name: /Drop comment/ })).toBeNull()
-  expect(view.ui.queryByPlaceholderText('Leave your comment…')).toBeNull()
-  vi.mocked(extensionSession).mockResolvedValue({ email: 'user@example.com', accessToken: 'token' })
+  vi.mocked(extensionSession).mockResolvedValue({ email: 'user@example.com', accessToken: 'token', userId: 'user-1' })
   await act(async () => { storage.addListener.mock.calls[0][0]() })
-  fireEvent.click(view.ui.getByRole('button', { name: 'Open CRRT menu' }))
-  await view.ui.findByRole('button', { name: 'Close CRRT menu' })
-  expect(sendMessage).toHaveBeenCalledTimes(1)
+  await waitFor(() => expect(view.container.querySelector('[data-fw-pin]')).not.toBeNull())
   expect(globalThis.fetch).not.toHaveBeenCalled()
 })
 
-it('keeps the launcher closed and shows retry guidance when popup or auth fails', async () => {
-  vi.mocked(extensionSession).mockResolvedValue(null)
-  const view = setup()
-  await act(async () => {})
-  for (const response of [{ ok: false, error: 'not supported' }, undefined]) {
-    sendMessage.mockResolvedValueOnce(response)
-    await act(async () => { fireEvent.click(view.ui.getByRole('button', { name: 'Open CRRT menu' })) })
-    expect(view.ui.getByRole('alert')).toHaveTextContent('Click CRRT in Chrome’s toolbar to sign in.')
-    fireEvent.click(view.ui.getByRole('button', { name: 'Dismiss error' }))
-  }
-  for (const reason of [new Error('Auth unavailable'), 'offline']) {
-    vi.mocked(extensionSession).mockRejectedValueOnce(reason)
-    await act(async () => { fireEvent.click(view.ui.getByRole('button', { name: 'Open CRRT menu' })) })
-    expect(view.ui.getByRole('alert')).toHaveTextContent(reason instanceof Error ? reason.message : 'Could not open CRRT')
-    fireEvent.click(view.ui.getByRole('button', { name: 'Dismiss error' }))
-  }
-  expect(view.ui.getByRole('button', { name: 'Open CRRT menu' })).toHaveAttribute('aria-expanded', 'false')
+it('keeps local feedback usable when account refresh fails', async () => {
+  vi.mocked(extensionSession).mockRejectedValueOnce(new Error('Auth unavailable'))
+  const view = setup(); await act(async () => {})
+  fireEvent.click(view.ui.getByRole('button', { name: 'Open CRRT menu' }))
+  await view.ui.findByRole('menuitem', { name: /Drop comment/ })
+  expect(sendMessage).not.toHaveBeenCalled()
 })
 
 it('persists edits/deletes and leaves failed mutations visible for retry', async () => {
@@ -692,12 +691,12 @@ it('shows load and submit errors; clearing auth removes private pins', async () 
   vi.mocked(createPageComment).mockRejectedValueOnce(new Error('Sign in from the extension'))
   fireEvent.click(view.ui.getByRole('button', { name: 'Send' })); await view.ui.findByText('Sign in from the extension')
   expect(createPageComment).toHaveBeenLastCalledWith(expect.objectContaining({ screenshot: null }))
-  vi.mocked(extensionSession).mockResolvedValue({ email: 'another@example.com', accessToken: 'other' })
+  vi.mocked(extensionSession).mockResolvedValue({ email: 'another@example.com', accessToken: 'other', userId: 'user-1' })
   await act(async () => { storage.addListener.mock.calls[0][0]() })
   await waitFor(() => expect(view.container.querySelector('[data-fw-pin]')).not.toBeNull())
   vi.mocked(extensionSession).mockResolvedValue(null)
   await act(async () => { storage.addListener.mock.calls[0][0]() })
-  expect(view.container.querySelector('[data-fw-pin]')).toBeNull()
+  expect(view.container.querySelector('[data-fw-pin]')).not.toBeNull()
   expect(view.ui.queryByRole('textbox')).toBeNull()
   view.unmount(); expect(storage.removeListener).toHaveBeenCalled()
 })
