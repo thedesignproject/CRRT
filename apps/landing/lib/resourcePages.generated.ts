@@ -251,6 +251,41 @@ export const resourcePages = [
     "description": "Review prototype navigation by checking direct links, in-app transitions, Back and Forward, reload, and state restoration. Record which behavior the…"
   },
   {
+    "path": "/resources/how-to-review-component-interactions-as-well-as-visuals",
+    "title": "How to review component interactions as well as visuals | CRRT",
+    "description": "Review component interactions by exercising activation, focus, state changes, cancellation, failure, and recovery as well as appearance. Record the…"
+  },
+  {
+    "path": "/resources/what-can-screenshot-comparison-prove-and-what-can-it-miss",
+    "title": "What can screenshot comparison prove—and what can it miss? | CRRT",
+    "description": "Screenshot comparison can show that captured pixels differ under recorded conditions. It cannot by itself explain intent, prove interaction behavior,…"
+  },
+  {
+    "path": "/resources/how-to-distinguish-intentional-visual-changes-from-regressions",
+    "title": "How to distinguish intentional visual changes from regressions | CRRT",
+    "description": "Distinguish intentional visual change from regression by comparing the difference with an accepted request, its scope, and preserved constraints.…"
+  },
+  {
+    "path": "/resources/how-to-stabilize-screenshots-for-reliable-comparisons",
+    "title": "How to stabilize screenshots for reliable comparisons | CRRT",
+    "description": "Stabilize screenshots by controlling the environment, content, viewport, fonts, theme, and state before capture. Handle volatile regions deliberately…"
+  },
+  {
+    "path": "/resources/how-to-review-keyboard-access-after-an-agent-ui-change",
+    "title": "How to review keyboard access after an agent UI change | CRRT",
+    "description": "Review keyboard access after a UI change by completing the affected task without a pointer and checking focus visibility, order, activation, and…"
+  },
+  {
+    "path": "/resources/how-to-verify-error-messages-help-users-recover",
+    "title": "How to verify error messages help users recover | CRRT",
+    "description": "Verify an error message by triggering the failure, understanding the explanation, correcting the problem, and completing the task. Review retained…"
+  },
+  {
+    "path": "/resources/how-to-check-layout-after-text-zoom-and-content-expansion",
+    "title": "How to check layout after text zoom and content expansion | CRRT",
+    "description": "Check layout after text enlargement and content expansion by repeating the real task with larger text, long labels, and multiline messages. Look for…"
+  },
+  {
     "path": "/resources/how-to-define-review-rounds-without-endless-revisions",
     "title": "How to define review rounds without endless revisions | CRRT",
     "description": "Define review rounds with a named build, decision scope, response window, owner, and completion criteria. Preserve new requests without silently…"
@@ -261,9 +296,24 @@ export const resourcePages = [
     "description": "Distinguish product feedback from new project scope by comparing the request with the accepted task, behavior, and review criteria. A newly discovered…"
   },
   {
+    "path": "/resources/screenshot-comments-versus-element-pinned-feedback",
+    "title": "Screenshot comments versus element-pinned feedback | CRRT",
+    "description": "Screenshot comments preserve one visual state; element-pinned feedback can also identify the target in the reviewed interface. Choose evidence…"
+  },
+  {
+    "path": "/resources/slack-only-review-versus-feedback-attached-to-a-prototype",
+    "title": "Slack-only review versus feedback attached to a prototype | CRRT",
+    "description": "Slack can support discussion, while feedback attached to a prototype can preserve visual target and review context. Choose where the durable decision…"
+  },
+  {
     "path": "/resources/manual-prompts-versus-mcp-feedback-handoff",
     "title": "Manual prompts versus MCP feedback handoff | CRRT",
     "description": "Manual prompts and MCP retrieval differ in how context reaches an agent. A copied prompt is a reviewed snapshot; a supported MCP connection can…"
+  },
+  {
+    "path": "/resources/inflight-and-crrt-which-prototype-review-workflow-fits",
+    "title": "Inflight and CRRT: which prototype review workflow fits? | CRRT",
+    "description": "Compare Inflight and CRRT using the prototype surfaces, feedback formats, handoff path, access model, and verification your team needs. Test a…"
   },
   {
     "path": "/resources/hex-rgb-converter",

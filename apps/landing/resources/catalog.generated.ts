@@ -406,6 +406,62 @@ export const resourceCatalog: ResourceSummary[] = [
     "minutes": 2
   },
   {
+    "slug": "how-to-review-component-interactions-as-well-as-visuals",
+    "track": "design-systems",
+    "title": "How to review component interactions as well as visuals",
+    "description": "Review component interactions by exercising activation, focus, state changes, cancellation, failure, and recovery as well as appearance. Record the…",
+    "takeaway": "Choose meaningful sequences. Verify recovery and integration.",
+    "minutes": 2
+  },
+  {
+    "slug": "what-can-screenshot-comparison-prove-and-what-can-it-miss",
+    "track": "design-systems",
+    "title": "What can screenshot comparison prove—and what can it miss?",
+    "description": "Screenshot comparison can show that captured pixels differ under recorded conditions. It cannot by itself explain intent, prove interaction behavior,…",
+    "takeaway": "Control the comparison. Review baseline updates.",
+    "minutes": 2
+  },
+  {
+    "slug": "how-to-distinguish-intentional-visual-changes-from-regressions",
+    "track": "design-systems",
+    "title": "How to distinguish intentional visual changes from regressions",
+    "description": "Distinguish intentional visual change from regression by comparing the difference with an accepted request, its scope, and preserved constraints.…",
+    "takeaway": "Recover the accepted intent. Accept the new reference explicitly.",
+    "minutes": 2
+  },
+  {
+    "slug": "how-to-stabilize-screenshots-for-reliable-comparisons",
+    "track": "design-systems",
+    "title": "How to stabilize screenshots for reliable comparisons",
+    "description": "Stabilize screenshots by controlling the environment, content, viewport, fonts, theme, and state before capture. Handle volatile regions deliberately…",
+    "takeaway": "Fix the environment. Review the resulting evidence.",
+    "minutes": 2
+  },
+  {
+    "slug": "how-to-review-keyboard-access-after-an-agent-ui-change",
+    "track": "design-systems",
+    "title": "How to review keyboard access after an agent UI change",
+    "description": "Review keyboard access after a UI change by completing the affected task without a pointer and checking focus visibility, order, activation, and…",
+    "takeaway": "Start from a predictable location. Record actual results.",
+    "minutes": 2
+  },
+  {
+    "slug": "how-to-verify-error-messages-help-users-recover",
+    "track": "design-systems",
+    "title": "How to verify error messages help users recover",
+    "description": "Verify an error message by triggering the failure, understanding the explanation, correcting the problem, and completing the task. Review retained…",
+    "takeaway": "Trigger an authentic failure state. Confirm completion.",
+    "minutes": 2
+  },
+  {
+    "slug": "how-to-check-layout-after-text-zoom-and-content-expansion",
+    "track": "design-systems",
+    "title": "How to check layout after text zoom and content expansion",
+    "description": "Check layout after text enlargement and content expansion by repeating the real task with larger text, long labels, and multiline messages. Look for…",
+    "takeaway": "Choose a representative flow. Verify the corrected task.",
+    "minutes": 2
+  },
+  {
     "slug": "how-to-define-review-rounds-without-endless-revisions",
     "track": "ai-prototyping",
     "title": "How to define review rounds without endless revisions",
@@ -422,11 +478,35 @@ export const resourceCatalog: ResourceSummary[] = [
     "minutes": 2
   },
   {
+    "slug": "screenshot-comments-versus-element-pinned-feedback",
+    "track": "agentic-workflows",
+    "title": "Screenshot comments versus element-pinned feedback",
+    "description": "Screenshot comments preserve one visual state; element-pinned feedback can also identify the target in the reviewed interface. Choose evidence…",
+    "takeaway": "Compare the location evidence. Verify the outcome.",
+    "minutes": 2
+  },
+  {
+    "slug": "slack-only-review-versus-feedback-attached-to-a-prototype",
+    "track": "agentic-workflows",
+    "title": "Slack-only review versus feedback attached to a prototype",
+    "description": "Slack can support discussion, while feedback attached to a prototype can preserve visual target and review context. Choose where the durable decision…",
+    "takeaway": "Separate discussion from evidence. Close the loop.",
+    "minutes": 2
+  },
+  {
     "slug": "manual-prompts-versus-mcp-feedback-handoff",
     "track": "agentic-workflows",
     "title": "Manual prompts versus MCP feedback handoff",
     "description": "Manual prompts and MCP retrieval differ in how context reaches an agent. A copied prompt is a reviewed snapshot; a supported MCP connection can…",
     "takeaway": "Compare freshness requirements. Verify after implementation.",
+    "minutes": 2
+  },
+  {
+    "slug": "inflight-and-crrt-which-prototype-review-workflow-fits",
+    "track": "agentic-workflows",
+    "title": "Inflight and CRRT: which prototype review workflow fits?",
+    "description": "Compare Inflight and CRRT using the prototype surfaces, feedback formats, handoff path, access model, and verification your team needs. Test a…",
+    "takeaway": "Start with the real review task. Choose with explicit gaps.",
     "minutes": 2
   },
   {
