@@ -41,7 +41,8 @@ afterEach(() => {
   document.getElementById('resource-page-data')?.remove()
 })
 
-it.each([resources[0], resources.find(resource => resource.tool)!])('preserves the $slug resource in the application fallback', resource => {
+// One core tool (ResourceTool) and one extended tool (ExtendedResourceTools).
+it.each([resources[0], resources.find(resource => resource.tool === 'contrast')!, resources.find(resource => resource.tool === 'hex-rgb')!])('preserves the $slug resource in the application fallback', resource => {
   window.history.replaceState({}, '', resourcePath(resource))
   const data = document.createElement('script')
   data.id = 'resource-page-data'

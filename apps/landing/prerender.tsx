@@ -5,6 +5,8 @@ import { DocsApp } from './docs/DocsApp'
 import { ThemeProvider } from '../../src/design-system'
 import { ResourcesPage } from './resources/ResourcesPage'
 import { ResourceTool } from './resources/ResourceTool'
+import { ExtendedResourceTools } from './resources/ExtendedResourceTools'
+import { isCoreTool } from './resources/model'
 import { ResourceArticle } from './resources/ResourceArticle'
 import { ResourcesIndex } from './resources/ResourcesIndex'
 import { resources, resourcePath } from './resources/content'
@@ -19,7 +21,7 @@ export function render(pathname: string) {
   const Legal = legalPages[pathname]
   return renderToString(
     <ThemeProvider>
-      {pathname === '/' ? <MarketingPage /> : Legal ? <Legal /> : pathname.startsWith('/resources') ? <ResourcesPage pathname={pathname} article={article}>{pathname === '/resources' ? <ResourcesIndex /> : article && <ResourceArticle resource={article} tool={article.tool && <ResourceTool kind={article.tool} />} />}</ResourcesPage> : <DocsApp initialPath={pathname} />}
+      {pathname === '/' ? <MarketingPage /> : Legal ? <Legal /> : pathname.startsWith('/resources') ? <ResourcesPage pathname={pathname} article={article}>{pathname === '/resources' ? <ResourcesIndex /> : article && <ResourceArticle resource={article} tool={article.tool && (isCoreTool(article.tool) ? <ResourceTool kind={article.tool} /> : <ExtendedResourceTools kind={article.tool} config={article.toolConfig} />)} />}</ResourcesPage> : <DocsApp initialPath={pathname} />}
     </ThemeProvider>,
   )
 }
