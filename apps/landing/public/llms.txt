@@ -69,9 +69,19 @@ A human must create the handoff and provide its share slug and scoped token. Ann
 - [How to distinguish a convincing mockup from a working flow](https://crrt.ai/resources/how-to-distinguish-a-convincing-mockup-from-a-working-flow): Identify the task boundary. Communicate prototype limits.
 - [How to review generated tables with realistic data](https://crrt.ai/resources/how-to-review-generated-tables-with-realistic-data): Choose representative fixtures. Verify the accepted correction.
 - [How to check navigation and back-button behavior in a prototype](https://crrt.ai/resources/how-to-check-navigation-and-back-button-behavior-in-a-prototype): Map the meaningful routes. Verify the full route sequence.
+- [How to review component interactions as well as visuals](https://crrt.ai/resources/how-to-review-component-interactions-as-well-as-visuals): Choose meaningful sequences. Verify recovery and integration.
+- [What can screenshot comparison prove—and what can it miss?](https://crrt.ai/resources/what-can-screenshot-comparison-prove-and-what-can-it-miss): Control the comparison. Review baseline updates.
+- [How to distinguish intentional visual changes from regressions](https://crrt.ai/resources/how-to-distinguish-intentional-visual-changes-from-regressions): Recover the accepted intent. Accept the new reference explicitly.
+- [How to stabilize screenshots for reliable comparisons](https://crrt.ai/resources/how-to-stabilize-screenshots-for-reliable-comparisons): Fix the environment. Review the resulting evidence.
+- [How to review keyboard access after an agent UI change](https://crrt.ai/resources/how-to-review-keyboard-access-after-an-agent-ui-change): Start from a predictable location. Record actual results.
+- [How to verify error messages help users recover](https://crrt.ai/resources/how-to-verify-error-messages-help-users-recover): Trigger an authentic failure state. Confirm completion.
+- [How to check layout after text zoom and content expansion](https://crrt.ai/resources/how-to-check-layout-after-text-zoom-and-content-expansion): Choose a representative flow. Verify the corrected task.
 - [How to define review rounds without endless revisions](https://crrt.ai/resources/how-to-define-review-rounds-without-endless-revisions): Set the round’s purpose. Close and hand back.
 - [How to distinguish product feedback from new project scope](https://crrt.ai/resources/how-to-distinguish-product-feedback-from-new-project-scope): Recover the agreement. Record and verify the accepted work.
+- [Screenshot comments versus element-pinned feedback](https://crrt.ai/resources/screenshot-comments-versus-element-pinned-feedback): Compare the location evidence. Verify the outcome.
+- [Slack-only review versus feedback attached to a prototype](https://crrt.ai/resources/slack-only-review-versus-feedback-attached-to-a-prototype): Separate discussion from evidence. Close the loop.
 - [Manual prompts versus MCP feedback handoff](https://crrt.ai/resources/manual-prompts-versus-mcp-feedback-handoff): Compare freshness requirements. Verify after implementation.
+- [Inflight and CRRT: which prototype review workflow fits?](https://crrt.ai/resources/inflight-and-crrt-which-prototype-review-workflow-fits): Start with the real review task. Choose with explicit gaps.
 - [HEX / RGB converter](https://crrt.ai/resources/hex-rgb-converter): Convert opaque sRGB color notation while preserving channel values.
 - [Similar-color finder](https://crrt.ai/resources/similar-color-finder): Highlight opaque color pairs within an explicit RGB channel-distance threshold.
 - [Type-scale and line-height playground](https://crrt.ai/resources/type-scale-playground): Compare heading size, body size, and body line height on editable sample content.
