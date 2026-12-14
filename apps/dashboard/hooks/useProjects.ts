@@ -65,6 +65,7 @@ export function useProjects(apiBase: string, accessToken: string): UseProjectsRe
       setProjects((prev) => [...prev, project])
       return project
     }
+    // The claim returns the owner's role and capabilities, so owner-only controls show right away.
     const project = await apiClaimProject(apiBase, accessToken, projectKey, name)
     setProjects((prev) => [...prev, project])
     return project

@@ -30,6 +30,12 @@ const fixtures = vi.hoisted(() => ({
   agentSession: null as null | { shareId: string },
   agentShareState: null as null | Record<string, any>,
   updateVisibility: vi.fn(),
+  answerConflict: vi.fn(),
+  nextSteps: vi.fn(),
+  reloadSteps: vi.fn(),
+  agentRuns: vi.fn(),
+  directDelivery: vi.fn(),
+  refreshCommentsInBackground: vi.fn(),
   fn: vi.fn(),
   superadmin: false,
   signedIn: true,
@@ -46,6 +52,11 @@ vi.mock('./api', () => ({
   createShare: fixtures.createShare,
   getPrompt: fixtures.getPrompt,
   beginBillingCheckout: fixtures.beginCheckout,
+  answerNextStepConflict: fixtures.answerConflict,
+}))
+vi.mock('./hooks/useProjectData', () => ({
+  useNextSteps: (...args: unknown[]) => { fixtures.nextSteps(...args); return { data: null, error: null, reload: fixtures.reloadSteps } },
+  useAgentRuns: (...args: unknown[]) => { fixtures.agentRuns(...args); return { data: [], error: null, reload: vi.fn() } },
 }))
 
 vi.mock('./hooks/useAuth', () => ({
@@ -74,8 +85,10 @@ vi.mock('./hooks/useComments', () => ({
     loading: false,
     error: null,
     refresh: fixtures.fn,
+    refreshInBackground: fixtures.refreshCommentsInBackground,
   }),
 }))
+vi.mock('./hooks/useDirectDelivery', () => ({ useDirectDelivery: fixtures.directDelivery }))
 vi.mock('./hooks/useAgentSession', () => ({
   useAgentSession: (_apiBase: string, _accessToken: string, project: string | null, ids: string[], enabled: boolean) => {
     fixtures.agentEnabled(enabled)
@@ -101,6 +114,7 @@ vi.mock('./components/CommentDetail', () => ({
     selectedComment?: { id: string; visibility?: 'shared' | 'internal' } | null
     onVisibilityChange?: (id: string, visibility: 'shared' | 'internal') => void
     onConnectStorybook?: () => void
+    onOpenIntegrations?: () => void
     storybookConnected?: boolean
   }) => <div data-storybook-connected={props.storybookConnected} data-testid="detail" data-read-only={props.readOnly} data-comment-id={props.selectedComment?.id}>
     {props.apiBase}:{props.accessToken}:{props.selectedComment?.visibility ?? 'none'}
@@ -110,6 +124,7 @@ vi.mock('./components/CommentDetail', () => ({
     )}>change audience</button>}
     <button onClick={() => props.onVisibilityChange?.('missing-comment', 'internal')}>change missing audience</button>
     {props.onConnectStorybook && <button onClick={props.onConnectStorybook}>connect storybook</button>}
+    {props.onOpenIntegrations && <button onClick={props.onOpenIntegrations}>connect tracker</button>}
   </div>,
 }))
 vi.mock('./components/DashboardShell', () => ({ DashboardShell: (props: { agentAction?: ReactNode; onNewProject: () => void; onOpenExtensionComments: () => void; onOpenRecordings?: () => void; recordingsActive?: boolean; onOpenSuperAdmin: () => void; selectedProject: string; extensionCommentsActive: boolean; setSelectedProject: (id: string) => void; onOpenCmd: () => void; onOpenSettings: () => void; toggleTheme: () => void; onOpenCommentActivity: (payload: { projectKey: string; latestCommentId: string }) => void; children?: ReactNode; footer?: ReactNode; agentNav?: { readyCount: number; live: boolean; active: string | null; onOpenNextSteps: () => void; onOpenAgentRuns: () => void } }) => <>{props.agentAction}{props.agentNav && <><button aria-pressed={props.agentNav.active === 'next-steps'} onClick={props.agentNav.onOpenNextSteps}>nav next steps {props.agentNav.readyCount}</button><button aria-pressed={props.agentNav.active === 'agent-runs'} onClick={props.agentNav.onOpenAgentRuns}>{props.agentNav.live ? 'nav agent runs live' : 'nav agent runs'}</button></>}<button aria-pressed={props.extensionCommentsActive} onClick={props.onOpenExtensionComments}>my comments</button><button aria-pressed={props.recordingsActive} onClick={props.onOpenRecordings}>recordings</button><button aria-pressed={props.selectedProject === 'project-1'} onClick={() => props.setSelectedProject('project-1')}>project</button><button onClick={() => props.setSelectedProject('project-2')}>other project</button><button onClick={props.onNewProject}>create project</button><button onClick={props.onOpenSuperAdmin}>super admin</button><button onClick={props.onOpenCmd}>search</button><button onClick={props.onOpenSettings}>settings</button><button onClick={props.toggleTheme}>theme</button><button onClick={() => props.onOpenCommentActivity({ projectKey: 'project-1', latestCommentId: 'comment-1' })}>activity</button>{props.children}{props.footer}</> }))
@@ -126,8 +141,8 @@ vi.mock('./components/CommentList', () => ({
     <button onClick={() => props.setSelectedCommentId('comment-1')}>select test comment</button>
   </>,
 }))
-vi.mock('./components/NextStepsPage', () => ({ NextStepsPage: (props: { handoff: { onCopySessionLink: () => void }; onOpenComment: (id: string) => void; onOpenRuns: () => void }) => <section data-testid="next-steps"><button onClick={props.handoff.onCopySessionLink}>copy session prompt</button><button onClick={() => props.onOpenComment('comment-1')}>open next step</button><button onClick={props.onOpenRuns}>see run</button></section> }))
-vi.mock('./components/AgentRunsPage', () => ({ AgentRunsPage: (props: { queue: Array<{id:string;implementationStatus:string}>; connected: boolean; notice?: string; onOpenNextSteps: () => void }) => <section data-testid="agent-runs"><span data-testid="agent-queue">{props.connected ? props.queue.map(c => `${c.id}:${c.implementationStatus}`).join(',') : 'disconnected'}</span>{props.notice && <p role="status">{props.notice}</p>}<button onClick={props.onOpenNextSteps}>go to next steps</button></section> }))
+vi.mock('./components/NextStepsPage', () => ({ NextStepsPage: (props: { comments: Array<{ id: string }>; handoff: { onCopySessionLink: () => void; setSelectedAgent: (id: string) => void; selectedAgentMeta: { name: string } }; onOpenComment: (id: string) => void; onOpenRuns: () => void; nextSteps: { onAnswer: (id: string, decision: string) => Promise<unknown> } }) => <section data-testid="next-steps"><button onClick={() => { void props.nextSteps.onAnswer('step-1', 'keep_rule') }}>keep rule</button><span data-testid="next-step-ids">{props.comments.map((c) => c.id).join(',')}</span><span data-testid="agent-name">{props.handoff.selectedAgentMeta.name}</span><button onClick={() => props.handoff.setSelectedAgent('codex')}>pick codex</button><button onClick={props.handoff.onCopySessionLink}>copy session prompt</button><button onClick={() => props.onOpenComment('comment-1')}>open next step</button><button onClick={props.onOpenRuns}>see run</button></section> }))
+vi.mock('./components/AgentRunsPage', () => ({ AgentRunsPage: (props: { agentName: string; queue: Array<{id:string;implementationStatus:string}>; connected: boolean; notice?: string; onOpenNextSteps: () => void }) => <section data-testid="agent-runs"><span data-testid="runs-agent-name">{props.agentName}</span><span data-testid="agent-queue">{props.connected ? props.queue.map(c => `${c.id}:${c.implementationStatus}`).join(',') : 'disconnected'}</span>{props.notice && <p role="status">{props.notice}</p>}<button onClick={props.onOpenNextSteps}>go to next steps</button></section> }))
 vi.mock('./components/StatusBar', () => ({ StatusBar: (props: { personal: boolean }) => <div>{props.personal ? 'personal footer' : 'project footer'}</div> }))
 vi.mock('./components/LoginPage', () => ({ LoginPage: () => <div>sign in first</div> }))
 vi.mock('./components/ResetPasswordPage', () => ({ ResetPasswordPage: () => null }))
@@ -172,6 +187,8 @@ beforeEach(() => {
   fixtures.beginCheckout.mockReset().mockResolvedValue({ url: 'https://checkout.example/session' })
   fixtures.capture.mockReset()
   fixtures.fn.mockReset()
+  fixtures.directDelivery.mockReset().mockReturnValue({})
+  fixtures.refreshCommentsInBackground.mockReset()
   fixtures.agentSession = null
   fixtures.agentShareState = null
   fixtures.agentProject.mockReset()
@@ -199,6 +216,12 @@ it('deselects a directly selected feedback item without opening it', async () =>
   expect(screen.getByTestId('bulk-state')).not.toHaveTextContent('comment-1')
   expect(fixtures.updateReview).not.toHaveBeenCalled()
 })
+
+/** Bulk Reopen and Reject live in the bar's More menu. */
+function bulkMenuAction(name: 'Reject' | 'Reopen') {
+  fireEvent.click(screen.getByRole('button', { name: 'More bulk actions' }))
+  fireEvent.click(screen.getByRole('menuitem', { name: new RegExp(`^${name}`) }))
+}
 
 describe('<App /> GitHub issue wiring', () => {
   it('opens the project-independent recordings library', async () => {
@@ -263,6 +286,23 @@ describe('<App /> GitHub issue wiring', () => {
     expect(screen.getByText('Settings for project-1 at Storybook')).toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: 'settings' }))
     expect(screen.getByText('Settings for project-1')).toBeInTheDocument()
+  })
+
+  it('opens plain Settings to connect a tracker, only for people who manage the project', async () => {
+    const projects = fixtures.projects
+    fixtures.projects = [{ ...projects[0], capabilities: ['feedback:manage', 'project:manage'] }]
+    onTestFinished(() => { fixtures.projects = projects })
+    const view = render(<App />)
+    await waitFor(() => expect(screen.getByRole('button', { name: 'project' })).toHaveAttribute('aria-pressed', 'true'))
+    fireEvent.click(screen.getByRole('button', { name: 'connect tracker' }))
+    expect(screen.getByText('Settings for project-1')).toBeInTheDocument()
+    expect(screen.queryByText('Settings for project-1 at Storybook')).not.toBeInTheDocument()
+    view.unmount()
+
+    fixtures.projects = [{ ...projects[0], capabilities: ['feedback:manage'] }]
+    render(<App />)
+    await waitFor(() => expect(screen.getByTestId('detail')).toBeInTheDocument())
+    expect(screen.queryByRole('button', { name: 'connect tracker' })).not.toBeInTheDocument()
   })
 
   it('forgets the Storybook jump after going back, and asks whether Storybook is connected for an empty owned project', async () => {
@@ -442,7 +482,7 @@ describe('<App /> GitHub issue wiring', () => {
     render(<App />)
     fireEvent.click(await screen.findByRole('button', { name: 'enter bulk' }))
     fireEvent.click(screen.getByRole('button', { name: 'toggle test comment' }))
-    fireEvent.click(screen.getByRole('button', { name: 'Reject' }))
+    bulkMenuAction('Reject')
     await waitFor(() => expect(fixtures.updateReview).toHaveBeenCalledWith(
       'https://crrt.ai/api', 'session-token', 'comment-1', 'rejected', '2026-01-01', undefined, {captureUndo:true,preserveExternalWork:true},
     ))
@@ -467,17 +507,33 @@ describe('<App /> GitHub issue wiring', () => {
     ))
     expect(screen.getByTestId('bulk-state')).toHaveTextContent('bulk:comment-1')
 
-    fireEvent.click(await screen.findByRole('button', { name: 'Send to Claude Code' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Copy as prompt' }))
     await waitFor(() => expect(fixtures.createShare).toHaveBeenCalledWith(
       'https://crrt.ai/api', 'session-token', {
         projectId: 'project-1', scopeType: 'selection', commentIds: ['comment-1'],
       },
     ))
     expect(fixtures.getPrompt).toHaveBeenCalledWith(
-      'https://crrt.ai/api', 'session-token', 'share-1', 'claude-code',
+      'https://crrt.ai/api', 'session-token', 'share-1', 'generic',
     )
     expect(navigator.clipboard.writeText).toHaveBeenCalledWith('Fix selected feedback')
-    expect(screen.getByRole('status')).toHaveTextContent('1 selected item copied for Claude Code.')
+    expect(screen.getByRole('status')).toHaveTextContent('1 selected item copied as a prompt.')
+  })
+
+  it('names the remembered coding tool when handing off a bulk selection', async () => {
+    vi.mocked(window.localStorage.getItem).mockImplementation((key: string) => key === 'crrt-dashboard-agent' ? 'codex' : null)
+    fixtures.comments.push({
+      id: 'comment-1', projectId: 'project-1', pageUrl: 'https://example.com/a', selector: 'body', x: 10, y: 20,
+      body: 'Ship this change', reviewStatus: 'accepted', implementationStatus: 'unassigned', claimedByAgentId: null,
+      imageUrl: null, authorName: 'Member', targetType: 'element_point', anchor: null, githubIssue: null,
+      createdAt: '2026-01-01', updatedAt: '2026-01-01',
+    })
+    render(<App />)
+    fireEvent.click(await screen.findByRole('button', { name: 'enter bulk' }))
+    fireEvent.click(screen.getByRole('button', { name: 'toggle test comment' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Send to Codex' }))
+    await waitFor(() => expect(fixtures.getPrompt).toHaveBeenCalledWith('https://crrt.ai/api', 'session-token', 'share-1', 'codex'))
+    expect(await screen.findByRole('status')).toHaveTextContent('1 selected item copied for Codex.')
   })
 
   it('sends an unpaid owner to checkout without dropping the selected feedback', async () => {
@@ -494,7 +550,7 @@ describe('<App /> GitHub issue wiring', () => {
     render(<App />)
     fireEvent.click(await screen.findByRole('button', { name: 'enter bulk' }))
     fireEvent.click(screen.getByRole('button', { name: 'toggle test comment' }))
-    fireEvent.click(screen.getByRole('button', { name: 'Send to Claude Code' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Copy as prompt' }))
 
     await waitFor(() => expect(fixtures.beginCheckout).toHaveBeenCalledWith('https://crrt.ai/api', 'session-token'))
     expect(assign).toHaveBeenCalledWith('https://checkout.example/session')
@@ -512,13 +568,13 @@ describe('<App /> GitHub issue wiring', () => {
     render(<App />)
     fireEvent.click(await screen.findByRole('button', { name: 'enter bulk' }))
     fireEvent.click(screen.getByRole('button', { name: 'toggle test comment' }))
-    fireEvent.click(screen.getByRole('button', { name: 'Send to Claude Code' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Copy as prompt' }))
     await screen.findByText('Feedback changed. Review the selection and retry.')
     expect(screen.getByTestId('bulk-state')).toHaveTextContent('bulk:comment-1')
 
     fixtures.createShare.mockRejectedValueOnce(Object.assign(new Error('Upgrade'), { code: 'upgrade_required' }))
     fixtures.beginCheckout.mockRejectedValueOnce(new Error('Checkout unavailable'))
-    fireEvent.click(screen.getByRole('button', { name: 'Send to Claude Code' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Copy as prompt' }))
     await screen.findByText('Checkout unavailable')
     expect(screen.getByTestId('bulk-state')).toHaveTextContent('bulk:comment-1')
   })
@@ -542,7 +598,7 @@ describe('<App /> GitHub issue wiring', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'enter bulk' }))
     fireEvent.click(screen.getByRole('button', { name: 'toggle test comment' }))
-    fireEvent.click(screen.getByRole('button', { name: 'Reject' }))
+    bulkMenuAction('Reject')
     await waitFor(() => expect(fixtures.updateReview).toHaveBeenLastCalledWith(
       'https://crrt.ai/api', 'session-token', 'comment-1', 'rejected', expect.any(String), undefined, {captureUndo:true,preserveExternalWork:true},
     ))
@@ -615,7 +671,7 @@ describe('<App /> GitHub issue wiring', () => {
     render(<App />)
     fireEvent.click(await screen.findByRole('button', { name: 'enter bulk' }))
     fireEvent.click(screen.getByRole('button', { name: 'toggle test comment' }))
-    fireEvent.click(screen.getByRole('button', { name: 'Reject' }))
+    bulkMenuAction('Reject')
     await waitFor(() => expect(fixtures.updateReview).toHaveBeenCalledTimes(1))
     fireEvent.click(screen.getByRole('button', { name: 'select test comment' }))
     fireEvent.keyDown(window, { key: 'a' })
@@ -643,7 +699,7 @@ describe('<App /> GitHub issue wiring', () => {
     render(<App />)
     fireEvent.click(await screen.findByRole('button', { name: 'enter bulk' }))
     fireEvent.click(screen.getByRole('button', { name: 'toggle test comment' }))
-    fireEvent.click(screen.getByRole('button', { name: 'Reject' }))
+    bulkMenuAction('Reject')
     await waitFor(() => expect(fixtures.updateReview).toHaveBeenCalledTimes(1))
     fireEvent.click(screen.getByRole('button', { name: 'select test comment' }))
     fireEvent.keyDown(window, { key: 'a' })
@@ -673,7 +729,7 @@ describe('<App /> GitHub issue wiring', () => {
     fixtures.updateReview.mockRejectedValueOnce(new Error('bulk failed'))
     fireEvent.click(screen.getByRole('button', { name: 'enter bulk' }))
     fireEvent.click(screen.getAllByRole('button', { name: 'toggle test comment' })[0])
-    fireEvent.click(screen.getByRole('button', { name: 'Reject' }))
+    bulkMenuAction('Reject')
     await waitFor(() => expect(fixtures.fn).toHaveBeenCalledTimes(2))
     expect(error).toHaveBeenCalledWith(expect.stringContaining('Bulk reject'), expect.any(Array))
   })
@@ -951,7 +1007,7 @@ it('rejects an exact handoff when a selected comment disappears during refresh',
  fixtures.comments = [readyFeedback('comment-1')]
  view.rerender(<App />)
  await screen.findByRole('button', { name: 'Agents, 1 ready' })
- fireEvent.click(screen.getByRole('button', { name: 'Send to Claude Code' }))
+ fireEvent.click(screen.getByRole('button', { name: 'Copy as prompt' }))
  expect(screen.getByRole('alert')).toHaveTextContent('Feedback changed')
  expect(fixtures.createShare).not.toHaveBeenCalled()
 })
@@ -965,7 +1021,7 @@ it('excludes internal feedback from Agent discovery and explains an internal bul
  fireEvent.click(screen.getByRole('button', { name: 'show all' }))
  fireEvent.click(screen.getByRole('button', { name: 'enter bulk' }))
  fireEvent.click(screen.getByRole('button', { name: 'select visible test comments' }))
- fireEvent.click(screen.getByRole('button', { name: 'Send to Claude Code' }))
+ fireEvent.click(screen.getByRole('button', { name: 'Copy as prompt' }))
  expect(screen.getByRole('alert')).toHaveTextContent('Only shared feedback')
  expect(fixtures.createShare).not.toHaveBeenCalled()
 })
@@ -978,7 +1034,7 @@ it.each(['cancel', 'navigate'])('does not resurrect old bulk failures after %s',
  fireEvent.click(await screen.findByRole('button', { name: 'show all' }))
  fireEvent.click(screen.getByRole('button', { name: 'enter bulk' }))
  fireEvent.click(screen.getByRole('button', { name: 'toggle test comment' }))
- fireEvent.click(screen.getByRole('button', { name: 'Reject' }))
+ bulkMenuAction('Reject')
  fireEvent.click(screen.getByRole('button', { name: 'toggle test comment' }))
  fireEvent.click(screen.getByRole('button', { name: 'select visible test comments' }))
  expect(screen.getByTestId('bulk-state')).toHaveTextContent('bulk:comment-1')
@@ -998,7 +1054,7 @@ it('does not clear a newer selection after an older successful bulk completion',
  fireEvent.click(await screen.findByRole('button', { name: 'show all' }))
  fireEvent.click(screen.getByRole('button', { name: 'enter bulk' }))
  fireEvent.click(screen.getByRole('button', { name: 'toggle test comment' }))
- fireEvent.click(screen.getByRole('button', { name: 'Reject' }))
+ bulkMenuAction('Reject')
  fireEvent.keyDown(window, { key: 'Escape' })
  fireEvent.click(screen.getByRole('button', { name: 'enter bulk' }))
  fireEvent.click(screen.getByRole('button', { name: 'toggle test comment' }))
@@ -1014,7 +1070,7 @@ it('does not restore selection after cancellation during the refresh await', asy
  fireEvent.click(await screen.findByRole('button', { name: 'show all' }))
  fireEvent.click(screen.getByRole('button', { name: 'enter bulk' }))
  fireEvent.click(screen.getByRole('button', { name: 'toggle test comment' }))
- fireEvent.click(screen.getByRole('button', { name: 'Reject' }))
+ bulkMenuAction('Reject')
  await waitFor(() => expect(fixtures.fn).toHaveBeenCalled())
  fireEvent.keyDown(window, { key: 'Escape' })
  fireEvent.click(screen.getByRole('button', { name: 'enter bulk' }))
@@ -1035,7 +1091,7 @@ it.each(['share', 'prompt', 'clipboard', 'failure'])('discards stale %s handoff 
  fireEvent.click(await screen.findByRole('button', { name: 'show all' }))
  fireEvent.click(screen.getByRole('button', { name: 'enter bulk' }))
  fireEvent.click(screen.getByRole('button', { name: 'toggle test comment' }))
- fireEvent.click(screen.getByRole('button', { name: 'Send to Claude Code' }))
+ fireEvent.click(screen.getByRole('button', { name: 'Copy as prompt' }))
  if (step === 'prompt') await waitFor(() => expect(fixtures.getPrompt).toHaveBeenCalled())
  if (step === 'clipboard') await waitFor(() => expect(navigator.clipboard.writeText).toHaveBeenCalled())
  fireEvent.keyDown(window, { key: 'Escape' })
@@ -1064,7 +1120,7 @@ it('keeps only failed items after a partial multi-item rejection', async () => {
  fireEvent.click(await screen.findByRole('button', { name: 'show all' }))
  fireEvent.click(screen.getByRole('button', { name: 'enter bulk' }))
  fireEvent.click(screen.getByRole('button', { name: 'select visible test comments' }))
- fireEvent.click(screen.getByRole('button', { name: 'Reject' }))
+ bulkMenuAction('Reject')
  await screen.findByText('2 items could not be updated and remain selected.')
  expect(screen.getByTestId('bulk-state')).toHaveTextContent('bulk:comment-1,comment-2')
 })
@@ -1082,7 +1138,7 @@ it('reports a non-Error checkout failure', async () => {
  render(<App />)
  fireEvent.click(await screen.findByRole('button', { name: 'enter bulk' }))
  fireEvent.click(screen.getByRole('button', { name: 'toggle test comment' }))
- fireEvent.click(screen.getByRole('button', { name: 'Send to Claude Code' }))
+ fireEvent.click(screen.getByRole('button', { name: 'Copy as prompt' }))
  await screen.findByText('Could not open plan upgrade.')
 })
 it.each(['success','failure'])('discards a canceled checkout %s', async step => {
@@ -1094,7 +1150,7 @@ it.each(['success','failure'])('discards a canceled checkout %s', async step => 
  render(<App />)
  fireEvent.click(await screen.findByRole('button', { name: 'enter bulk' }))
  fireEvent.click(screen.getByRole('button', { name: 'toggle test comment' }))
- fireEvent.click(screen.getByRole('button', { name: 'Send to Claude Code' }))
+ fireEvent.click(screen.getByRole('button', { name: 'Copy as prompt' }))
  await waitFor(() => expect(fixtures.beginCheckout).toHaveBeenCalled())
  fireEvent.keyDown(window,{key:'Escape'})
  await act(async () => { if(step==='success') finish({url:'https://checkout.example'}); else fail(new Error('old checkout')) })
@@ -1110,7 +1166,7 @@ it('rejects a handoff until loaded comments belong to the current project', asyn
  fireEvent.click(screen.getByRole('button',{name:'show all'}))
  fireEvent.click(screen.getByRole('button',{name:'enter bulk'}))
  fireEvent.click(screen.getByRole('button',{name:'toggle test comment'}))
- fireEvent.click(screen.getByRole('button',{name:'Send to Claude Code'}))
+ fireEvent.click(screen.getByRole('button',{name:'Copy as prompt'}))
  expect(screen.getByRole('alert')).toHaveTextContent('Feedback changed')
  expect(fixtures.createShare).not.toHaveBeenCalled()
 })
@@ -1130,8 +1186,8 @@ it.each(['success','failure'])('handles a two-comment prompt %s without silent o
  fireEvent.click(await screen.findByRole('button',{name:'show all'}))
  fireEvent.click(screen.getByRole('button',{name:'enter bulk'}))
  fireEvent.click(screen.getByRole('button',{name:'select visible test comments'}))
- fireEvent.click(screen.getByRole('button',{name:'Send to Claude Code'}))
- if(step==='success') await screen.findByText('2 selected items copied for Claude Code.')
+ fireEvent.click(screen.getByRole('button',{name:'Copy as prompt'}))
+ if(step==='success') await screen.findByText('2 selected items copied as a prompt.')
  else await screen.findByText('Could not send the selected feedback to Agent.')
  expect(fixtures.createShare).toHaveBeenCalledWith('https://crrt.ai/api','session-token',{projectId:'project-1',scopeType:'selection',commentIds:['comment-1','comment-2']})
 })
@@ -1154,8 +1210,8 @@ it('opens Agent runs after a completed bulk handoff',async()=>{
  fireEvent.click(await screen.findByRole('button',{name:'show all'}))
  fireEvent.click(screen.getByRole('button',{name:'enter bulk'}))
  fireEvent.click(screen.getByRole('button',{name:'toggle test comment'}))
- fireEvent.click(screen.getByRole('button',{name:'Send to Claude Code'}))
- await screen.findByText('1 selected item copied for Claude Code.')
+ fireEvent.click(screen.getByRole('button',{name:'Copy as prompt'}))
+ await screen.findByText('1 selected item copied as a prompt.')
  expect(fixtures.adoptSession).toHaveBeenCalledWith(expect.objectContaining({shareId:'share-1'}),['comment-1'])
  expect(screen.getByTestId('agent-runs')).toBeInTheDocument()
 })
@@ -1179,7 +1235,7 @@ it('rejects oversized inherited Inbox selections before requesting a handoff',as
  render(<App />)
  fireEvent.click(await screen.findByRole('button',{name:'my comments'}))
  fireEvent.click(screen.getByRole('button',{name:'continue oversized moved Inbox'}))
- fireEvent.click(screen.getByRole('button',{name:'Send to Claude Code'}))
+ fireEvent.click(screen.getByRole('button',{name:'Copy as prompt'}))
  expect(screen.getByRole('alert')).toHaveTextContent('up to 500')
  expect(fixtures.createShare).not.toHaveBeenCalled()
 })
@@ -1217,6 +1273,24 @@ it('renders only active handoff feedback and its live progress, excluding unsele
  expect(screen.getByTestId('agent-queue')).toHaveTextContent('selected-1:done')
  expect(screen.getByTestId('agent-queue')).not.toHaveTextContent('selected-2')
 })
+it('loads next steps and past runs only on their pages, refreshing as the agent reports progress, and answers rule conflicts', async () => {
+ fixtures.comments = [readyFeedback('ready-1')]
+ fixtures.agentSession = {shareId:'active-share'}
+ fixtures.agentShareState = {share:{id:'active-share'},project:{publicKey:'project-1'},presence:[{agentId:'local',status:'working',summary:'Fixing',lastSeenAt:'t1'}],comments:[]}
+ fixtures.answerConflict.mockReset().mockResolvedValue({})
+ fixtures.reloadSteps.mockReset()
+ render(<App />)
+ const anything = expect.anything()
+ fireEvent.click(await screen.findByRole('button',{name:/^nav next steps/}))
+ expect(fixtures.nextSteps).toHaveBeenLastCalledWith(anything, anything, 'project-1', 'ready-1|local:working:Fixing')
+ expect(fixtures.agentRuns).toHaveBeenLastCalledWith(anything, anything, null, 'local:working:Fixing')
+ fireEvent.click(screen.getByRole('button',{name:'keep rule'}))
+ await waitFor(() => expect(fixtures.reloadSteps).toHaveBeenCalledOnce())
+ expect(fixtures.answerConflict).toHaveBeenCalledWith(anything, anything, 'step-1', 'keep_rule')
+ fireEvent.click(screen.getByRole('button',{name:'nav agent runs live'}))
+ expect(fixtures.agentRuns).toHaveBeenLastCalledWith(anything, anything, 'project-1', 'local:working:Fixing')
+ expect(fixtures.nextSteps).toHaveBeenLastCalledWith(anything, anything, null, 'ready-1|local:working:Fixing')
+})
 it.each(['loading','missing session','stale share','wrong project','empty state'])('does not show a queue from %s',async(context)=>{
  fixtures.comments=[readyFeedback('comment-1')]
  fixtures.agentSession=context==='missing session'?null:{shareId:'active-share'}
@@ -1244,7 +1318,7 @@ it.each(['done', 'accepted', 'rejected'])('reopens selected %s feedback together
  fireEvent.click(await screen.findByRole('button', { name: 'show all' }))
  fireEvent.click(screen.getByRole('button', { name: 'select visible test comments' }))
  expect(screen.getByTestId('bulk-state')).toHaveTextContent('bulk:comment-1,comment-2')
- fireEvent.click(screen.getByRole('button', { name: 'Reopen' }))
+ bulkMenuAction('Reopen')
  await waitFor(() => expect(fixtures.updateReview).toHaveBeenCalledTimes(2))
  for (const id of ['comment-1', 'comment-2']) {
   expect(fixtures.updateReview).toHaveBeenCalledWith('https://crrt.ai/api', 'session-token', id, 'open', '', 'unassigned', {captureUndo:true,preserveExternalWork:true})
@@ -1260,7 +1334,7 @@ it('keeps failed reopen items selected for retry and reports partial failure', a
  fixtures.updateReview.mockRejectedValueOnce(new Error('offline'))
  render(<App />)
  fireEvent.click(await screen.findByRole('button', { name: 'select visible test comments' }))
- fireEvent.click(screen.getByRole('button', { name: 'Reopen' }))
+ bulkMenuAction('Reopen')
  await waitFor(() => expect(screen.getByTestId('bulk-state')).toHaveTextContent('bulk:comment-1'))
  expect(screen.getByText('1 item could not be updated and remain selected.')).toBeInTheDocument()
 })
@@ -1272,19 +1346,19 @@ it('keeps Reopen busy until its atomic request settles', async () => {
  render(<App />)
  fireEvent.click(await screen.findByRole('button',{name:'show all'}))
  fireEvent.click(screen.getByRole('button',{name:'select visible test comments'}))
- fireEvent.click(screen.getByRole('button',{name:'Reopen'}))
- expect(screen.getByRole('button',{name:'Reopen'})).toBeDisabled()
+ bulkMenuAction('Reopen')
+ expect(screen.getByRole('button',{name:'More bulk actions'})).toBeDisabled()
  expect(fixtures.updateImpl).not.toHaveBeenCalled()
  await act(async()=>fail(new Error('offline')))
  await screen.findByText('1 item could not be updated and remain selected.')
- expect(screen.getByRole('button',{name:'Reopen'})).toBeEnabled()
+ expect(screen.getByRole('button',{name:'More bulk actions'})).toBeEnabled()
 })
 
 it('rejects the visible list in two clicks without changing implementation status', async () => {
  fixtures.comments.push(...['comment-1', 'comment-2'].map(id => ({ id, projectId: 'project-1', body: 'Feedback', reviewStatus: 'open', implementationStatus: 'unassigned', createdAt: '', updatedAt: '' })))
  render(<App />)
  fireEvent.click(await screen.findByRole('button', { name: 'select visible test comments' }))
- fireEvent.click(screen.getByRole('button', { name: 'Reject' }))
+ bulkMenuAction('Reject')
  await waitFor(() => expect(screen.getByTestId('bulk-state')).toHaveTextContent('bulk:off'))
  expect(fixtures.updateReview).toHaveBeenCalledTimes(2)
  for (const id of ['comment-1', 'comment-2']) expect(fixtures.updateReview).toHaveBeenCalledWith('https://crrt.ai/api', 'session-token', id, 'rejected', '', undefined, {captureUndo:true,preserveExternalWork:true})
@@ -1401,7 +1475,7 @@ it('never offers an unfenced Undo when the server omits the changed version', as
  render(<App />)
  fireEvent.click(await screen.findByRole('button', { name: 'select visible test comments' }))
  fireEvent.click(screen.getByRole('button', { name: 'Mark ready' }))
- await waitFor(() => expect(screen.getByRole('button', { name: 'Send to Claude Code' })).toBeEnabled())
+ await waitFor(() => expect(screen.getByRole('button', { name: 'Copy as prompt' })).toBeEnabled())
  expect(screen.queryByRole('button', { name: 'Undo mark ready' })).toBeNull()
 })
 
@@ -1415,7 +1489,7 @@ it('discards a conflicting Undo version without reverting newer feedback', async
  fireEvent.click(screen.getByRole('button', { name: 'Undo mark ready' }))
  await screen.findByText('Feedback changed after this action and was not undone. Refresh to review it.')
  expect(screen.queryByRole('button', { name: 'Undo mark ready' })).toBeNull()
- expect(screen.getByRole('button', { name: 'Send to Claude Code' })).toBeEnabled()
+ expect(screen.getByRole('button', { name: 'Copy as prompt' })).toBeEnabled()
  expect(fixtures.updateImpl).not.toHaveBeenCalled()
 })
 
@@ -1522,14 +1596,15 @@ it('retains only failed completion items and offers Undo for the successful ones
  expect(fixtures.updateImpl).not.toHaveBeenCalled()
 })
 
-it.each(['Reopen','Reject'])('restores previous states and ownership through signed Undo for %s',async action=>{
+it.each(['Reopen','Reject'] as const)('restores previous states and ownership through signed Undo for %s',async action=>{
  fixtures.comments=[{...readyFeedback('comment-1'),implementationStatus:'in_progress',claimedByAgentId:'agent'}]
  fixtures.updateReview.mockResolvedValueOnce({updatedAt:'2026-10-30T12:01:00Z',undoToken:'signed-receipt'})
  render(<App />)
  fireEvent.click(await screen.findByRole('button',{name:'show all'}))
  fireEvent.click(screen.getByRole('button',{name:'select visible test comments'}))
- expect(screen.getByText('Reject keeps linked issues unchanged.')).toBeVisible()
- fireEvent.click(screen.getByRole('button',{name:action}))
+ fireEvent.click(screen.getByRole('button',{name:'More bulk actions'}))
+ expect(screen.getByText('Linked issues stay unchanged.')).toBeInTheDocument()
+ fireEvent.click(screen.getByRole('menuitem',{name:new RegExp(`^${action}`)}))
  const undo=await screen.findByRole('button',{name:`Undo ${action.toLowerCase()}`})
  fireEvent.click(undo)
  await screen.findByText('Previous statuses restored.')
@@ -1538,13 +1613,13 @@ it.each(['Reopen','Reject'])('restores previous states and ownership through sig
  expect(fixtures.updateImpl).not.toHaveBeenCalled()
 })
 
-it.each(['Reopen', 'Reject'])('discards an expired signed Undo for %s instead of offering retries', async action => {
+it.each(['Reopen', 'Reject'] as const)('discards an expired signed Undo for %s instead of offering retries', async action => {
  fixtures.comments = [readyFeedback('comment-1')]
  fixtures.updateReview.mockResolvedValueOnce({updatedAt: '2026-10-30T12:01:00Z', undoToken: 'expired-receipt'})
  render(<App />)
  fireEvent.click(await screen.findByRole('button', {name: 'show all'}))
  fireEvent.click(await screen.findByRole('button', {name: 'select visible test comments'}))
- fireEvent.click(screen.getByRole('button', {name: action}))
+ bulkMenuAction(action)
  const undo = await screen.findByRole('button', {name: `Undo ${action.toLowerCase()}`})
  fixtures.updateReview.mockRejectedValueOnce(Object.assign(new Error('Invalid or expired Undo'), {status: 400}))
  fireEvent.click(undo)
@@ -1559,7 +1634,7 @@ it('keeps only retryable signed Undo failures after expiry and version conflicts
  render(<App />)
  fireEvent.click(await screen.findByRole('button', {name: 'show all'}))
  fireEvent.click(await screen.findByRole('button', {name: 'select visible test comments'}))
- fireEvent.click(screen.getByRole('button', {name: 'Reject'}))
+ bulkMenuAction('Reject')
  const undo = await screen.findByRole('button', {name: 'Undo reject'})
  fixtures.updateReview.mockRejectedValueOnce(Object.assign(new Error('Invalid or expired Undo'), {status: 400}))
   .mockRejectedValueOnce(Object.assign(new Error('Feedback changed'), {status: 409}))
@@ -1709,4 +1784,60 @@ it('records an agent handoff only after copying the session prompt succeeds', as
   expect(fixtures.capture).not.toHaveBeenCalledWith('agent_handoff_copied', expect.anything())
   fireEvent.click(screen.getByRole('button', { name: 'copy session prompt' }))
   await waitFor(() => expect(fixtures.capture).toHaveBeenCalledWith('agent_handoff_copied', { agent: expect.any(String) }))
+})
+
+it('hands the selected ready feedback to Agents, or everything ready without a selection', async () => {
+ fixtures.comments = [readyFeedback('comment-1'), readyFeedback('comment-2'), { ...readyFeedback('comment-3'), reviewStatus: 'open' }]
+ render(<App />)
+ fireEvent.click(await screen.findByRole('button', { name: /nav next steps/ }))
+ expect(screen.getByTestId('next-step-ids')).toHaveTextContent('comment-1,comment-2')
+ fireEvent.click(screen.getByRole('button', { name: 'my comments' }))
+ fireEvent.click(await screen.findByRole('button', { name: 'project' }))
+ fireEvent.click(await screen.findByRole('button', { name: 'toggle test comment' }))
+ fireEvent.click(screen.getByRole('button', { name: /nav next steps/ }))
+ expect(screen.getByTestId('next-step-ids')).toHaveTextContent(/^comment-1$/)
+})
+
+it('reloads comments in the background as direct sends move along', async () => {
+ fixtures.comments = [readyFeedback('comment-1')]
+ render(<App />)
+ fireEvent.click(await screen.findByRole('button', { name: /nav next steps/ }))
+ expect(fixtures.directDelivery).toHaveBeenLastCalledWith(expect.any(String), expect.any(String), 'project-1', true, expect.any(Function))
+ expect(fixtures.refreshCommentsInBackground).not.toHaveBeenCalled()
+ const onProgress = fixtures.directDelivery.mock.lastCall![4] as () => void
+ onProgress()
+ expect(fixtures.refreshCommentsInBackground).toHaveBeenCalledOnce()
+})
+
+it('defaults Agent handoff to a plain prompt and remembers the chosen tool', async () => {
+ fixtures.comments = [readyFeedback('comment-1')]
+ const view = render(<App />)
+ fireEvent.click(await screen.findByRole('button', { name: /nav next steps/ }))
+ expect(screen.getByTestId('agent-name')).toHaveTextContent('Copy as prompt')
+ fireEvent.click(screen.getByRole('button', { name: 'see run' }))
+ expect(screen.getByTestId('runs-agent-name')).toHaveTextContent(/^Your agent$/)
+ fireEvent.click(screen.getByRole('button', { name: 'go to next steps' }))
+ fireEvent.click(screen.getByRole('button', { name: 'pick codex' }))
+ expect(screen.getByTestId('agent-name')).toHaveTextContent('Codex')
+ fireEvent.click(screen.getByRole('button', { name: 'see run' }))
+ expect(screen.getByTestId('runs-agent-name')).toHaveTextContent(/^Codex$/)
+ fireEvent.click(screen.getByRole('button', { name: 'go to next steps' }))
+ expect(window.localStorage.setItem).toHaveBeenCalledWith('crrt-dashboard-agent', 'codex')
+ view.unmount()
+
+ vi.mocked(window.localStorage.getItem).mockImplementation((key: string) => key === 'crrt-dashboard-agent' ? 'codex' : null)
+ render(<App />)
+ fireEvent.click(await screen.findByRole('button', { name: /nav next steps/ }))
+ expect(screen.getByTestId('agent-name')).toHaveTextContent('Codex')
+})
+
+it('keeps Agent handoff working when storage is unavailable', async () => {
+ fixtures.comments = [readyFeedback('comment-1')]
+ vi.mocked(window.localStorage.getItem).mockImplementation((key: string) => { if (key === 'crrt-dashboard-agent') throw new Error('blocked'); return null })
+ vi.mocked(window.localStorage.setItem).mockImplementation(() => { throw new Error('blocked') })
+ render(<App />)
+ fireEvent.click(await screen.findByRole('button', { name: /nav next steps/ }))
+ expect(screen.getByTestId('agent-name')).toHaveTextContent('Copy as prompt')
+ fireEvent.click(screen.getByRole('button', { name: 'pick codex' }))
+ expect(screen.getByTestId('agent-name')).toHaveTextContent('Codex')
 })

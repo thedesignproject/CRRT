@@ -4,12 +4,17 @@ import { useKeyboardShortcuts } from '../../../src/lib/useKeyboardShortcuts'
 
 vi.mock('../api', () => ({
   getExternalWorkDraft: vi.fn(),
+  // Pending by default: the menu offers every tracker until it knows which are connected.
+  getProjectTrackers: vi.fn(() => new Promise(() => {})),
   retryExternalWorkSync: vi.fn(),
   sendExternalWork: vi.fn(),
   resolvePendingExternalWork: vi.fn(),
 }))
 
-import { getExternalWorkDraft, retryExternalWorkSync, resolvePendingExternalWork, sendExternalWork } from '../api'
+const mockMode = vi.hoisted(() => ({ on: false }))
+vi.mock('../lib/mocks', async (original) => ({ ...(await original<object>()), get mocksEnabled() { return mockMode.on } }))
+
+import { getExternalWorkDraft, getProjectTrackers, retryExternalWorkSync, resolvePendingExternalWork, sendExternalWork } from '../api'
 import type { CommentRecord } from '../api'
 import { mapServerComment } from '../lib/comment'
 import type { Comment } from '../lib/types'
@@ -460,15 +465,109 @@ describe('<CommentDetail /> GitHub issue action', () => {
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
   })
 
-  it('shows safe preparation failures and handles disconnected preparation state', async () => {
+  it('shows a safe, retryable message when preparation fails unexpectedly', async () => {
     vi.mocked(getExternalWorkDraft)
       .mockRejectedValueOnce(new Error('response contained a secret'))
+      .mockResolvedValueOnce({ provider: 'github', connected: true, destination: 'acme/site', existing: null, draft: { title: 'Title', body: 'Body' } })
+    render(<CommentDetail {...props} />)
+    await sendTo('GitHub')
+    const alert = await screen.findByRole('alert')
+    expect(alert).toHaveTextContent("Couldn't prepare the GitHub issue. Try again.")
+    expect(alert).not.toHaveTextContent('secret')
+    fireEvent.click(screen.getByRole('button', { name: 'Try again' }))
+    expect(await screen.findByRole('dialog')).toBeInTheDocument()
+    expect(getExternalWorkDraft).toHaveBeenLastCalledWith(props.apiBase, props.accessToken, comment.id, 'github')
+  })
+
+  it('offers to connect a disconnected tracker to people who manage the project', async () => {
+    const onOpenIntegrations = vi.fn()
+    vi.mocked(getExternalWorkDraft)
+      .mockResolvedValueOnce({ provider: 'github', connected: false, destination: null, existing: null, draft: { title: 'Title', body: 'Body' } })
+    render(<CommentDetail {...props} onOpenIntegrations={onOpenIntegrations} />)
+    await sendTo('GitHub')
+    expect(await screen.findByRole('alert')).toHaveTextContent("GitHub isn't connected to this project yet.")
+    expect(screen.queryByRole('button', { name: 'Try again' })).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Connect GitHub' }))
+    expect(onOpenIntegrations).toHaveBeenCalledTimes(1)
+  })
+
+  it('explains a revoked GitHub installation and offers the same Connect action', async () => {
+    const onOpenIntegrations = vi.fn()
+    vi.mocked(getExternalWorkDraft)
+      .mockResolvedValueOnce({ provider: 'github', connected: false, reason: 'installation_revoked', destination: 'acme/site', existing: null, draft: { title: 'Title', body: 'Body' } })
+    render(<CommentDetail {...props} onOpenIntegrations={onOpenIntegrations} />)
+    await sendTo('GitHub')
+    expect(await screen.findByRole('alert')).toHaveTextContent('GitHub lost access to this project.')
+    fireEvent.click(screen.getByRole('button', { name: 'Connect GitHub' }))
+    expect(onOpenIntegrations).toHaveBeenCalledTimes(1)
+  })
+
+  it('skips the tracker check in the mock preview, which has no integrations API', () => {
+    mockMode.on = true
+    try {
+      vi.mocked(getProjectTrackers).mockClear()
+      render(<CommentDetail {...props} />)
+      expect(getProjectTrackers).not.toHaveBeenCalled()
+    } finally { mockMode.on = false }
+  })
+
+  it('offers to connect unconnected trackers from the menu, before sending', async () => {
+    vi.mocked(getProjectTrackers).mockResolvedValueOnce({ github: { connected: true }, linear: { connected: false }, jira: { connected: false } })
+    const onOpenIntegrations = vi.fn()
+    render(<CommentDetail {...props} onOpenIntegrations={onOpenIntegrations} />)
+    expect(getProjectTrackers).toHaveBeenCalledWith('/api', 'session-token', 'project-1')
+    openMoreActions()
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Connect Linear' }))
+    expect(onOpenIntegrations).toHaveBeenCalledTimes(1)
+    expect(getExternalWorkDraft).not.toHaveBeenCalled()
+    openMoreActions()
+    expect(await screen.findByRole('menuitem', { name: 'Connect Jira' })).toBeInTheDocument()
+    expect(screen.getByRole('menuitem', { name: 'Send to GitHub' })).toBeInTheDocument()
+  })
+
+  it('explains unconnected trackers to people who cannot connect them', async () => {
+    vi.mocked(getProjectTrackers).mockResolvedValueOnce({ github: { connected: false }, linear: { connected: true }, jira: { connected: true } })
+    render(<CommentDetail {...props} />)
+    openMoreActions()
+    const item = await screen.findByRole('menuitem', { name: /GitHub\s*Not connected\. Ask a project manager\./ })
+    expect(item).toHaveAttribute('aria-disabled', 'true')
+    expect(screen.queryByRole('menuitem', { name: 'Send to GitHub' })).toBeNull()
+  })
+
+  it('keeps every send item when the tracker check fails, skips it without a project, and ignores a stale answer', async () => {
+    vi.mocked(getProjectTrackers).mockRejectedValueOnce(new Error('offline'))
+    const { rerender } = render(<CommentDetail {...props} />)
+    expect(await sendToItem('Linear')).toBeInTheDocument()
+    let answer!: (value: Record<'github' | 'linear' | 'jira', { connected: boolean }>) => void
+    vi.mocked(getProjectTrackers).mockReturnValueOnce(new Promise((resolve) => { answer = resolve }))
+    rerender(<CommentDetail {...props} selectedProject="project-2" />)
+    rerender(<CommentDetail {...props} selectedProject="" />)
+    rerender(<CommentDetail {...props} readOnly />)
+    await act(async () => answer({ github: { connected: false }, linear: { connected: false }, jira: { connected: false } }))
+    expect(getProjectTrackers).toHaveBeenCalledTimes(2)
+    rerender(<CommentDetail {...props} />)
+    expect(await sendToItem('Jira')).toBeInTheDocument()
+  })
+
+  it('tells other people who can connect a disconnected tracker', async () => {
+    vi.mocked(getExternalWorkDraft)
       .mockResolvedValueOnce({ provider: 'github', connected: false, destination: null, existing: null, draft: { title: 'Title', body: 'Body' } })
     render(<CommentDetail {...props} />)
     await sendTo('GitHub')
-    expect(await screen.findByRole('alert')).toHaveTextContent('Could not prepare the GitHub issue. Check Project Settings and try again.')
+    expect(await screen.findByRole('alert')).toHaveTextContent('Ask a project manager to connect it in Project settings.')
+    expect(screen.queryByRole('button', { name: 'Connect GitHub' })).not.toBeInTheDocument()
+  })
+
+  it.each([
+    [403, 'Your project role can\'t send feedback to GitHub. Ask a project manager for access.'],
+    [404, 'This feedback was deleted or moved to another project.'],
+  ])('explains a %i preparation failure without offering a retry', async (status, message) => {
+    vi.mocked(getExternalWorkDraft).mockRejectedValueOnce(Object.assign(new Error('Forbidden'), { status }))
+    render(<CommentDetail {...props} onOpenIntegrations={vi.fn()} />)
     await sendTo('GitHub')
-    expect(await screen.findByRole('alert')).toHaveTextContent('Could not prepare the GitHub issue. Check Project Settings and try again.')
+    expect(await screen.findByRole('alert')).toHaveTextContent(message)
+    expect(screen.queryByRole('button', { name: 'Try again' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Connect GitHub' })).not.toBeInTheDocument()
   })
 
   it('opens an issue discovered during preparation and protects its opener', async () => {
@@ -726,11 +825,11 @@ describe('<CommentDetail /> GitHub issue action', () => {
     vi.mocked(getExternalWorkDraft).mockResolvedValueOnce({ provider: 'github', connected: false, destination: null, existing: null, draft: { title: 'T', body: 'B' } })
     render(<CommentDetail {...props} />)
     await sendTo('Jira')
-    expect(await screen.findByRole('alert')).toHaveTextContent('Check Project Settings')
+    expect(await screen.findByRole('alert')).toHaveTextContent("Jira isn't connected to this project yet.")
 
     vi.mocked(getExternalWorkDraft).mockResolvedValueOnce({ provider: 'jira', connected: false, destination: null, existing: null, draft: { title: 'T', body: 'B' } })
     await sendTo('Jira')
-    expect(await screen.findByRole('alert')).toHaveTextContent('Could not prepare the Jira issue')
+    expect(await screen.findByRole('alert')).toHaveTextContent("Jira isn't connected to this project yet.")
   })
 
   it('does not request connection status when no project is selected', async () => {
@@ -805,9 +904,9 @@ describe('<CommentDetail /> GitHub issue action', () => {
       .mockResolvedValueOnce({ provider: 'linear', connected: true, destination: 'WEB · Web', existing: { externalId: 'i', externalKey: 'WEB-1', externalUrl: 'https://linear.app/issue/WEB-1', createdAt: 'now' }, draft: { title: '', body: '' } })
     render(<CommentDetail {...props} />)
     await sendTo('Linear')
-    expect(await screen.findByRole('alert')).toHaveTextContent('Could not prepare the Linear issue')
+    expect(await screen.findByRole('alert')).toHaveTextContent('Couldn\'t prepare the Linear issue')
     await sendTo('Linear')
-    expect(await screen.findByRole('alert')).toHaveTextContent('Could not prepare the Linear issue')
+    expect(await screen.findByRole('alert')).toHaveTextContent('Couldn\'t prepare the Linear issue')
     await sendTo('Linear')
     await waitFor(() => expect(open).toHaveBeenCalled())
     expect(screen.queryByText('Choose a connected project integration.')).toBeNull()
