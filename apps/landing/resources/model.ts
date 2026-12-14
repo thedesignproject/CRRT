@@ -39,16 +39,23 @@ export type Resource = {
   toolConfig?: ResourceToolConfig
   // ISO date the page went live. Pages from the first release use resourceDate.
   published?: string
+  // Cards for the related links, so a page does not need the whole catalog to render them.
+  relatedCards?: ResourceSummary[]
 }
 
 export const resourceDate = '2026-11-02'
 export const resourceAuthor = { '@type': 'Organization', name: 'CRRT', url: 'https://crrt.ai/' }
 
-export type ResourceSummary = Omit<Resource, 'answer' | 'sections' | 'questions' | 'sources' | 'related' | 'seoTitle' | 'briefId' | 'utilityId' | 'toolConfig' | 'published'> & { minutes: number }
+export type ResourceSummary = Omit<Resource, 'answer' | 'sections' | 'questions' | 'sources' | 'related' | 'seoTitle' | 'briefId' | 'utilityId' | 'toolConfig' | 'published' | 'relatedCards'> & { minutes: number }
 
 export const resourcePath = (resource: Pick<Resource, 'slug'>) => `/resources/${resource.slug}`
 
 export function resourceMinutes(resource: Resource) {
   const text = [resource.answer, ...resource.sections.flatMap(section => [section.title, ...section.paragraphs, ...(section.items ?? []), section.code ?? '']), ...resource.questions.flatMap(item => [item.question, item.answer])].join(' ')
   return Math.max(1, Math.ceil(text.split(/\s+/).length / 200))
+}
+
+export function resourceSummary(resource: Resource): ResourceSummary {
+  const { answer, sections, questions, sources, related, seoTitle, briefId, utilityId, toolConfig, published, relatedCards, ...card } = resource
+  return { ...card, minutes: resourceMinutes(resource) }
 }

@@ -2,12 +2,11 @@ import { useState, type ReactNode } from 'react'
 import { ArrowRight } from 'lucide-react'
 import { CarrotIcon } from '../components/CarrotIcon'
 import { resourceAuthor, resourceDate, resourceMinutes, resourcePath, resourceTracks, type Resource } from './model'
-import { resourceCatalog as resources } from './catalog.generated'
 import { ResourceRow, ResourceCTA, ResourceSchema } from './resourceElements'
 
 export function ResourceArticle({ resource, tool }: { resource: Resource; tool?: ReactNode }) {
   const track = resourceTracks.find(item => item.id === resource.track)!
-  const related = resources.filter(item => resource.related.includes(item.slug))
+  const related = resource.relatedCards ?? []
   const published = resource.published ?? resourceDate
   return <main id="resource-main" className="resource-article-main">
     <ResourceSchema value={{ '@context': 'https://schema.org', '@type': 'Article', headline: resource.title, description: resource.description, datePublished: published, dateModified: published, author: resourceAuthor, publisher: resourceAuthor, mainEntityOfPage: `https://crrt.ai${resourcePath(resource)}`, image: 'https://crrt.ai/resources-og.png', inLanguage: 'en', articleSection: track.label }} />

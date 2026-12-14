@@ -58,6 +58,16 @@ it.each(resources)('renders the full $slug guide, visible sources, matching arti
   expect(resourceMinutes(resource)).toBeGreaterThanOrEqual(resource.tool ? 1 : 2)
 })
 
+it('links related pages from the article data and tolerates data without cards', () => {
+  const resource = resources[0]
+  const view = render(<ResourcesPage pathname={resourcePath(resource)} article={resource} />)
+  const related = within(view.container.querySelector<HTMLElement>('.resource-related')!)
+  expect(related.getAllByRole('link').map(link => link.getAttribute('href'))).toEqual(resource.related.map(slug => `/resources/${slug}`))
+  view.unmount()
+  const bare = render(<ResourcesPage pathname={resourcePath(resource)} article={{ ...resource, relatedCards: undefined }} />)
+  expect(within(bare.container.querySelector<HTMLElement>('.resource-related')!).queryAllByRole('link')).toHaveLength(0)
+})
+
 it('supports copy success, unavailable clipboard, and permission failures without losing the template', async () => {
   const writeText = vi.fn().mockResolvedValue(undefined)
   Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } })

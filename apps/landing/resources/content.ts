@@ -1,4 +1,4 @@
-import type { Resource } from './model.ts'
+import { resourceSummary, type Resource } from './model.ts'
 import { fullBriefArticles } from './fullBriefArticles.ts'
 import { utilityResources } from './utilityContent.ts'
 import { utilityDefinitions } from './utilityDefinitions.ts'
@@ -207,7 +207,7 @@ const foldedGuideIds = new Set(utilityDefinitions.map(item => item.guideId))
 const authored = [...initialResources, ...fullBriefArticles.filter(article => !foldedGuideIds.has(article.briefId!)), ...utilityResources]
 const published = new Set(authored.map(resource => resource.slug))
 
-export const resources: Resource[] = authored.map(resource => {
+const linked: Resource[] = authored.map(resource => {
   const topic = briefTopics.find(topic => topic.slug === resource.slug)
   const utilityId = resource.tool === 'contrast' ? 2 : resource.tool === 'units' ? 6 : resource.tool === 'feedback' ? 18 : resource.utilityId
   // Related candidates can name cut or not-yet-released pages; link only pages in this build.
@@ -216,3 +216,5 @@ export const resources: Resource[] = authored.map(resource => {
   const related = [...candidates, ...sameTrack].slice(0, 2)
   return { ...resource, related, ...(topic ? { briefId: topic.id } : {}), ...(utilityId ? { utilityId } : {}) }
 })
+const bySlug = new Map(linked.map(resource => [resource.slug, resource]))
+export const resources: Resource[] = linked.map(resource => ({ ...resource, relatedCards: resource.related.map(slug => resourceSummary(bySlug.get(slug)!)) }))
