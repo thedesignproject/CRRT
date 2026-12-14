@@ -1,14 +1,14 @@
 URL,Title,Type,Release batch,Planned merge,Editorial status,Human reviewer,Review date,Claim checks and sources,Original evidence or example review,Publish decision
-https://crrt.ai/resources/hex-rgb-converter,HEX / RGB converter,Tool,1,2026-12-15,Needs human review,,,,,Pending
-https://crrt.ai/resources/similar-color-finder,Similar-color finder,Tool,1,2026-12-15,Needs human review,,,,,Pending
-https://crrt.ai/resources/type-scale-playground,Type-scale playground,Tool,1,2026-12-15,Needs human review,,,,,Pending
-https://crrt.ai/resources/spacing-scale-mapper,Spacing-scale mapper,Tool,1,2026-12-15,Needs human review,,,,,Pending
-https://crrt.ai/resources/token-file-diff,Token-file diff,Tool,1,2026-12-15,Needs human review,,,,,Pending
-https://crrt.ai/resources/screenshot-overlay,Screenshot overlay,Tool,1,2026-12-15,Needs human review,,,,,Pending
-https://crrt.ai/resources/image-crop-playground,Image-crop playground,Tool,1,2026-12-15,Needs human review,,,,,Pending
-https://crrt.ai/resources/component-state-matrix,Component-state matrix,Tool,1,2026-12-15,Needs human review,,,,,Pending
-https://crrt.ai/resources/text-stress-test-generator,Text stress-test generator,Tool,1,2026-12-15,Needs human review,,,,,Pending
-https://crrt.ai/resources/screenshot-annotator,Screenshot annotator,Tool,1,2026-12-15,Needs human review,,,,,Pending
+https://crrt.ai/resources/hex-rgb-converter,HEX / RGB converter,Tool,1,2026-12-15,Reviewed,Pranav Sunil,2026-12-14,Tool and page text reviewed on the 3b7916f preview,Reviewed in the browser on the 3b7916f preview,Publish
+https://crrt.ai/resources/similar-color-finder,Similar-color finder,Tool,1,2026-12-15,Reviewed,Pranav Sunil,2026-12-14,Tool and page text reviewed on the 3b7916f preview,Reviewed in the browser on the 3b7916f preview,Publish
+https://crrt.ai/resources/type-scale-playground,Type-scale and line-height playground,Tool,1,2026-12-15,Reviewed,Pranav Sunil,2026-12-14,Tool and page text reviewed on the 3b7916f preview,Reviewed in the browser on the 3b7916f preview,Publish
+https://crrt.ai/resources/spacing-scale-mapper,Spacing-scale mapper,Tool,1,2026-12-15,Reviewed,Pranav Sunil,2026-12-14,Tool and page text reviewed on the 3b7916f preview,Reviewed in the browser on the 3b7916f preview,Publish
+https://crrt.ai/resources/token-file-diff,Token-file diff,Tool,1,2026-12-15,Reviewed,Pranav Sunil,2026-12-14,Tool and page text reviewed on the 3b7916f preview,Reviewed in the browser on the 3b7916f preview,Publish
+https://crrt.ai/resources/screenshot-overlay,Screenshot overlay and before/after slider,Tool,1,2026-12-15,Reviewed,Pranav Sunil,2026-12-14,Tool and page text reviewed on the 3b7916f preview,Reviewed in the browser on the 3b7916f preview,Publish
+https://crrt.ai/resources/image-crop-playground,Image-crop playground,Tool,1,2026-12-15,Reviewed,Pranav Sunil,2026-12-14,Tool and page text reviewed on the 3b7916f preview,Reviewed in the browser on the 3b7916f preview,Publish
+https://crrt.ai/resources/component-state-matrix,Component-state matrix,Tool,1,2026-12-15,Reviewed,Pranav Sunil,2026-12-14,Tool and page text reviewed on the 3b7916f preview,Reviewed in the browser on the 3b7916f preview,Publish
+https://crrt.ai/resources/text-stress-test-generator,Text stress-test generator,Tool,1,2026-12-15,Reviewed,Pranav Sunil,2026-12-14,Tool and page text reviewed on the 3b7916f preview,Reviewed in the browser on the 3b7916f preview,Publish
+https://crrt.ai/resources/screenshot-annotator,Screenshot annotator,Tool,1,2026-12-15,Reviewed,Pranav Sunil,2026-12-14,Tool and page text reviewed on the 3b7916f preview,Reviewed in the browser on the 3b7916f preview,Publish
 https://crrt.ai/resources/how-to-separate-design-preference-from-a-usability-problem,How to separate design preference from a usability problem,Guide,2,2026-12-22,Needs human review,,,,,Pending
 https://crrt.ai/resources/when-should-feedback-include-video-instead-of-screenshots,When should feedback include video instead of screenshots?,Guide,2,2026-12-22,Needs human review,,,,,Pending
 https://crrt.ai/resources/how-to-report-a-bug-that-appears-only-after-interaction,How to report a bug that appears only after interaction,Guide,2,2026-12-22,Needs human review,,,,,Pending
