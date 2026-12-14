@@ -47,6 +47,18 @@ A human must create the handoff and provide its share slug and scoped token. Ann
 - [How to triage a large feedback batch](https://crrt.ai/resources/how-to-triage-a-large-feedback-batch): A prioritized batch with owners, and open questions kept separate.
 - [How to keep feedback attached to the right prototype version](https://crrt.ai/resources/how-to-keep-feedback-attached-to-the-right-prototype-version): Feedback that stays tied to the build it was written against.
 - [How to collect asynchronous review without a long meeting](https://crrt.ai/resources/how-to-collect-asynchronous-review-without-a-long-meeting): An async review with a shared format and a clear way to decide.
+- [How to find typography mismatches in a prototype](https://crrt.ai/resources/how-to-find-typography-mismatches-in-a-prototype): A font check that finds the shared rule behind a mismatch.
+- [How to fix spacing drift without random pixel tweaks](https://crrt.ai/resources/how-to-fix-spacing-drift-without-random-pixel-tweaks): Spacing fixed at the layout rule instead of with one-off pixel tweaks.
+- [How to translate Auto Layout intent into browser constraints](https://crrt.ai/resources/how-to-translate-auto-layout-intent-into-browser-constraints): Flexbox and Grid rules that keep the intent of your Auto Layout.
+- [Why do shadows, borders, and radii feel wrong in code?](https://crrt.ai/resources/why-do-shadows-borders-and-radii-feel-wrong-in-code): A surface treatment checked as a whole before you change one value.
+- [How to move raw colors into semantic design tokens](https://crrt.ai/resources/how-to-move-raw-colors-into-semantic-design-tokens): A role table and a small first migration to semantic tokens.
+- [How to choose line height for dense product interfaces](https://crrt.ai/resources/how-to-choose-line-height-for-dense-product-interfaces): A line height chosen on real, dense content, not a universal ratio.
+- [How to decide whether two buttons need one component](https://crrt.ai/resources/how-to-decide-whether-two-buttons-need-one-component): A component decision based on behavior, not appearance.
+- [How to audit component drift across product screens](https://crrt.ai/resources/how-to-audit-component-drift-across-product-screens): A classified list of component deviations and what to do with each.
+- [How to keep design and code token names aligned](https://crrt.ai/resources/how-to-keep-design-and-code-token-names-aligned): An explicit name map between design and code tokens.
+- [How to review a shared-component change across consumers](https://crrt.ai/resources/how-to-review-a-shared-component-change-across-consumers): A consumer-by-consumer review of a shared component change.
+- [How to retire duplicate components safely](https://crrt.ai/resources/how-to-retire-duplicate-components-safely): A safe removal plan for a duplicate component.
+- [How to turn repeated UI feedback into system improvements](https://crrt.ai/resources/how-to-turn-repeated-ui-feedback-into-system-improvements): One system improvement backed by repeated feedback.
 - [How to define review rounds without endless revisions](https://crrt.ai/resources/how-to-define-review-rounds-without-endless-revisions): Review rounds with a purpose, a fixed version, and an end.
 - [How to distinguish product feedback from new project scope](https://crrt.ai/resources/how-to-distinguish-product-feedback-from-new-project-scope): A clear line between feedback and new scope, with an owner.
 - [HEX / RGB converter](https://crrt.ai/resources/hex-rgb-converter): Convert opaque sRGB color notation while preserving channel values.
