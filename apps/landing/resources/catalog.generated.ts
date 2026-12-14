@@ -177,7 +177,7 @@ export const resourceCatalog: ResourceSummary[] = [
     "slug": "hex-rgb-converter",
     "track": "design-systems",
     "title": "HEX / RGB converter",
-    "description": "Convert opaque HEX and RGB colors by preserving the same three sRGB channel values. Changing notation does not change appearance; changing color space,…",
+    "description": "Convert opaque HEX and RGB colors by preserving the same three sRGB channel values.",
     "takeaway": "Convert opaque sRGB color notation while preserving channel values.",
     "tool": "hex-rgb",
     "minutes": 2
@@ -186,7 +186,7 @@ export const resourceCatalog: ResourceSummary[] = [
     "slug": "similar-color-finder",
     "track": "design-systems",
     "title": "Similar-color finder",
-    "description": "Find near-duplicate colors as review candidates, then compare their semantic roles and consumers before consolidating them. Numerical similarity alone…",
+    "description": "Find near-duplicate colors as review candidates, then compare their semantic roles and consumers before consolidating them.",
     "takeaway": "Highlight opaque color pairs within an explicit RGB channel-distance threshold.",
     "tool": "similar-colors",
     "minutes": 2
@@ -195,7 +195,7 @@ export const resourceCatalog: ResourceSummary[] = [
     "slug": "type-scale-playground",
     "track": "design-systems",
     "title": "Type-scale and line-height playground",
-    "description": "Preview a type scale on realistic headings, labels, and paragraphs before accepting it. Review hierarchy, wrapping, control fit, and long-form reading…",
+    "description": "Preview a type scale on realistic headings, labels, and paragraphs before accepting it.",
     "takeaway": "Compare heading size, body size, and body line height on editable sample content.",
     "tool": "type-scale",
     "minutes": 2
@@ -204,8 +204,8 @@ export const resourceCatalog: ResourceSummary[] = [
     "slug": "spacing-scale-mapper",
     "track": "design-systems",
     "title": "Spacing-scale mapper",
-    "description": "Map spacing values to a shared scale by identifying their roles, proposing nearby values, and reviewing the visual result. Keep deliberate exceptions…",
-    "takeaway": "Suggest nearby scale values for entered pixel measurements and let you override each mapping.",
+    "description": "Map spacing values to a shared scale by identifying their roles, proposing nearby values, and reviewing the visual result.",
+    "takeaway": "Suggest the nearest scale value for each pixel measurement, show the difference, flag ties, and let you override each mapping.",
     "tool": "spacing",
     "minutes": 2
   },
@@ -213,7 +213,7 @@ export const resourceCatalog: ResourceSummary[] = [
     "slug": "token-file-diff",
     "track": "design-systems",
     "title": "Token-file diff",
-    "description": "Review a design-token change as a change to roles and consumers, not only a file diff. Identify added, removed, and changed tokens, inspect aliases,…",
+    "description": "Review a design-token change as a change to roles and consumers, not only a file diff.",
     "takeaway": "Compare supported JSON token structures for added, removed, and changed values.",
     "tool": "token-diff",
     "minutes": 2
@@ -222,7 +222,7 @@ export const resourceCatalog: ResourceSummary[] = [
     "slug": "screenshot-overlay",
     "track": "design-systems",
     "title": "Screenshot overlay and before/after slider",
-    "description": "A prototype can differ from its design because the comparison uses different fonts, viewport constraints, content, states, assets, or component rules.…",
+    "description": "A prototype can differ from its design because the comparison uses different fonts, viewport constraints, content, states, assets, or component rules.",
     "takeaway": "Compare two local screenshots as an opacity overlay or a before/after divider.",
     "tool": "overlay",
     "minutes": 2
@@ -231,7 +231,7 @@ export const resourceCatalog: ResourceSummary[] = [
     "slug": "image-crop-playground",
     "track": "design-systems",
     "title": "Image-crop playground",
-    "description": "Preserve image treatment by matching the asset, container aspect ratio, fit mode, and focal position. Decide which part of the image must remain…",
+    "description": "Preserve image treatment by matching the asset, container aspect ratio, fit mode, and focal position.",
     "takeaway": "Preview a local image inside an adjustable container with fit and focal-position controls.",
     "tool": "crop",
     "minutes": 2
@@ -240,7 +240,7 @@ export const resourceCatalog: ResourceSummary[] = [
     "slug": "component-state-matrix",
     "track": "design-systems",
     "title": "Component-state matrix",
-    "description": "Design empty, loading, error, and success states around the same user task. State coverage should explain what the person knows and can do at each…",
+    "description": "Design empty, loading, error, and success states around the same user task.",
     "takeaway": "Record reviewed and missing component states in an editable matrix.",
     "tool": "state-matrix",
     "minutes": 2
@@ -249,7 +249,7 @@ export const resourceCatalog: ResourceSummary[] = [
     "slug": "text-stress-test-generator",
     "track": "design-systems",
     "title": "Text stress-test generator",
-    "description": "Catch text overflow by reviewing components with long labels, expanded messages, empty values, and narrow containers. Preserve the content needed for…",
+    "description": "Catch text overflow by reviewing components with long labels, expanded messages, empty values, and narrow containers.",
     "takeaway": "Generate fictional long, empty, repeated, and unbroken content for layout review.",
     "tool": "stress-text",
     "minutes": 2
@@ -258,7 +258,7 @@ export const resourceCatalog: ResourceSummary[] = [
     "slug": "screenshot-annotator",
     "track": "agentic-workflows",
     "title": "Screenshot annotator",
-    "description": "Point to an element with its label, surrounding container, interaction state, and visual evidence. When a screen contains repeated controls, identify…",
+    "description": "Point to an element with its label, surrounding container, interaction state, and visual evidence.",
     "takeaway": "Load a local screenshot, adjust a rectangular marker, and add an exported note.",
     "tool": "annotator",
     "minutes": 2

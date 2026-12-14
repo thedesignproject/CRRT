@@ -37,12 +37,14 @@ export type Resource = {
   briefId?: number
   utilityId?: number
   toolConfig?: ResourceToolConfig
+  // ISO date the page went live. Pages from the first release use resourceDate.
+  published?: string
 }
 
 export const resourceDate = '2026-11-02'
 export const resourceAuthor = { '@type': 'Organization', name: 'CRRT', url: 'https://crrt.ai/' }
 
-export type ResourceSummary = Omit<Resource, 'answer' | 'sections' | 'questions' | 'sources' | 'related' | 'seoTitle' | 'briefId' | 'utilityId' | 'toolConfig'> & { minutes: number }
+export type ResourceSummary = Omit<Resource, 'answer' | 'sections' | 'questions' | 'sources' | 'related' | 'seoTitle' | 'briefId' | 'utilityId' | 'toolConfig' | 'published'> & { minutes: number }
 
 export const resourcePath = (resource: Pick<Resource, 'slug'>) => `/resources/${resource.slug}`
 

@@ -5,6 +5,13 @@ on:
     # Monday at 03:17 UTC (08:47 IST), away from the busy top of the hour.
     - cron: '17 3 * * 1'
   workflow_dispatch:
+  # Each resources release batch is a PR; budgets must pass before it merges.
+  pull_request:
+    paths:
+      - apps/landing/resources/**
+      - scripts/lighthouse-*.mjs
+      - scripts/public-pages.ts
+      - .github/workflows/resources-quality.yml
 
 permissions:
   contents: read
@@ -15,16 +22,16 @@ concurrency:
 
 jobs:
   lighthouse:
-    name: lighthouse (${{ matrix.profile }})
-    # Scheduled runs use the default branch; manual runs must select trunk too.
-    if: github.ref == 'refs/heads/trunk'
+    name: lighthouse (${{ matrix.profile }} ${{ matrix.shard }})
+    # Pull requests audit their own build; scheduled and manual runs must use trunk.
+    if: github.event_name == 'pull_request' || github.ref == 'refs/heads/trunk'
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
         profile: [mobile, desktop]
-        shard: [1, 2, 3, 4]
+        shard: ['1/4', '2/4', '3/4', '4/4']
     steps:
       - uses: actions/checkout@v7
         with:
@@ -43,12 +50,12 @@ jobs:
         env:
           LIGHTHOUSE_PROFILE: ${{ matrix.profile }}
           LIGHTHOUSE_SHARD: ${{ matrix.shard }}
-        run: bun run audit:resources --profile="$LIGHTHOUSE_PROFILE" --runs=3 --shard="$LIGHTHOUSE_SHARD/4"
+        run: bun run audit:resources --profile="$LIGHTHOUSE_PROFILE" --runs=3 --shard="$LIGHTHOUSE_SHARD"
       - name: Save Lighthouse reports as workflow artifacts
         if: always()
         uses: actions/upload-artifact@v7.0.2
         with:
-          name: resources-lighthouse-${{ matrix.profile }}-${{ matrix.shard }}
+          name: resources-lighthouse-${{ matrix.profile }}-${{ strategy.job-index }}
           path: artifacts/lighthouse/${{ matrix.profile }}/
           if-no-files-found: warn
           retention-days: 14

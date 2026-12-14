@@ -25,7 +25,12 @@ export function spacingSuggestions(values: string, scale: string) {
   const parse = (text: string) => text.trim().split(/[\s,;]+/).map(Number)
   const amounts=parse(values), steps=parse(scale)
   if (!values.trim() || !scale.trim() || amounts.length>60 || steps.length>60 || [...amounts,...steps].some(value=>!Number.isFinite(value)||value<0)) return null
-  return amounts.map(value=>({value, mapped: steps.reduce((best,step)=>Math.abs(step-value)<Math.abs(best-value)?step:best)}))
+  return amounts.map(value=>{
+    const distance=Math.min(...steps.map(step=>Math.abs(step-value)))
+    // The lower step wins a tie; the other is reported so a reviewer can choose by grouping.
+    const [mapped,tie]=[...new Set(steps.filter(step=>Math.abs(step-value)===distance))].sort((a,b)=>a-b)
+    return {value,mapped,tie}
+  })
 }
 
 export function tokenChanges(before: string, after: string) {
@@ -37,7 +42,8 @@ export function tokenChanges(before: string, after: string) {
     function visit(value: any, path: string, depth: number) {
       if(depth>12) throw new Error('Supported nesting depth is 12.')
       if(value && typeof value==='object' && !Array.isArray(value) && !('$value' in value)) {
-        for(const [key,child] of Object.entries(value)) visit(child,path+'/'+key.replace(/~/g,'~0').replace(/\//g,'~1'),depth+1)
+        // Group-level $type, $description and other $ metadata are not tokens.
+        for(const [key,child] of Object.entries(value)) if(!key.startsWith('$')) visit(child,path+'/'+key.replace(/~/g,'~0').replace(/\//g,'~1'),depth+1)
       } else result.set(path,JSON.stringify(value))
     }
     visit(parsed,'',0)
@@ -47,7 +53,7 @@ export function tokenChanges(before: string, after: string) {
     const a=flatten(before),b=flatten(after)
     const rows=[...new Set([...a.keys(),...b.keys()])].sort().filter(key=>a.get(key)!==b.get(key)).map(key=>({ path:key, status:!a.has(key)?'Added':!b.has(key)?'Removed':'Changed', before:a.get(key)??'—', after:b.get(key)??'—' }))
     return {rows,error:''}
-  } catch(error) { return {rows:[],error:String(error)} }
+  } catch(error) { return {rows:[],error:error instanceof SyntaxError?`Check the JSON syntax: ${error.message}`:(error as Error).message} }
 }
 
 export function markdownTable(columns: string[], rows: string[][]) {

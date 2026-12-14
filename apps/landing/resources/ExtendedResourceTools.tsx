@@ -10,9 +10,19 @@ export function ExtendedResourceTools({ kind, config }: ExtendedToolProps) {
   return <section className="resource-tool" id="interactive-tool" aria-label="Interactive tool"><h2>{config.name}</h2><p>{config.purpose}</p><p className="resource-tool-help">Prefilled content is fictional starter material to replace with your own inputs and evidence.</p>{tool}<p className="resource-tool-help">{config.limit} Entries and images stay on this page until you leave. Nothing is submitted automatically.</p><noscript><p>Enable JavaScript to edit the tool. The worked example and guide below remain readable.</p></noscript></section>
 }
 
+// Built on click: an annotation SVG can embed a multi-megabyte image, too large to keep in an href.
+function download(text:string,filename:string,type:string) {
+  const url=URL.createObjectURL(new Blob([text],{type})), link=document.createElement('a')
+  link.href=url;link.download=filename;link.click()
+  setTimeout(()=>URL.revokeObjectURL(url))
+}
 // `display` replaces the visible preview when the export is too large to show, such as an SVG with an embedded image.
 function ExportResult({text,filename='crrt-review.md',type='text/markdown',display}:{text:string;filename?:string;type?:string;display?:string}) {
-  return <><pre tabIndex={0} className="resource-brief-preview" aria-label="Generated output">{display ?? (text || 'Add the required inputs to generate an output.')}</pre><div className="resource-tool-actions"><ToolCopy text={text}/>{text && <a className="ds-button ds-button-secondary" download={filename} href={`data:${type};charset=utf-8,${encodeURIComponent(text)}`}>Download {filename.endsWith('.svg')?'SVG':'output'}</a>}</div></>
+  return <><pre tabIndex={0} className="resource-brief-preview" aria-label="Generated output">{display ?? (text || 'Add the required inputs to generate an output.')}</pre><div className="resource-tool-actions"><ToolCopy text={text}/>{text && <button className="ds-button ds-button-secondary" type="button" onClick={()=>download(text,filename,type)}>Download {filename.endsWith('.svg')?'SVG':'output'}</button>}</div></>
+}
+// Stays mounted so screen readers announce an error when it appears.
+function Status({error}:{error:string}) {
+  return <p role="status" className={error?'resource-tool-error':undefined}>{error}</p>
 }
 function TextField({label,value,onChange,rows=3}:{label:string;value:string;onChange:(value:string)=>void;rows?:number}) {
   return <label className="resource-tool-wide">{label}<textarea rows={rows} maxLength={100_000} value={value} onChange={event=>onChange(event.target.value)}/></label>
@@ -28,7 +38,7 @@ function ReviewTable({spec}:{spec:{title:string;columns:string[];rows:string[][]
 }
 
 function DesignPlayground({kind}:{kind:ResourceToolKind}) {
-  const [input,setInput]=useState(kind==='similar-colors'?'#707680\n#727781\n#FFFFFF':kind==='spacing'?'10, 14, 22, 31':kind==='token-diff'?' {"color":{"text":{"$value":"#202329"}}}':'#336699')
+  const [input,setInput]=useState(kind==='similar-colors'?'#707680\n#727781\n#FFFFFF':kind==='spacing'?'10, 14, 22, 31':kind==='token-diff'?'{"color":{"text":{"$value":"#202329"}}}':'#336699')
   const [other,setOther]=useState(kind==='spacing'?'4, 8, 12, 16, 24, 32':'{"color":{"text":{"$value":"#303640"}},"space":{"small":8}}')
   const [sample,setSample]=useState('Your next change, clearly explained. Review long content in a narrow layout before accepting the new values.')
   // Each kind starts inside its own slider range.
@@ -50,9 +60,14 @@ function DesignPlayground({kind}:{kind:ResourceToolKind}) {
     error=pairs?'':'Enter 2–60 valid opaque HEX values.'
   } else if(kind==='spacing') {
     const suggestions=spacingSuggestions(input,other)
+    const difference=(from:number,to:number)=>to===from?'no change':`${to>from?'+':'−'}${Math.abs(to-from)}px`
     controls=<><TextField label="Current spacing values (px)" value={input} onChange={value=>{setInput(value);setManual({})}} rows={2}/><TextField label="Approved scale (px)" value={other} onChange={value=>{setOther(value);setManual({})}} rows={2}/>{suggestions?.map((item,index)=><label key={index}>Mapping for {item.value}px<input type="number" min="0" step="any" value={manual[index]??item.mapped} onChange={event=>setManual(previous=>({...previous,[index]:event.target.value}))}/></label>)}</>
     const valid=suggestions&&suggestions.every((_,index)=>manual[index]===undefined||manual[index].trim()!==''&&Number.isFinite(Number(manual[index]))&&Number(manual[index])>=0)
-    output=valid?suggestions.map((item,index)=>`${item.value}px → ${manual[index]??item.mapped}px (review grouping before applying)`).join('\n'):''
+    output=valid?suggestions.map((item,index)=>{
+      const chosen=manual[index]===undefined?item.mapped:Number(manual[index])
+      const tie=manual[index]===undefined&&item.tie!==undefined?`; ${item.tie}px is equally close`:''
+      return `${item.value}px → ${chosen}px (${difference(item.value,chosen)}${tie})`
+    }).join('\n')+'\nReview grouping before applying.':''
     error=valid?'':'Use finite nonnegative values and at most 60 values per list.'
   } else if(kind==='token-diff') {
     const diff=tokenChanges(input,other)
@@ -67,7 +82,7 @@ function DesignPlayground({kind}:{kind:ResourceToolKind}) {
     controls=<><TextField label="Base fictional label" value={sample} onChange={setSample} rows={2}/><Slider label="Repetitions" value={a} onChange={setA} min={1} max={8}/></>
     output=`Long label: ${Array.from({length:a},()=>sample).join(' ')}\n\nUnbroken: ProjectReference_${'X'.repeat(a*20)}\n\nEmpty optional value: [empty string]\n\nRepeated names: Northwind / Northwind\n\nMultiline error:\nThe request could not be completed.\nCheck the required field and try again.`
   }
-  return <><div className="resource-tool-fields">{controls}</div>{preview}{error&&<p role="status" className="resource-tool-error">{error}</p>}<ExportResult text={output} filename={kind==='type-scale'?'crrt-proposal.css':'crrt-review.txt'} type="text/plain"/></>
+  return <><div className="resource-tool-fields">{controls}</div>{preview}<Status error={error}/><ExportResult text={output} filename={kind==='type-scale'?'crrt-proposal.css':'crrt-review.txt'} type="text/plain"/></>
 }
 
 function ImageReview({kind}:{kind:ResourceToolKind}) {
@@ -95,7 +110,7 @@ function ImageReview({kind}:{kind:ResourceToolKind}) {
   const pair=kind==='overlay'
   const output=kind==='crop'?`width: ${boxWidth}px;\nheight: ${boxHeight}px;\nobject-fit: ${fit};\nobject-position: ${x}% ${y}%;`:kind==='annotator'&&images[0]?annotatedSvg(images[0],note,x,y,width,height):`Comparison: ${mode==='opacity'?'overlay':'before/after divider'}\n${mode==='opacity'?'Opacity':'Divider'}: ${mix}%\nAlignment offset: ${x-10}%, ${y-10}%\nEvidence: local images; record viewport and build separately.`
   const annotation=kind==='annotator'&&images[0]?`SVG annotation ready (${Math.ceil(output.length/1024)} KB, image embedded). Download or copy it to share.`:undefined
-  return <><p>Local PNG/JPEG/WebP files, up to 8 MB each. Match viewport, content, and state before interpreting differences.</p><div className="resource-tool-fields">{Array.from({length:pair?2:1},(_,index)=><label key={index}>{pair?(index===0?'Reference image':'Comparison image'):'Local image'}<input type="file" accept="image/png,image/jpeg,image/webp" onChange={event=>{void load(event.target.files?.[0],index)}}/></label>)}</div>{error&&<p role="status" className="resource-tool-error">{error}</p>}{pair?<><label>Comparison mode<select value={mode} onChange={event=>setMode(event.target.value as 'opacity'|'divider')}><option value="opacity">Overlay with opacity</option><option value="divider">Before / after divider</option></select></label><Slider label={mode==='opacity'?'Comparison opacity (%)':'Comparison divider (%)'} value={mix} onChange={setMix}/>{mode==='opacity'&&<><Slider label="Horizontal alignment" value={x} onChange={setX} max={20}/><Slider label="Vertical alignment" value={y} onChange={setY} max={20}/></>}</>:kind==='crop'?<><Slider label="Container width (px)" value={boxWidth} onChange={setBoxWidth} min={200} max={900}/><Slider label="Container height (px)" value={boxHeight} onChange={setBoxHeight} min={160} max={600}/><label>Image fit<select value={fit} onChange={event=>setFit(event.target.value as 'cover'|'contain')}><option value="cover">Cover</option><option value="contain">Contain</option></select></label><Slider label="Focal x (%)" value={x} onChange={setX}/><Slider label="Focal y (%)" value={y} onChange={setY}/></>:<><TextField label="Annotation note (export uses first 100 characters)" value={note} onChange={setNote} rows={2}/><Slider label="Marker x (%)" value={x} max={99} onChange={value=>{setX(value);setWidth(current=>Math.min(current,100-value))}}/><Slider label="Marker y (%)" value={y} max={99} onChange={value=>{setY(value);setHeight(current=>Math.min(current,100-value))}}/><Slider label="Marker width (%)" value={width} onChange={setWidth} min={1} max={100-x}/><Slider label="Marker height (%)" value={height} onChange={setHeight} min={1} max={100-y}/></>}
+  return <><p>Local PNG/JPEG/WebP files, up to 8 MB each. Match viewport, content, and state before interpreting differences.</p><div className="resource-tool-fields">{Array.from({length:pair?2:1},(_,index)=><label key={index}>{pair?(index===0?'Reference image':'Comparison image'):'Local image'}<input type="file" accept="image/png,image/jpeg,image/webp" onChange={event=>{void load(event.target.files?.[0],index)}}/></label>)}</div><Status error={error}/>{pair?<><label>Comparison mode<select value={mode} onChange={event=>setMode(event.target.value as 'opacity'|'divider')}><option value="opacity">Overlay with opacity</option><option value="divider">Before / after divider</option></select></label><Slider label={mode==='opacity'?'Comparison opacity (%)':'Comparison divider (%)'} value={mix} onChange={setMix}/>{mode==='opacity'&&<><Slider label="Horizontal alignment" value={x} onChange={setX} max={20}/><Slider label="Vertical alignment" value={y} onChange={setY} max={20}/></>}</>:kind==='crop'?<><Slider label="Container width (px)" value={boxWidth} onChange={setBoxWidth} min={200} max={900}/><Slider label="Container height (px)" value={boxHeight} onChange={setBoxHeight} min={160} max={600}/><label>Image fit<select value={fit} onChange={event=>setFit(event.target.value as 'cover'|'contain')}><option value="cover">Cover</option><option value="contain">Contain</option></select></label><Slider label="Focal x (%)" value={x} onChange={setX}/><Slider label="Focal y (%)" value={y} onChange={setY}/></>:<><TextField label="Annotation note (export uses first 100 characters)" value={note} onChange={setNote} rows={2}/><Slider label="Marker x (%)" value={x} max={99} onChange={value=>{setX(value);setWidth(current=>Math.min(current,100-value))}}/><Slider label="Marker y (%)" value={y} max={99} onChange={value=>{setY(value);setHeight(current=>Math.min(current,100-value))}}/><Slider label="Marker width (%)" value={width} onChange={setWidth} min={1} max={100-x}/><Slider label="Marker height (%)" value={height} onChange={setHeight} min={1} max={100-y}/></>}
     <div className="resource-image-preview" style={kind==='crop'?{aspectRatio:`${boxWidth}/${boxHeight}`}:{aspectRatio:'4 / 3'}}>
       {!images[0]&&<p>Choose a local image to begin. Your file stays in this browser page.</p>}
       {images[0]&&<img src={images[0]} alt="Reference supplied for local review" style={kind==='crop'?{objectFit:fit,objectPosition:`${x}% ${y}%`}:{objectFit:'contain'}}/>}
