@@ -25,7 +25,14 @@ const inputVariants = cva(
   }
 )
 
-/** Collect a short value through a native input control. */
+/**
+ * Collect a short value through a native input control.
+ *
+ * Use when: a single-line text, email, URL or number field. Give it a visible label.
+ * Don't use for: picking one of a few known values; use `Select`.
+ *
+ * @summary Single-line text field on Studio's 28/32/36px scale; not fixed choices (Select).
+ */
 function Input({
   className,
   type,

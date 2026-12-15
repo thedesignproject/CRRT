@@ -17,6 +17,8 @@ type QuotaMeterProps = {
 /**
  * The plan's metered limit (agent calls by default), always visible. The carrot "grows"
  * along the bar.
+ *
+ * @summary Plan usage bar against its limit, with an upgrade link near the cap.
  */
 export function QuotaMeter({ plan, used, limit, unit = "agent calls", period = "this week", upgradeHref, className }: QuotaMeterProps) {
   const max = Math.max(0, limit);

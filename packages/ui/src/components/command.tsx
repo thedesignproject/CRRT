@@ -7,7 +7,14 @@ import * as React from "react"
 import { cn } from "../lib/utils"
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "./dialog"
 
-/** Search and activate commands or compose command-style option lists. */
+/**
+ * Searchable list of commands or options, filtered as the user types; `CommandDialog` opens it as a palette.
+ *
+ * Use when: the user searches many commands or records by name (a command palette, a long picker).
+ * Don't use for: a short fixed list of values; use `Select`. A few actions on one item; use `DropdownMenu`.
+ *
+ * @summary Searchable command list or palette; not short value lists (Select) or item actions (DropdownMenu).
+ */
 function Command({
   className,
   ...props

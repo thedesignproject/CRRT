@@ -7,7 +7,14 @@ import * as React from "react"
 import { cn } from "../lib/utils"
 import { useInertBackground } from "../hooks/use-inert-background"
 
-/** Offer a set of actions from an explicit menu trigger. */
+/**
+ * Offer a set of actions from an explicit menu trigger.
+ *
+ * Use when: an item or toolbar has secondary actions (send to, archive, delete); a destructive item uses `intent="error"`.
+ * Don't use for: choosing a form value; use `Select`. Searching many commands; use `Command`.
+ *
+ * @summary Action menu behind a trigger; not form values (Select) or searchable commands (Command).
+ */
 function DropdownMenu(props: React.ComponentProps<typeof MenuPrimitive.Root>) {
   return <MenuPrimitive.Root data-slot="dropdown-menu" {...props} />
 }

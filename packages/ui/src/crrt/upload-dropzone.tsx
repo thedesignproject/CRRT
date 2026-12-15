@@ -9,7 +9,11 @@ type UploadDropzoneProps = {
 
 const isHtml = (file: File) => file.type === "text/html" || /\.html?$/i.test(file.name);
 
-/** Plan B without a repo: drop an HTML file, get a review link. */
+/**
+ * Plan B without a repo: drop an HTML file, get a review link.
+ *
+ * @summary Drop an HTML file to get a review link, for projects without a repo.
+ */
 export function UploadDropzone({ onFile, className }: UploadDropzoneProps) {
   const id = useId();
   const [over, setOver] = useState(false);

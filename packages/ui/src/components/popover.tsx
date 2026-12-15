@@ -5,7 +5,14 @@ import * as React from "react"
 
 import { cn } from "../lib/utils"
 
-/** Present contextual interactive content anchored to a trigger. */
+/**
+ * Non-modal panel anchored to its trigger for a small amount of interactive content.
+ *
+ * Use when: a filter, a small form or extra controls should open next to the control that owns them.
+ * Don't use for: a list of actions; use `DropdownMenu`. A task that must finish first; use `Dialog`.
+ *
+ * @summary Anchored non-modal panel for small controls; not action menus (DropdownMenu) or modal tasks (Dialog).
+ */
 function Popover(props: React.ComponentProps<typeof PopoverPrimitive.Root>) {
   return <PopoverPrimitive.Root data-slot="popover" {...props} />
 }

@@ -6,7 +6,14 @@ import * as React from "react"
 
 import { cn } from "../lib/utils"
 
-/** Modal state: use defaultOpen or controlled open/onOpenChange. 
+/**
+ * Modal dialog for a short focused task or a confirmation; the page behind is inert until it closes.
+ *
+ * Use when: a task must finish or be cancelled before going on (rename, confirm a delete, a short form).
+ * Don't use for: details that sit beside the list; use `Sheet`.
+ * Don't use for: a few options near a control; use `Popover` or `DropdownMenu`.
+ *
+ * @summary Modal for a short task or confirmation; not side panels (Sheet) or small anchored panels (Popover).
  */
 function Dialog(props: React.ComponentProps<typeof DialogPrimitive.Root>) {
   return <DialogPrimitive.Root data-slot="dialog" {...props} />

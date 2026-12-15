@@ -6,7 +6,14 @@ import * as React from "react"
 
 import { cn } from "../lib/utils"
 
-/** Choose a value from an interactive fixed option list. */
+/**
+ * Pick one value from a short fixed list.
+ *
+ * Use when: a form field or filter takes one of a few known values (a status, a role).
+ * Don't use for: actions; use `DropdownMenu`. Searchable or long lists; use `Command`.
+ *
+ * @summary Pick one value from a short list; not actions (DropdownMenu) or searchable lists (Command).
+ */
 function Select(props: React.ComponentProps<typeof SelectPrimitive.Root>) {
   return <SelectPrimitive.Root data-slot="select" {...props} />
 }

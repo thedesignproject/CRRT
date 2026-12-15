@@ -7,9 +7,12 @@ import * as React from "react"
 import { cn } from "../lib/utils"
 
 /**
- * A dialog anchored to an edge. Same primitive as Dialog on purpose: the
- * focus trap, the escape handling and the scroll lock should not be
- * reimplemented just because the box slides in from the side.
+ * Panel that slides in from an edge of the screen over the page.
+ *
+ * Use when: showing a record's details or a longer form without leaving the list.
+ * Don't use for: a confirmation or short task that needs a decision; use `Dialog`.
+ *
+ * @summary Edge panel for details or longer forms beside a list; not confirmations (Dialog).
  */
 function Sheet(props: React.ComponentProps<typeof SheetPrimitive.Root>) {
   return <SheetPrimitive.Root data-slot="sheet" {...props} />

@@ -23,7 +23,14 @@ function TooltipProvider({
   )
 }
 
-/** Provide a short supplemental description on hover or focus. */
+/**
+ * Short hint shown on hover or focus of its trigger, such as a label or keyboard shortcut.
+ *
+ * Use when: naming an icon-only control or showing its shortcut (`<Kbd>`).
+ * Don't use for: anything the user must read or click; use `Popover` or visible text.
+ *
+ * @summary Hover/focus hint for a control or its shortcut; not interactive content (Popover).
+ */
 function Tooltip(props: React.ComponentProps<typeof TooltipPrimitive.Root>) {
   const hasProvider = React.useContext(TooltipProviderContext)
   const root = <TooltipPrimitive.Root data-slot="tooltip" {...props} />

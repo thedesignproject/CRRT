@@ -2,7 +2,14 @@ import * as React from "react"
 
 import { cn } from "../lib/utils"
 
-/** Display the notation of a keyboard shortcut. */
+/**
+ * Display the notation of a keyboard shortcut.
+ *
+ * Use when: showing a key or shortcut next to an action, in a tooltip or a menu. Group combos with `KbdGroup`.
+ * Don't use for: a status or count; use `StatusChip` from `@crrt/ui/crrt`.
+ *
+ * @summary Keycap for a keyboard shortcut; group combos with KbdGroup.
+ */
 function Kbd({ className, ...props }: React.ComponentProps<"kbd">) {
   return (
     <kbd

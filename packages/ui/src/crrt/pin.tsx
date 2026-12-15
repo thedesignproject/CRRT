@@ -1,6 +1,10 @@
 import { cn } from "../lib/utils";
 
-/** Numbered pin. Carrot is reserved for this, the primary action and live agent activity. */
+/**
+ * Numbered pin. Carrot is reserved for this, the primary action and live agent activity.
+ *
+ * @summary Numbered carrot pin marking a comment on the page.
+ */
 export function Pin({ n, className }: { n: number; className?: string }) {
   return (
     <span

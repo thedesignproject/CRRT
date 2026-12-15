@@ -52,7 +52,14 @@ const tabsTriggerVariants = cva(
   }
 )
 
-/** Switch between related panels within a shared interface. */
+/**
+ * Switch between related panels within a shared interface.
+ *
+ * Use when: one view has sections the user moves between without leaving the page.
+ * Don't use for: page navigation between routes; use links. Filtering a list; use `FilterTabs` from `@crrt/ui/crrt`.
+ *
+ * @summary Switch panels within one view; not route navigation or list filters (FilterTabs).
+ */
 function Tabs({
   className,
   ...props
