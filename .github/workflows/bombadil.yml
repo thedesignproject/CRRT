@@ -43,7 +43,7 @@ jobs:
         suite: ${{ fromJSON(github.event_name == 'pull_request' && '["widget-public","widget-public-failing-api","dashboard-populated"]' || '["widget-idle","widget-send-error","widget-public","widget-public-failing-api","dashboard-populated","dashboard-empty"]') }}
     steps:
       - uses: actions/checkout@v7
-      - uses: actions/setup-node@v6
+      - uses: actions/setup-node@v7
         with:
           node-version-file: .nvmrc
       - uses: oven-sh/setup-bun@v2
