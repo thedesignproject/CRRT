@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.3.29] - 2026-12-14
+
+### Changed
+- The widget and Storybook addon (0.2.1) now use npm trusted publishing through GitHub Actions. Both releases update development tools and keep the same public APIs.
+
 ## [0.3.28] - 2026-12-04
 
 ### Added

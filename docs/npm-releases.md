@@ -1,4 +1,24 @@
-# Publish the widget to npm
+# Publish the widget and Storybook addon to npm
+
+Both workflows use [npm trusted publishing](https://docs.npmjs.com/trusted-publishers/)
+with GitHub Actions OIDC. npm generates provenance automatically. Neither
+workflow needs an npm token.
+
+| Package | Release tag | Trusted workflow filename |
+| --- | --- | --- |
+| `@thedesignproject/crrt` | `v<version>` | `publish.yml` |
+| `@thedesignproject/crrt-storybook` | `crrt-storybook-v<version>` | `publish-storybook-addon.yml` |
+
+In each package's npm settings, select GitHub Actions, use `thedesignproject/CRRT`
+with the exact filename above, leave the environment empty and allow `npm publish`.
+A new connection expires unless its first publish succeeds within 48 hours.
+
+Both packages can share one release PR. For the addon, update the version in
+`packages/crrt-storybook/package.json` and its lockfile. Push each tag separately
+on the same merge commit and verify the matching workflow and npm version
+before pushing the next tag.
+
+## Widget release
 
 Merging to `trunk` deploys crrt.ai. Publishing `@thedesignproject/crrt` is a separate step.
 

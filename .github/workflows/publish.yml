@@ -96,13 +96,10 @@ jobs:
       - uses: oven-sh/setup-bun@v2
         with:
           bun-version: latest
-      # setup-node is kept solely for the final `npm publish` step — Bun can
-      # install and build, but `npm publish --provenance` with GitHub's OIDC
-      # story is the reliable publish path.
+      # Use Node 24's npm for trusted publishing via GitHub Actions OIDC.
       - uses: actions/setup-node@v7
         with:
-          node-version-file: .nvmrc
-          registry-url: 'https://registry.npmjs.org'
+          node-version: 24
       - run: bun install --frozen-lockfile
       - run: bun run typecheck
       - run: bun run test
@@ -117,6 +114,4 @@ jobs:
             echo "::error::Tag v$TAG_VERSION does not match package.json version $PKG_VERSION"
             exit 1
           fi
-      - run: npm publish --provenance --access public
-        env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+      - run: npm publish --access public
