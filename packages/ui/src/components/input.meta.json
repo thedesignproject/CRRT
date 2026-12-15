@@ -1,0 +1,147 @@
+{
+  "$schema": "https://tdpxl.designproject.io/schema/usage.json",
+  "schemaVersion": 2,
+  "component": "input",
+  "purpose": "Collect a short, single-line value through a native input, with the type, keyboard and autofill hints the value needs.",
+  "whenToUse": [
+    "A single-line value people type: names, email addresses, phone numbers, search terms, codes, amounts.",
+    "Inside Field (or FormItem with Form) so the label, hint or error and the invalid state are associated with the control.",
+    "Read-only values people may need to select or copy, with readOnly instead of disabled so they stay focusable."
+  ],
+  "whenNotToUse": [
+    "Text that may run over one line, such as comments or descriptions.",
+    "Choosing from a known, short set of values; typing invites spelling variants and errors.",
+    "Dates people pick relative to a calendar, or one-time codes split into slots."
+  ],
+  "alternatives": [
+    {
+      "component": "textarea",
+      "reason": "Multiline or long free-form text."
+    },
+    {
+      "component": "native-select",
+      "reason": "A known list where the platform picker is fastest, especially on phones."
+    },
+    {
+      "component": "combobox",
+      "reason": "A long known list people search by typing, with a guaranteed valid value."
+    },
+    {
+      "component": "input-group",
+      "reason": "The same input with a unit, prefix, icon or inline button attached."
+    },
+    {
+      "component": "input-otp",
+      "reason": "A short verification code entered character by character."
+    },
+    {
+      "component": "date-picker",
+      "reason": "A date chosen with the help of a calendar."
+    }
+  ],
+  "antiPatterns": [
+    "Placeholder text as the only label: it disappears on input, is low contrast and is not reliably announced.",
+    "Showing an error without aria-invalid and an aria-describedby link to the message.",
+    "Validating on every keystroke from the first character, which shows errors before people finish typing.",
+    "type=\"number\" for identifiers such as card numbers, postal codes or phone numbers; it adds spinners, drops leading zeros and changes on scroll. Use inputMode=\"numeric\" instead.",
+    "Disabling a field to show a fixed value people may need to read or copy; use readOnly.",
+    "Omitting autoComplete on personal data fields, which blocks autofill and fails WCAG 1.3.5 Identify Input Purpose."
+  ],
+  "anatomy": [
+    {
+      "part": "Input",
+      "role": "The native input element. size is sm (28px), md (32px, default) or lg (36px) and replaces the native size attribute. Every other native attribute (type, inputMode, autoComplete, required, readOnly, maxLength, pattern) passes through unchanged."
+    },
+    {
+      "part": "Label (Field label)",
+      "role": "A separate Label or FieldLabel whose htmlFor matches the input id; the component does not render one."
+    },
+    {
+      "part": "Hint or error",
+      "role": "A FieldDescription or FieldError with an id referenced from aria-describedby; aria-invalid switches the border to the error role."
+    },
+    {
+      "part": "Affixes (composition)",
+      "role": "Leading icons, a leading Select, a trailing Button or step buttons are composed with InputGroup, which owns the border and focus ring. Each nested control keeps its own accessible name."
+    }
+  ],
+  "interaction": [
+    "Native text editing, selection, autofill and spell checking come from the browser; the component adds no keyboard handling.",
+    "Focus is shown with the border and focus shadow on keyboard focus (focus-visible); aria-invalid swaps both to the error role.",
+    "Disabled inputs are removed from the Tab order and ignore pointer input; readOnly inputs stay focusable and selectable.",
+    "Validate when focus leaves the field or on submit; once an error is shown, re-check as the person types so it clears as soon as the value is fixed.",
+    "On submit, move focus to the first invalid field (Form with React Hook Form does this when the field ref is passed)."
+  ],
+  "responsive": [
+    "The input is full width with min-w-0, so it shrinks inside flex rows and never forces horizontal scrolling at 320 CSS px.",
+    "Match width to the expected value on wide screens (a postal code or CVC field narrower than an address field) with a max-width class; let it return to full width on narrow screens if needed.",
+    "Height is 32 CSS px, above the 24 px minimum target; keep the label above the field so it never competes for width on phones.",
+    "Choose type and inputMode for the on-screen keyboard: email, tel and url types, inputMode=\"numeric\" for digit-only codes, inputMode=\"decimal\" for amounts.",
+    "At 200% text size the value and placeholder must stay readable; do not lock the height with a fixed line count in custom styles."
+  ],
+  "content": [
+    "Label: a short noun phrase for the value ('Work email', 'Postal code'), in sentence case, without a trailing colon.",
+    "Hint: state the expected format or constraint before people type ('3 to 20 characters: letters, numbers and hyphens'); keep it visible, not only in a tooltip.",
+    "Error: say what is wrong and how to fix it, in the same terms as the hint ('Enter an email address in the format name@example.com'); never only 'Invalid'.",
+    "Placeholder: optional example of the format; never repeat the label and never put instructions only there.",
+    "Mark optional fields '(optional)' when most fields are required, or required fields when most are optional; do not rely on color or an unexplained asterisk.",
+    "Name step buttons by their effect (\"Add one seat\") and disable them at the limits; keep typing available."
+  ],
+  "customization": {
+    "safe": [
+      "Border, background, text, placeholder and focus colors through the semantic roles.",
+      "Radius, font family, font size of the value, and the focus shadow shape.",
+      "Height and horizontal padding, keeping at least a 24x24 CSS px target and room for 200% text.",
+      "Width per field to hint at the expected length.",
+      "Size heights and text size, keeping md aligned with SelectTrigger and Button md.",
+      "Affix spacing inside InputGroup."
+    ],
+    "verify": [
+      {
+        "change": "Border, background, text or placeholder colors of the control, or the surface it sits on",
+        "check": "tdpxl check contrast (value and placeholder text 4.5:1; control border 3:1 against the surface; the invalid border keeps 3:1)"
+      },
+      {
+        "change": "The focus ring (border color plus focus shadow)",
+        "check": "Keyboard focus stays visible with 3:1 contrast against the surface and is not hidden by sticky headers or footers (WCAG 2.4.7, 2.4.11)"
+      },
+      {
+        "change": "The disabled look",
+        "check": "Disabled fields remain distinguishable from enabled ones without relying on color alone; consider readOnly when the value must stay readable"
+      },
+      {
+        "change": "Height or padding",
+        "check": "Target at least 24x24 CSS px; value text not clipped at 200% zoom"
+      },
+      {
+        "change": "Any class in the component source",
+        "check": "tdpxl check rules (semantic color roles only, no raw ramps, no dark: variants)"
+      },
+      {
+        "change": "Number stepper or trailing button",
+        "check": "Target size: each button is at least 24x24 CSS pixels, has an accessible name, and the input remains directly editable"
+      },
+      {
+        "change": "Leading Select inside an input group",
+        "check": "Manual: the Select has its own accessible name and a visible focus indicator distinct from the input's"
+      }
+    ]
+  },
+  "ruleRefs": {
+    "component": [
+      "form-control-labels",
+      "form-control-focus",
+      "form-disabled-state",
+      "form-controlled-state"
+    ],
+    "visual": [
+      "theme-parity",
+      "reflow",
+      "content-stress",
+      "text-contrast",
+      "state-meaning",
+      "keyboard-focus",
+      "target-size"
+    ]
+  }
+}

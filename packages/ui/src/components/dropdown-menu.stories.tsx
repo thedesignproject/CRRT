@@ -26,7 +26,9 @@ type Story = StoryObj<typeof meta>;
 export const Default: Story = {
   render: (args) => (
     <DropdownMenu {...args}>
-      <DropdownMenuTrigger render={<Button variant="outline">More actions</Button>} />
+      <DropdownMenuTrigger asChild>
+        <Button intent="neutral" emphasis="stroke">More actions</Button>
+      </DropdownMenuTrigger>
       <DropdownMenuContent>
         <DropdownMenuItem>Mark done</DropdownMenuItem>
         <DropdownMenuSeparator />
@@ -37,7 +39,7 @@ export const Default: Story = {
           <DropdownMenuItem disabled>Jira</DropdownMenuItem>
         </DropdownMenuGroup>
         <DropdownMenuSeparator />
-        <DropdownMenuItem variant="destructive">Delete</DropdownMenuItem>
+        <DropdownMenuItem intent="error">Delete</DropdownMenuItem>
       </DropdownMenuContent>
     </DropdownMenu>
   ),

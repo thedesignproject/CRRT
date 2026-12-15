@@ -1,0 +1,147 @@
+{
+  "$schema": "https://tdpxl.designproject.io/schema/usage.json",
+  "schemaVersion": 2,
+  "component": "sheet",
+  "purpose": "Slide a modal panel in from an edge of the screen for a secondary task that needs more room than a dialog, such as settings, filters, details or mobile navigation.",
+  "whenToUse": [
+    "Editing or inspecting details related to the current page while keeping a sense of where the person came from: record details, filters, settings.",
+    "Mobile or narrow-screen navigation that is opened on demand, with side='left' (or the start edge of the layout).",
+    "A short set of actions on phones with side='bottom', close to the thumb.",
+    "Translate the built-in close action through closeLabel, or hide it with showCloseButton={false} when another visible close action exists. The close button sits at the inline end, so it follows RTL."
+  ],
+  "whenNotToUse": [
+    "Persistent application navigation on wide screens; use a sidebar, which itself turns into a sheet on mobile.",
+    "A short confirmation or a tiny form; a dialog or popover is less disruptive.",
+    "A destructive decision; use an alert dialog.",
+    "Content people need to keep open while working on the page behind; the sheet is modal and blocks the page."
+  ],
+  "alternatives": [
+    {
+      "component": "dialog",
+      "reason": "A short centered modal task."
+    },
+    {
+      "component": "drawer",
+      "reason": "A bottom panel with drag-to-dismiss on touch devices."
+    },
+    {
+      "component": "sidebar",
+      "reason": "Persistent application navigation that collapses responsively."
+    },
+    {
+      "component": "popover",
+      "reason": "A small non-modal panel anchored to its trigger."
+    }
+  ],
+  "antiPatterns": [
+    "Omitting SheetTitle or SheetDescription; the panel loses its accessible name and description.",
+    "Long content without a scrolling region, which leaves the footer actions unreachable.",
+    "Treating dismissal as a successful save; closing only closes.",
+    "Choosing the side for visual variety; the side should follow the layout (navigation on the start edge, details on the end edge, actions at the bottom on phones).",
+    "Using a top or bottom sheet for long content; they size to their content and can exceed the viewport height."
+  ],
+  "anatomy": [
+    {
+      "part": "Sheet",
+      "role": "Root that owns the open state; uncontrolled, or controlled with open and onOpenChange."
+    },
+    {
+      "part": "SheetTrigger",
+      "role": "The control that opens the panel; focus returns to it on close."
+    },
+    {
+      "part": "SheetContent",
+      "role": "The modal panel with its own portal and overlay. side chooses right (default), left, top or bottom; showCloseButton and closeLabel control the built-in close button."
+    },
+    {
+      "part": "SheetHeader",
+      "role": "Layout for the title and description; reserves room for the close button."
+    },
+    {
+      "part": "SheetTitle",
+      "role": "Required. Becomes the panel's accessible name."
+    },
+    {
+      "part": "SheetDescription",
+      "role": "Required. Becomes the panel's accessible description."
+    },
+    {
+      "part": "SheetFooter",
+      "role": "Action area pushed to the end of the panel; actions stack vertically."
+    },
+    {
+      "part": "SheetClose",
+      "role": "Any control that closes the panel, such as Cancel, Apply or a navigation link rendered with asChild."
+    }
+  ],
+  "interaction": [
+    "Built on the same dialog primitive as Dialog: opening moves focus inside, Tab stays inside, and the page behind is hidden from assistive technology and does not scroll.",
+    "Escape, the close button, any SheetClose and a press on the overlay close the panel; focus returns to the trigger (WCAG 2.4.3).",
+    "When the sheet is opened from something other than SheetTrigger, return focus to that opener explicitly with onCloseAutoFocus.",
+    "Wrap navigation links in SheetClose with asChild so choosing a destination also closes the panel.",
+    "Slide animations are disabled under prefers-reduced-motion."
+  ],
+  "responsive": [
+    "Left and right sheets take three quarters of the viewport width on small screens and cap at a fixed maximum from the sm breakpoint, so some page context stays visible.",
+    "Top and bottom sheets span the full width and size to their content; keep that content short, or constrain the height and make the body scroll.",
+    "On phones, prefer side='bottom' for a handful of actions and side='left' for navigation; keep long forms on a page.",
+    "Make the content scroll (overflow-y-auto on SheetContent or an inner region) when it can exceed the viewport height, so the footer stays reachable at 320px and with 200% text (WCAG 1.4.10, 1.4.4).",
+    "Keep close, links and actions at least 24x24 CSS pixels, 44x44 preferred on touch (WCAG 2.5.8)."
+  ],
+  "content": [
+    "Title: name the panel's job ('Filter projects', 'Project settings', 'Workspace sections').",
+    "Description: one sentence on scope or when changes apply ('The list updates when you apply the filters.').",
+    "Actions: outcome labels ('Apply filters', 'Save'); say whether closing discards changes when it does.",
+    "Navigation sheets: label the nav element and mark the current item with aria-current='page'.",
+    "Translate closeLabel with the rest of the interface."
+  ],
+  "customization": {
+    "safe": [
+      "Panel, overlay and border colors through semantic roles, padding, shadow and radius.",
+      "Panel width through className, keeping some page visible on left and right sheets.",
+      "Slide duration and easing, keeping the reduced-motion override.",
+      "Footer layout, for example a row of actions on bottom sheets from the sm breakpoint."
+    ],
+    "verify": [
+      {
+        "change": "Panel, overlay, text or close-button colors",
+        "check": "tdpxl check contrast (text 4.5:1, close icon and focus outline 3:1)"
+      },
+      {
+        "change": "Width, height or padding of a side",
+        "check": "Reflow at 320px without horizontal scroll; footer reachable with long content"
+      },
+      {
+        "change": "Hiding the close button",
+        "check": "Escape closes and a visible close or cancel action remains; focus returns to the trigger"
+      },
+      {
+        "change": "Slide animations",
+        "check": "Reduced motion respected"
+      },
+      {
+        "change": "Opening from a parent instead of SheetTrigger",
+        "check": "Focus trapped inside and returned to the opener on close"
+      }
+    ]
+  },
+  "ruleRefs": {
+    "component": [
+      "overlay-keyboard",
+      "overlay-names",
+      "overlay-state",
+      "real-api"
+    ],
+    "visual": [
+      "theme-parity",
+      "reflow",
+      "content-stress",
+      "text-contrast",
+      "state-meaning",
+      "keyboard-focus",
+      "target-size",
+      "overlay-visibility",
+      "reduced-motion"
+    ]
+  }
+}

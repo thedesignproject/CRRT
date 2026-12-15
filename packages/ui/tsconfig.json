@@ -15,7 +15,16 @@
     "noEmit": true,
     "types": [
       "node"
-    ]
+    ],
+    // For the TDPXL CLI only: it finds its folders through these keys and writes
+    // relative imports (packages/ui has no alias; apps/dashboard owns "@").
+    // TypeScript never applies paths to relative specifiers, so this changes nothing for tsc.
+    "paths": {
+      ".": ["./src/components"],
+      "../hooks": ["./src/hooks"],
+      "../lib": ["./src/lib"],
+      "../lib/utils": ["./src/lib/utils"]
+    }
   },
   "include": [
     "src",

@@ -15,15 +15,17 @@
     "build-storybook": "storybook build",
     "typecheck": "tsc --noEmit",
     "lint": "node scripts/lint.mjs",
+    "tdpxl:check": "tdpxl check",
     "test": "vitest run",
     "test:coverage": "vitest run --coverage",
     "test:diff-coverage": "bash scripts/diff-coverage.sh"
   },
   "dependencies": {
-    "@base-ui/react": "^1.6",
     "class-variance-authority": "^0.7.1",
     "clsx": "^2.1.1",
+    "cmdk": "^1.1.1",
     "lucide-react": "^1.23.0",
+    "radix-ui": "^1.8.1",
     "react": "^19.2.7",
     "react-dom": "^19.2.7",
     "tailwind-merge": "^3.6.0"
@@ -35,6 +37,7 @@
     "@tailwindcss/vite": "^4.3.2",
     "@testing-library/react": "^16.3.0",
     "@thedesignproject/crrt": "0.3.16",
+    "@thedesignproject/tdpxl": "0.3.0",
     "@types/node": "^26.1.0",
     "@types/react": "^19.2.17",
     "@types/react-dom": "^19.2.3",

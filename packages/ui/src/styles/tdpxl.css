@@ -1,0 +1,385 @@
+@import "tw-animate-css";
+/* Studio is dark-first: everything is "dark" unless inside [data-theme="light"]. */
+@custom-variant dark (&:not(:where([data-theme="light"], [data-theme="light"] *)));
+
+/* tdpxl:theme:start — managed by the TDPXL CLI. Run `tdpxl diff theme` / `tdpxl update theme`; put overrides after tdpxl:theme:end. */
+
+:root {
+  --white-0: #ffffff;
+  --weak-25: oklch(0.988 0.0013 264);
+  --weak-50: oklch(0.975 0.0022 264);
+  --soft-200: oklch(0.918 0.0092 264);
+  --sub-300: oklch(0.869 0.0136 264);
+  --surface-800: oklch(0.387 0.0163 264);
+  --strong-950: oklch(0.185 0.0084 264);
+  --disabled-300: oklch(0.869 0.0136 264);
+  --soft-400: oklch(0.468 0.0194 264);
+  --sub-600: oklch(0.468 0.0194 264);
+  --primary-base: oklch(0.468 0.1716 264);
+  --primary-dark: oklch(0.387 0.1443 264);
+  --primary-darker: oklch(0.283 0.1073 264);
+  --success-lighter: oklch(0.952 0.0341 158);
+  --success-light: oklch(0.918 0.0651 158);
+  --success-base: oklch(0.468 0.1364 158);
+  --success-dark: oklch(0.387 0.1147 158);
+  --warning-lighter: oklch(0.952 0.0374 58);
+  --warning-light: oklch(0.918 0.0714 58);
+  --warning-base: oklch(0.468 0.1496 58);
+  --warning-dark: oklch(0.387 0.1258 58);
+  --error-lighter: oklch(0.952 0.0462 25);
+  --error-light: oklch(0.918 0.0882 25);
+  --error-base: oklch(0.468 0.1848 25);
+  --error-dark: oklch(0.387 0.1554 25);
+  --information-lighter: oklch(0.952 0.0429 264);
+  --information-light: oklch(0.918 0.0819 264);
+  --information-base: oklch(0.468 0.1716 264);
+  --information-dark: oklch(0.387 0.1443 264);
+  --away-lighter: oklch(0.952 0.0352 92);
+  --away-light: oklch(0.918 0.0672 92);
+  --away-base: oklch(0.468 0.1408 92);
+  --away-dark: oklch(0.387 0.1184 92);
+  --highlight-lighter: oklch(0.952 0.0396 300);
+  --highlight-light: oklch(0.918 0.0756 300);
+  --highlight-base: oklch(0.468 0.1584 300);
+  --highlight-dark: oklch(0.387 0.1332 300);
+  --faded-lighter: oklch(0.952 0.0048 264);
+  --faded-light: oklch(0.918 0.0092 264);
+  --faded-base: oklch(0.468 0.0194 264);
+  --faded-dark: oklch(0.468 0.0194 264);
+  --chart-1: oklch(0.468 0.1716 264);
+  --chart-2: oklch(0.556 0.1649 58);
+  --chart-3: oklch(0.468 0.1364 158);
+  --chart-4: oklch(0.556 0.1746 300);
+  --chart-5: oklch(0.556 0.1552 92);
+  --primary-alpha-10: oklch(0.468 0.1716 264 / 10%);
+  --primary-alpha-16: oklch(0.468 0.1716 264 / 16%);
+  --primary-alpha-24: oklch(0.468 0.1716 264 / 24%);
+}
+
+.dark {
+  --white-0: oklch(0.185 0.0084 264);
+  --weak-25: oklch(0.283 0.0121 264);
+  --weak-50: oklch(0.283 0.0121 264);
+  --soft-200: oklch(0.387 0.0163 264);
+  --sub-300: oklch(0.468 0.0194 264);
+  --surface-800: oklch(0.918 0.0092 264);
+  --strong-950: oklch(0.988 0.0013 264);
+  --disabled-300: oklch(0.468 0.0194 264);
+  --soft-400: oklch(0.76 0.0187 264);
+  --sub-600: oklch(0.76 0.0187 264);
+  --primary-base: oklch(0.76 0.1658 264);
+  --primary-dark: oklch(0.869 0.1209 264);
+  --primary-darker: oklch(0.918 0.0819 264);
+  --success-lighter: oklch(0.185 0.0589 158);
+  --success-light: oklch(0.283 0.0853 158);
+  --success-base: oklch(0.646 0.155 158);
+  --success-dark: oklch(0.869 0.0961 158);
+  --warning-lighter: oklch(0.185 0.0646 58);
+  --warning-light: oklch(0.283 0.0935 58);
+  --warning-base: oklch(0.646 0.17 58);
+  --warning-dark: oklch(0.869 0.1054 58);
+  --error-lighter: oklch(0.185 0.0798 25);
+  --error-light: oklch(0.283 0.1155 25);
+  --error-base: oklch(0.76 0.1785 25);
+  --error-dark: oklch(0.869 0.1302 25);
+  --information-lighter: oklch(0.185 0.0741 264);
+  --information-light: oklch(0.283 0.1073 264);
+  --information-base: oklch(0.646 0.195 264);
+  --information-dark: oklch(0.869 0.1209 264);
+  --away-lighter: oklch(0.185 0.0608 92);
+  --away-light: oklch(0.283 0.088 92);
+  --away-base: oklch(0.646 0.16 92);
+  --away-dark: oklch(0.869 0.0992 92);
+  --highlight-lighter: oklch(0.185 0.0684 300);
+  --highlight-light: oklch(0.283 0.099 300);
+  --highlight-base: oklch(0.76 0.153 300);
+  --highlight-dark: oklch(0.869 0.1116 300);
+  --faded-lighter: oklch(0.283 0.0121 264);
+  --faded-light: oklch(0.387 0.0163 264);
+  --faded-base: oklch(0.646 0.022 264);
+  --faded-dark: oklch(0.869 0.0136 264);
+  --chart-1: oklch(0.76 0.1658 264);
+  --chart-2: oklch(0.646 0.17 58);
+  --chart-3: oklch(0.76 0.1318 158);
+  --chart-4: oklch(0.646 0.18 300);
+  --chart-5: oklch(0.76 0.136 92);
+  --primary-alpha-10: oklch(0.76 0.1658 264 / 10%);
+  --primary-alpha-16: oklch(0.76 0.1658 264 / 16%);
+  --primary-alpha-24: oklch(0.76 0.1658 264 / 24%);
+}
+
+@theme inline {
+  --color-white-0: var(--white-0);
+  --color-weak-25: var(--weak-25);
+  --color-weak-50: var(--weak-50);
+  --color-soft-200: var(--soft-200);
+  --color-sub-300: var(--sub-300);
+  --color-surface-800: var(--surface-800);
+  --color-strong-950: var(--strong-950);
+  --color-disabled-300: var(--disabled-300);
+  --color-soft-400: var(--soft-400);
+  --color-sub-600: var(--sub-600);
+  --color-primary-base: var(--primary-base);
+  --color-primary-dark: var(--primary-dark);
+  --color-primary-darker: var(--primary-darker);
+  --color-success-lighter: var(--success-lighter);
+  --color-success-light: var(--success-light);
+  --color-success-base: var(--success-base);
+  --color-success-dark: var(--success-dark);
+  --color-warning-lighter: var(--warning-lighter);
+  --color-warning-light: var(--warning-light);
+  --color-warning-base: var(--warning-base);
+  --color-warning-dark: var(--warning-dark);
+  --color-error-lighter: var(--error-lighter);
+  --color-error-light: var(--error-light);
+  --color-error-base: var(--error-base);
+  --color-error-dark: var(--error-dark);
+  --color-information-lighter: var(--information-lighter);
+  --color-information-light: var(--information-light);
+  --color-information-base: var(--information-base);
+  --color-information-dark: var(--information-dark);
+  --color-away-lighter: var(--away-lighter);
+  --color-away-light: var(--away-light);
+  --color-away-base: var(--away-base);
+  --color-away-dark: var(--away-dark);
+  --color-highlight-lighter: var(--highlight-lighter);
+  --color-highlight-light: var(--highlight-light);
+  --color-highlight-base: var(--highlight-base);
+  --color-highlight-dark: var(--highlight-dark);
+  --color-faded-lighter: var(--faded-lighter);
+  --color-faded-light: var(--faded-light);
+  --color-faded-base: var(--faded-base);
+  --color-faded-dark: var(--faded-dark);
+  --color-chart-1: var(--chart-1);
+  --color-chart-2: var(--chart-2);
+  --color-chart-3: var(--chart-3);
+  --color-chart-4: var(--chart-4);
+  --color-chart-5: var(--chart-5);
+  --color-primary-alpha-10: var(--primary-alpha-10);
+  --color-primary-alpha-16: var(--primary-alpha-16);
+  --color-primary-alpha-24: var(--primary-alpha-24);
+  --radius-4: 0.25rem;
+  --radius-6: 0.375rem;
+  --radius-8: 0.5rem;
+  --radius-10: 0.625rem;
+  --radius-12: 0.75rem;
+  --radius-16: 1rem;
+  --radius-20: 1.25rem;
+  --radius-full: 9999px;
+  --shadow-regular-xs: 0 1px 2px 0 oklch(0.185 0.022 264 / 6%);
+  --shadow-regular-sm: 0 2px 4px 0 oklch(0.185 0.022 264 / 6%);
+  --shadow-regular-md: 0 16px 32px -12px oklch(0.185 0.022 264 / 10%), 0 2px 4px 0 oklch(0.185 0.022 264 / 4%);
+  --shadow-regular-lg: 0 24px 48px -16px oklch(0.185 0.022 264 / 14%), 0 4px 8px 0 oklch(0.185 0.022 264 / 4%);
+  --shadow-button-primary-focus: 0 0 0 2px var(--white-0), 0 0 0 4px var(--primary-alpha-24);
+  --shadow-button-error-focus: 0 0 0 2px var(--white-0), 0 0 0 4px var(--error-base);
+  --shadow-toggle-switch: 0 2px 4px 0 oklch(0.185 0.022 264 / 14%);
+}
+
+@layer base {
+  * {
+    border-color: var(--soft-200);
+  }
+  body {
+    background-color: var(--white-0);
+    color: var(--strong-950);
+    font-family: var(--font-sans);
+  }
+}
+@utility text-title-h1 {
+  font-size: 3.5rem;
+  line-height: 1;
+  letter-spacing: -0.03em;
+  font-weight: 500;
+}
+@utility text-title-h4 {
+  font-size: 2rem;
+  line-height: 1.15;
+  letter-spacing: -0.02em;
+  font-weight: 500;
+}
+@utility text-label-lg {
+  font-size: 1.125rem;
+  line-height: 1.5rem;
+  letter-spacing: -0.015em;
+  font-weight: 500;
+}
+@utility text-label-md {
+  font-size: 1rem;
+  line-height: 1.5rem;
+  letter-spacing: -0.011em;
+  font-weight: 500;
+}
+@utility text-label-sm {
+  font-size: 0.875rem;
+  line-height: 1.25rem;
+  letter-spacing: -0.006em;
+  font-weight: 500;
+}
+@utility text-label-xs {
+  font-size: 0.75rem;
+  line-height: 1rem;
+  font-weight: 500;
+}
+@utility text-paragraph-lg {
+  font-size: 1.125rem;
+  line-height: 1.75rem;
+  letter-spacing: -0.015em;
+}
+@utility text-paragraph-md {
+  font-size: 1rem;
+  line-height: 1.5rem;
+  letter-spacing: -0.011em;
+}
+@utility text-paragraph-sm {
+  font-size: 0.875rem;
+  line-height: 1.25rem;
+  letter-spacing: -0.006em;
+}
+@utility text-subheading-xs {
+  font-size: 0.75rem;
+  line-height: 1rem;
+  letter-spacing: 0.06em;
+  font-weight: 500;
+  text-transform: uppercase;
+}
+
+/* tdpxl:theme:end */
+
+/*
+ * Studio mapping (merged by hand; see packages/ui/README.md#tdpxl). TDPXL components read
+ * its role scale; each role points at the Studio token in src/tokens/tokens.css, so the
+ * dashboard keeps one theme. Removed above: TDPXL's global :focus-visible outline, because
+ * Studio's base layer (globals.css) owns focus.
+ *
+ * The literal after each var() is for `tdpxl check contrast` only: it reads this one file,
+ * cannot see tokens.css, and treats :root as its "light" theme and .dark as its "dark" one.
+ * Studio is dark-first, so :root carries Studio dark and the .dark block Studio light
+ * (.dark never matches in the app; [data-theme="light"] does). tdpxl-theme.test.ts keeps
+ * every literal equal to tokens.css. Tints have no Studio token, so they are literals in both
+ * themes, sized per theme so text on them passes 4.5:1. Charts live in tokens.css, imported
+ * after this file; they are repeated here only so the check can read them.
+ */
+:root {
+  --white-0: var(--popover, #1d2024);
+  --weak-25: var(--surface-2, #16181b);
+  --weak-50: var(--muted, #24272c);
+  --soft-200: var(--border, #2a2d33);
+  --sub-300: var(--input, #2a2d33);
+  --surface-800: var(--text-body, #c4c8cf);
+  --strong-950: var(--foreground, #edeef0);
+  --disabled-300: var(--muted-foreground, #9a9fa8);
+  --soft-400: var(--muted-foreground, #9a9fa8);
+  --sub-600: var(--muted-foreground, #9a9fa8);
+  --primary-base: var(--primary, #ff7a33);
+  --primary-dark: var(--primary, #ff7a33);
+  --primary-darker: var(--primary, #ff7a33);
+  --error-base: var(--destructive, #ff6b6b);
+  --error-dark: var(--destructive, #ff6b6b);
+  --success-base: var(--status-fixed-fg, #6fd69a);
+  --success-dark: var(--status-fixed-fg, #6fd69a);
+  --success-light: var(--status-fixed-bg, #12291c);
+  --success-lighter: var(--status-fixed-bg, #12291c);
+  --warning-base: var(--status-testing-fg, #ffc266);
+  --warning-dark: var(--status-testing-fg, #ffc266);
+  --warning-light: var(--status-testing-bg, #33270f);
+  --warning-lighter: var(--status-testing-bg, #33270f);
+  --information-base: var(--tag-layout-fg, #8cc8ff);
+  --information-dark: var(--tag-layout-fg, #8cc8ff);
+  --information-light: var(--tag-layout-bg, #13263a);
+  --information-lighter: var(--tag-layout-bg, #13263a);
+  --away-base: var(--agent-paused, #ffc266);
+  --away-dark: var(--agent-paused, #ffc266);
+  --away-light: var(--status-testing-bg, #33270f);
+  --away-lighter: var(--status-testing-bg, #33270f);
+  --highlight-base: var(--status-agent-fg, #c9bcff);
+  --highlight-dark: var(--status-agent-fg, #c9bcff);
+  --highlight-light: var(--status-agent-bg, #241e3d);
+  --highlight-lighter: var(--status-agent-bg, #241e3d);
+  --faded-base: var(--status-open-fg, #c9ccd2);
+  --faded-dark: var(--status-open-fg, #c9ccd2);
+  --faded-light: var(--status-open-bg, #24272c);
+  --faded-lighter: var(--status-open-bg, #24272c);
+  --primary-alpha-10: rgb(255 122 51 / 10%);
+  --primary-alpha-16: rgb(255 122 51 / 16%);
+  --primary-alpha-24: rgb(255 122 51 / 24%);
+  --error-lighter: rgb(255 107 107 / 10%);
+  --error-light: rgb(255 107 107 / 16%);
+  --chart-1: #ff7a33;
+  --chart-2: #b9a6ff;
+  --chart-3: #6fd69a;
+  --chart-4: #ffc266;
+  --chart-5: #8cc8ff;
+}
+
+.dark,
+[data-theme="light"] {
+  --white-0: var(--popover, #ffffff);
+  --weak-25: var(--surface-2, #ffffff);
+  --weak-50: var(--muted, #f1f1f3);
+  --soft-200: var(--border, #e6e6e9);
+  --sub-300: var(--input, #e6e6e9);
+  --surface-800: var(--text-body, #3a3c42);
+  --strong-950: var(--foreground, #16171a);
+  --disabled-300: var(--muted-foreground, #62656d);
+  --soft-400: var(--muted-foreground, #62656d);
+  --sub-600: var(--muted-foreground, #62656d);
+  --primary-base: var(--primary, #c2410c);
+  --primary-dark: var(--primary, #c2410c);
+  --primary-darker: var(--primary, #c2410c);
+  --error-base: var(--destructive, #c62828);
+  --error-dark: var(--destructive, #c62828);
+  --success-base: var(--status-fixed-fg, #1f7a3f);
+  --success-dark: var(--status-fixed-fg, #1f7a3f);
+  --success-light: var(--status-fixed-bg, #e8f6ec);
+  --success-lighter: var(--status-fixed-bg, #e8f6ec);
+  --warning-base: var(--status-testing-fg, #a15c00);
+  --warning-dark: var(--status-testing-fg, #a15c00);
+  --warning-light: var(--status-testing-bg, #fff4e0);
+  --warning-lighter: var(--status-testing-bg, #fff4e0);
+  --information-base: var(--tag-layout-fg, #0b5cad);
+  --information-dark: var(--tag-layout-fg, #0b5cad);
+  --information-light: var(--tag-layout-bg, #e6f0fb);
+  --information-lighter: var(--tag-layout-bg, #e6f0fb);
+  --away-base: var(--agent-paused, #a15c00);
+  --away-dark: var(--agent-paused, #a15c00);
+  --away-light: var(--status-testing-bg, #fff4e0);
+  --away-lighter: var(--status-testing-bg, #fff4e0);
+  --highlight-base: var(--status-agent-fg, #5b3cc4);
+  --highlight-dark: var(--status-agent-fg, #5b3cc4);
+  --highlight-light: var(--status-agent-bg, #f1edfd);
+  --highlight-lighter: var(--status-agent-bg, #f1edfd);
+  --faded-base: var(--status-open-fg, #3a3c42);
+  --faded-dark: var(--status-open-fg, #3a3c42);
+  --faded-light: var(--status-open-bg, #f1f1f3);
+  --faded-lighter: var(--status-open-bg, #f1f1f3);
+  --primary-alpha-10: rgb(194 65 12 / 6%);
+  --primary-alpha-16: rgb(194 65 12 / 8%);
+  --primary-alpha-24: rgb(194 65 12 / 24%);
+  --error-lighter: rgb(198 40 40 / 10%);
+  --error-light: rgb(198 40 40 / 12%);
+  --chart-1: #c2410c;
+  --chart-2: #5b3cc4;
+  --chart-3: #1f7a3f;
+  --chart-4: #a15c00;
+  --chart-5: #0b5cad;
+}
+
+/* Studio sizes and focus for TDPXL's radius, shadow and focus scale. */
+:root {
+  --studio-error-focus: color-mix(in oklab, var(--destructive) 40%, transparent);
+}
+[data-theme="light"] {
+  --studio-error-focus: color-mix(in oklab, var(--destructive) 20%, transparent);
+}
+
+@theme inline {
+  --radius-8: calc(var(--radius) - 2px);
+  --radius-10: var(--radius);
+  --radius-12: var(--radius);
+  --radius-16: calc(var(--radius) + 4px);
+  --shadow-regular-xs: 0 0 #0000;
+  --shadow-regular-md: 0 4px 6px -1px rgb(0 0 0 / 0.1), 0 2px 4px -2px rgb(0 0 0 / 0.1);
+  --shadow-regular-lg: var(--shadow-panel);
+  --shadow-button-primary-focus: 0 0 0 3px color-mix(in oklab, var(--ring) 50%, transparent);
+  --shadow-button-error-focus: 0 0 0 3px var(--studio-error-focus);
+}

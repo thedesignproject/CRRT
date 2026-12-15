@@ -97,8 +97,9 @@ beforeEach(() => {
   vi.mocked(getExternalWorkDraft).mockResolvedValue({ provider: 'github', connected: true, destination: 'acme/site', existing: null, draft: { title: 'Improve contrast', body: 'Issue body' } })
 })
 
+// Radix menus open on pointerdown, not click.
 function openMoreActions() {
-  fireEvent.click(screen.getByRole('button', { name: 'More actions' }))
+  fireEvent.pointerDown(screen.getByRole('button', { name: 'More actions' }), { button: 0, ctrlKey: false })
 }
 
 async function sendToItem(provider: 'GitHub' | 'Linear' | 'Jira') {
@@ -751,6 +752,9 @@ describe('<CommentDetail /> GitHub issue action', () => {
     expect(screen.getByAltText('Feedback screenshot')).toBeInTheDocument()
     openMoreActions()
     expect(await screen.findByRole('menuitem', { name: /Mark not done/ })).toBeInTheDocument()
+    // The open menu is modal and hides the page from assistive tech; close it first.
+    fireEvent.keyDown(document, { key: 'Escape' })
+    await waitFor(() => expect(screen.queryByRole('menu')).toBeNull())
 
     rerender(<CommentDetail
       {...props}
