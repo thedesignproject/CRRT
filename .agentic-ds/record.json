@@ -34,18 +34,21 @@
         ".agents/skills/create-pr/SKILL.md": {
           "base": "5c1eda8ef5302d51ed0338768254baaf3d621a065159c02e43d7fa02dbe26fa6",
           "commit": "8dbf8e90e730b9ec2948e2376173af6d6bc29d2d",
+          "origin": "setup-create-pr/templates/create-pr/SKILL.md",
           "scope": "rendered",
           "version": "0.2.1"
         },
         ".agents/skills/create-pr/agents/openai.yaml": {
           "base": "df6b6b35ae8231333e26740705bc39d82f93afd63623ccec148b905ddb6cc6bc",
           "commit": "8dbf8e90e730b9ec2948e2376173af6d6bc29d2d",
+          "origin": "setup-create-pr/templates/create-pr/agents/openai.yaml",
           "scope": "rendered",
           "version": "0.2.1"
         },
         ".claude/skills/create-pr/SKILL.md": {
           "base": "62e95d4e0b2340362879140986aad50e1918fdda92313be650634abd1645ef70",
           "commit": "8dbf8e90e730b9ec2948e2376173af6d6bc29d2d",
+          "fallback": "H4sIAAAAAAAAEz1QwU7DMAy99yt8BGlt77siDRA7IDgiDl7jttG8pNjOCn+PG02Tosh6fvZ7fm3bNgkvtIdBCI3aRZpAOkhcLOa0h6cKQxYoS9gqhOdoL+UEQXA0WAozCP0UUoOYYGH0nzFNBSeCdaYENhMUJQHUs4JlyIujCO8fO583GGOKOlOANcvZdWB0OaFrpHUHtRyFdK4THRwccWKIaQLknGh3s7LJGP0acB6Q+c+pdXElJqAQbduGSVeSCkK17XdCoqv7M4nTRKLu6sRxwK3VNa1n1Bwyc16rhs4obvbrnpjfrSZl2Oj6/dB1/e15Asm013Nk1v7O7z/fXo/H7hIet8RGT7Br/gGjBeT8iQEAAA==",
           "scope": "rendered",
           "version": "0.2.1"
         },
