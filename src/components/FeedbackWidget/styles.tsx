@@ -210,9 +210,18 @@ export function FeedbackWidgetStyles() {
           100% { opacity: 1; transform: translateY(0); }
         }
         @keyframes fw-pin-drop {
-          0% { transform: translateY(-20px); opacity: 0; }
-          60% { transform: translateY(4px); opacity: 1; }
-          100% { transform: translateY(0); opacity: 1; }
+          0% { transform: translateY(-20px) scale(0.9, 1.1); opacity: 0; }
+          55% { transform: translateY(2px) scale(1.15, 0.85); opacity: 1; }
+          80% { transform: translateY(-1px) scale(0.97, 1.03); opacity: 1; }
+          100% { transform: translateY(0) scale(1); opacity: 1; }
+        }
+        [data-fw-pin] > div {
+          transition: transform 220ms cubic-bezier(0.34, 1.56, 0.64, 1);
+        }
+        [data-fw-pin]:active > div {
+          transform: scale(0.88);
+          transition-duration: 100ms;
+          transition-timing-function: cubic-bezier(0.23, 1, 0.32, 1);
         }
         @keyframes fw-pin-glow-pulse {
           0%, 100% {
@@ -233,10 +242,9 @@ export function FeedbackWidgetStyles() {
           38% { transform: translateY(0) scale(1.1); filter: drop-shadow(0 0 14px rgba(232, 133, 61, 0.42)); }
           68% { transform: translateY(0) scale(0.98); filter: none; }
         }
-        @keyframes fw-tooltip-liquid {
-          0% { opacity: 0; transform: scale(0.08); filter: blur(10px); }
-          35% { opacity: 1; }
-          100% { opacity: 1; transform: scale(1); filter: blur(0); }
+        @keyframes fw-bubble-in {
+          0% { opacity: 0; transform: scale(0.96); }
+          100% { opacity: 1; transform: scale(1); }
         }
         .fw-sidebar-card:hover .fw-card-actions {
           display: flex !important;

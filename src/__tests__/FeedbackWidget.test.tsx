@@ -619,11 +619,11 @@ describe('<FeedbackWidget />', () => {
         await openPinPopover()
         const popover = await waitFor(() => (document.querySelector('[data-fw-pin-backdrop]')?.nextElementSibling as HTMLElement | null) ?? Promise.reject(new Error('no popover')))
         // Pin at 30% of a 1000px page = 300px, below the middle of a 400px window:
-        // the popover's bottom edge sits 20px below the pin (400 - 300 - 20 = 80).
+        // the popover opens upward, its bottom edge 8px above the pin's top (400 - 289 + 8 = 119).
         expect(popover.style.top).toBe('')
-        expect(popover.style.bottom).toBe('80px')
+        expect(popover.style.bottom).toBe('119px')
         // Pin at 20% of a 1000px page = 200px: too close to the right edge of a
-        // 300px window, so it flips left (200 - 280 - 16) and is held at the 16px margin.
+        // 300px window, so it flips left (200 + 28 - 300) and is held at the 16px margin.
         expect(popover.style.left).toBe('16px')
       } finally {
         Object.defineProperty(window, 'innerHeight', { configurable: true, value: height })
@@ -1799,8 +1799,7 @@ describe('<FeedbackWidget />', () => {
       })
     })
 
-    // Helper to read the tooltip wrapper next to a hovered pin. The tooltip is
-    // the sibling div with position:fixed and pointerEvents:none.
+    // The hover card is the fixed, pointer-events:none div next to a hovered pin.
     async function hoverPinAndGetTooltip() {
       const pin = await waitFor(() => {
         const el = document.querySelector<HTMLDivElement>('[data-fw-pin]')
@@ -1809,19 +1808,19 @@ describe('<FeedbackWidget />', () => {
       })
       fireEvent.mouseEnter(pin)
       return await waitFor(() => {
-        const wrappers = Array.from(document.querySelectorAll<HTMLDivElement>('[data-fw] div'))
-        const tooltip = wrappers.find((el) =>
+        const cards = Array.from(document.querySelectorAll<HTMLDivElement>('[data-fw] div'))
+        const tooltip = cards.find((el) =>
           !el.hasAttribute('data-fw-selector-frame') &&
           /pointer-events:\s*none/.test(el.getAttribute('style') ?? '') &&
           /position:\s*fixed/.test(el.getAttribute('style') ?? ''),
         )
-        if (!tooltip) throw new Error('tooltip wrapper not rendered')
+        if (!tooltip) throw new Error('tooltip not rendered')
         return tooltip
       })
     }
 
     // Force happy-dom (which reports scrollWidth/Height = 0 by default) to use
-    // realistic page dimensions so pinPos.left/top maps from x%/y% as expected.
+    // realistic page dimensions so pin positions map from x%/y% as expected.
     function stubPageSize(width = 1024, height = 768) {
       Object.defineProperty(document.documentElement, 'scrollWidth', { value: width, configurable: true })
       Object.defineProperty(document.documentElement, 'scrollHeight', { value: height, configurable: true })
@@ -1829,31 +1828,26 @@ describe('<FeedbackWidget />', () => {
       Object.defineProperty(window, 'innerHeight', { value: height, configurable: true })
     }
 
-    it('pin hover tooltip flips horizontally when pin is near the right viewport edge', async () => {
-      // pinPos.left ≈ 0.9 * 1024 = 921; 921 + 280 + 8 > 1024 → flipH=true.
+    it('pin hover tooltip opens upward and flips left for a pin near the bottom-right', async () => {
+      // Pin at 90%/80% of 1024x768 = (921, 614): lower half, and 921 + 300 + 16 > 1024.
       stubPageSize()
-      mockFetch(undefined, commentsResponse([seedComment({ x: 90, y: 50, body: 'right edge tip' })]))
+      mockFetch(undefined, commentsResponse([seedComment({ x: 90, y: 80, body: 'right edge tip' })]))
       render(<FeedbackWidget projectId="proj" apiBase="https://x.example/api" />)
       const tooltip = await hoverPinAndGetTooltip()
-      // Wrapper is shifted left so the right edge anchors near the pin.
+      expect(tooltip.style.top).toBe('')
+      expect(tooltip.style.bottom).not.toBe('')
+      // Shifted left so its right edge lines up with the pin.
       expect(parseFloat(tooltip.style.left)).toBeLessThan(900)
-      expect(tooltip.style.transform).toBe('translateY(-100%)')
-      // Bottom-right anchor → transformOrigin '100% 100%'.
-      const inner = tooltip.firstElementChild as HTMLElement
-      expect(inner.style.transformOrigin).toBe('100% 100%')
+      expect(tooltip.style.transformOrigin).toBe('bottom right')
     })
 
-    it('pin hover tooltip flips vertically when pin is near the top viewport edge', async () => {
-      // pinPos.top ≈ 0.05 * 768 = 38; 38 - 11 - 140 < 8 → flipV=true.
+    it('pin hover tooltip opens downward for a pin in the top half', async () => {
       stubPageSize()
       mockFetch(undefined, commentsResponse([seedComment({ x: 20, y: 5, body: 'top edge tip' })]))
       render(<FeedbackWidget projectId="proj" apiBase="https://x.example/api" />)
       const tooltip = await hoverPinAndGetTooltip()
-      // Wrapper sits below the pin; translateY reset to 0.
-      expect(tooltip.style.transform).toBe('translateY(0)')
-      // Top-left anchor → transformOrigin '0% 0%'.
-      const inner = tooltip.firstElementChild as HTMLElement
-      expect(inner.style.transformOrigin).toBe('0% 0%')
+      expect(tooltip.style.bottom).toBe('')
+      expect(tooltip.style.transformOrigin).toBe('top left')
     })
 
     it('pin hover tooltip flips both axes when pin is in the top-right corner', async () => {
@@ -1861,10 +1855,7 @@ describe('<FeedbackWidget />', () => {
       mockFetch(undefined, commentsResponse([seedComment({ x: 90, y: 5, body: 'corner tip' })]))
       render(<FeedbackWidget projectId="proj" apiBase="https://x.example/api" />)
       const tooltip = await hoverPinAndGetTooltip()
-      expect(tooltip.style.transform).toBe('translateY(0)')
-      const inner = tooltip.firstElementChild as HTMLElement
-      // Top-right anchor → transformOrigin '100% 0%'.
-      expect(inner.style.transformOrigin).toBe('100% 0%')
+      expect(tooltip.style.transformOrigin).toBe('top right')
     })
 
     it('numbers pins descending so the newest comment is #N for N comments', async () => {

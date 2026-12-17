@@ -1194,25 +1194,30 @@ function FeedbackWidgetInner({
     }
   }
 
-  const pinPopoverStyle = (c: Comment): React.CSSProperties => {
-    const pad = 16
-    const popW = 280
+  // The hover card and the detail card share one anchor, so a click grows the card in place.
+  const pinBubble = (c: Comment, width: number, zIndex: number) => {
+    const margin = 16
     const { fixedX, fixedY } = pagePoint(c)
-    let leftFixed = fixedX + pad
-    if (leftFixed + popW > window.innerWidth) leftFixed = fixedX - popW - pad
-    if (leftFixed < pad) leftFixed = pad
-    // Pins in the lower half open upward so the popover and its actions stay on screen.
-    if (fixedY > window.innerHeight / 2) {
-      return { position: 'fixed', left: leftFixed, bottom: Math.max(pad, window.innerHeight - fixedY - 20), zIndex: 2147483646 }
-    }
-    let topFixed = fixedY - 20
-    if (topFixed < pad) topFixed = fixedY + 40
-    return {
+    const pinTop = fixedY - 11
+    const flipH = fixedX + width + margin > window.innerWidth
+    // Pins in the lower half open upward so the card and its actions stay on screen.
+    const above = fixedY > window.innerHeight / 2
+    const corner = above ? (flipH ? 'bottom right' : 'bottom left') : (flipH ? 'top right' : 'top left')
+    const radius = (r: number) => ({
+      'top left': `0 ${r}px ${r}px ${r}px`,
+      'top right': `${r}px 0 ${r}px ${r}px`,
+      'bottom right': `${r}px ${r}px 0 ${r}px`,
+      'bottom left': `${r}px ${r}px ${r}px 0`,
+    })[corner]
+    const style: React.CSSProperties = {
       position: 'fixed',
-      left: leftFixed,
-      top: topFixed,
-      zIndex: 2147483646,
+      zIndex,
+      width,
+      left: flipH ? Math.max(margin, fixedX + 28 - width) : fixedX,
+      ...(above ? { bottom: window.innerHeight - pinTop + 8 } : { top: pinTop + 32 }),
+      transformOrigin: corner,
     }
+    return { style, radius }
   }
 
   const allRecentComments = useMemo(() => conversation ? conversationComments(conversation, projectId) : comments.filter((c) => (
@@ -1629,7 +1634,7 @@ function FeedbackWidgetInner({
               zIndex: 2147483646,
               pointerEvents: 'none',
               animation: 'fw-pin-drop 0.4s cubic-bezier(0.16, 1, 0.3, 1) both',
-              transformOrigin: 'bottom left',
+              transformOrigin: '50% 20px', // the dot's bottom edge, so it squashes onto the click point
             }}
           >
             <PinMarker />
@@ -1669,8 +1674,9 @@ function FeedbackWidgetInner({
                 top: pinPos.top - 11,
                 zIndex: isSelected ? 2147483646 : isHovered ? 2147483642 : 2147483640,
                 cursor: 'pointer',
-                transition: 'transform 0.15s, opacity 0.2s',
-                transform: isSelected || isHovered ? 'scale(1.15)' : 'scale(1)',
+                // easeOutBack: a small overshoot so the pin springs up instead of sliding
+                transition: 'transform 220ms cubic-bezier(0.34, 1.56, 0.64, 1), opacity 0.2s',
+                transform: isSelected || isHovered ? 'translateY(-2px) scale(1.15)' : 'scale(1)',
                 transformOrigin: 'bottom left',
                 opacity: isResolved && !isSelected && !isHovered ? 0.4 : 1,
               }}
@@ -1681,46 +1687,21 @@ function FeedbackWidgetInner({
             {/* Hover tooltip — dark CRRT glass. Flips toward whichever side has
                 room so it never clips against the viewport edge. */}
             {isHovered && (() => {
-              const TOOLTIP_W = 280
-              const TOOLTIP_H_EST = 140
-              const MARGIN = 8
-              const PIN_W = 28
-              const flipH = pinPos.left + TOOLTIP_W + MARGIN > window.innerWidth
-              const flipV = pinPos.top - 11 - TOOLTIP_H_EST < MARGIN
-              const wrapperLeft = flipH
-                ? Math.max(MARGIN, pinPos.left + PIN_W - TOOLTIP_W)
-                : pinPos.left
-              const wrapperTop = flipV ? pinPos.top + 25 : pinPos.top - 11
-              const wrapperTransform = flipV ? 'translateY(0)' : 'translateY(-100%)'
-              const tailRadius = flipV
-                ? (flipH ? '14px 0 14px 14px' : '0 14px 14px 14px')
-                : (flipH ? '14px 14px 0 14px' : '14px 14px 14px 0')
-              const tailOrigin = flipV
-                ? (flipH ? '100% 0%' : '0% 0%')
-                : (flipH ? '100% 100%' : '0% 100%')
+              const { style, radius } = pinBubble(c, 300, 2147483643)
               return (
-              <div
-                style={{
-                  position: 'fixed',
-                  left: wrapperLeft,
-                  top: wrapperTop,
-                  zIndex: 2147483643,
-                  pointerEvents: 'none',
-                  transform: wrapperTransform,
-                }}
-              >
                 <div style={{
-                  width: TOOLTIP_W,
+                  ...style,
+                  pointerEvents: 'none',
+                  boxSizing: 'border-box',
                   background: 'var(--fw-surface-translucent)',
                   backdropFilter: 'blur(20px)',
                   WebkitBackdropFilter: 'blur(20px)',
-                  borderRadius: tailRadius,
+                  borderRadius: radius(14),
                   padding: 14,
                   boxShadow: '0 12px 32px rgba(0, 0, 0, 0.5), 0 2px 8px rgba(0, 0, 0, 0.3)',
                   border: '1px solid var(--fw-contrast-08)',
                   fontFamily: "'Inter', -apple-system, BlinkMacSystemFont, sans-serif",
-                  animation: 'fw-tooltip-liquid 0.5s cubic-bezier(0.16, 1, 0.3, 1) both',
-                  transformOrigin: tailOrigin,
+                  animation: 'fw-bubble-in 150ms cubic-bezier(0.23, 1, 0.32, 1) both',
                   display: 'flex',
                   alignItems: 'flex-start',
                   gap: 10,
@@ -1750,7 +1731,6 @@ function FeedbackWidgetInner({
                     </div>
                   </div>
                 </div>
-              </div>
               )
             })()}
 
@@ -1759,6 +1739,7 @@ function FeedbackWidgetInner({
               const avColor = avatarColor(c.id)
               const initial = getInitials(c.authorName) ?? (c.body[0] || 'U').toUpperCase()
               const bodyMarginBottom = c.imageUrl ? 10 : 14
+              const { style, radius } = pinBubble(c, 300, 2147483646)
               return (
                 <>
                   <div
@@ -1768,15 +1749,15 @@ function FeedbackWidgetInner({
                   />
                   <div
                     style={{
-                      ...pinPopoverStyle(c),
-                      width: 300,
+                      ...style,
+                      boxSizing: 'border-box',
                       background: 'var(--fw-surface)',
                       border: '1px solid var(--fw-contrast-08)',
-                      borderRadius: 16,
+                      borderRadius: radius(16),
                       boxShadow: '0 12px 40px rgba(0,0,0,0.5), 0 2px 8px rgba(0,0,0,0.3)',
                       padding: 16,
                       fontFamily: "'Inter', -apple-system, BlinkMacSystemFont, sans-serif",
-                      animation: 'fw-tooltip-in 0.15s ease both',
+                      animation: 'fw-bubble-in 200ms cubic-bezier(0.23, 1, 0.32, 1) both',
                     }}
                   >
                     {/* Header */}
