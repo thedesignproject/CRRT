@@ -302,9 +302,32 @@ const server = extract((state) => {
   const raw = doc.getElementById("__mock_state")?.textContent ?? "";
   let parsed: {
     count: number; accepted: number; posts: number; approvals: number; deletes: number;
-    postAttempts: number; patchAttempts: number; deleteAttempts: number;
+    postAttempts: number; patchAttempts: number; deleteAttempts: number; selectors?: unknown[];
   } | null = null;
   try { parsed = raw ? JSON.parse(raw) : null; } catch { parsed = null; }
+  // A pin hides while its element is gone or scrolled out of a panel. Count the comments whose
+  // element is fully in view (pin certain) and at least partly in view (pin shows only if the
+  // clicked spot is in view).
+  let pinsMin = 0;
+  let pinsMax = 0;
+  for (const selector of parsed?.selectors ?? []) {
+    let el: Element | null = null;
+    try { el = typeof selector === "string" && selector ? doc.querySelector(selector) : null; } catch { el = null; }
+    if (!el) continue;
+    const rect = el.getBoundingClientRect();
+    if (!rect.width && !rect.height) continue;
+    let { left, top, right, bottom } = rect;
+    // The page root and body scroll the viewport rather than clip.
+    for (let parent = el.parentElement; parent && parent !== doc.body; parent = parent.parentElement) {
+      const style = state.window.getComputedStyle(parent);
+      const box = parent.getBoundingClientRect();
+      if (style.overflowX !== "visible") { left = Math.max(left, box.left + parent.clientLeft); right = Math.min(right, box.left + parent.clientLeft + parent.clientWidth); }
+      if (style.overflowY !== "visible") { top = Math.max(top, box.top + parent.clientTop); bottom = Math.min(bottom, box.top + parent.clientTop + parent.clientHeight); }
+    }
+    if (left >= right || top >= bottom) continue;
+    pinsMax++;
+    if (left === rect.left && top === rect.top && right === rect.right && bottom === rect.bottom) pinsMin++;
+  }
   const a = state.lastAction as unknown;
   let clicked = "";
   if (a && typeof a === "object" && "Click" in a) {
@@ -319,6 +342,8 @@ const server = extract((state) => {
   return {
     tracked: publicMode && parsed !== null,
     count: parsed?.count ?? 0,
+    pinsMin,
+    pinsMax,
     posts: parsed?.posts ?? 0,
     reloaded: state.lastAction === "Reload",
     approvals: parsed?.approvals ?? 0,
@@ -374,11 +399,15 @@ export const sendReachesServer = always(() => {
 });
 
 // After a reload settles, the pins on screen match the comments the server
-// holds (reload resets the widget to "all comments, pins visible").
+// holds (reload resets the widget to "all comments, pins visible"), except
+// those whose element is gone or scrolled out of a panel, which hide.
 export const pinsMatchServerAfterReload = always(() =>
   now(() => server.current.tracked)
     .and(next(() => server.current.reloaded))
-    .implies(next(eventually(() => widget.current.pinLabels.length === server.current.count).within(4, "seconds"))),
+    .implies(next(eventually(() => {
+      const pins = widget.current.pinLabels.length;
+      return pins >= server.current.pinsMin && pins <= server.current.pinsMax;
+    }).within(4, "seconds"))),
 );
 
 // The same error message is never shown twice at once. (Different messages in

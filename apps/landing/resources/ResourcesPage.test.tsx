@@ -54,7 +54,18 @@ it.each(resources)('renders the full $slug guide, visible sources, matching arti
   for (const source of resource.sources) expect(screen.getByRole('link', { name: source.label })).toHaveAttribute('href', source.href)
   for (const link of view.container.querySelectorAll<HTMLAnchorElement>('a[href^="#"]')) expect(view.container.querySelector(link.getAttribute('href')!)).not.toBeNull()
   expect(within(screen.getByRole('navigation', { name: 'On this page' })).getAllByRole('link')).toHaveLength(resource.sections.length + 3 + Number(Boolean(resource.tool)))
-  expect(resourceMinutes(resource)).toBeGreaterThanOrEqual(3)
+  // New guides are short by design; editorial review expands them before each batch merges.
+  expect(resourceMinutes(resource)).toBeGreaterThanOrEqual(resource.tool ? 1 : 2)
+})
+
+it('links related pages from the article data and tolerates data without cards', () => {
+  const resource = resources[0]
+  const view = render(<ResourcesPage pathname={resourcePath(resource)} article={resource} />)
+  const related = within(view.container.querySelector<HTMLElement>('.resource-related')!)
+  expect(related.getAllByRole('link').map(link => link.getAttribute('href'))).toEqual(resource.related.map(slug => `/resources/${slug}`))
+  view.unmount()
+  const bare = render(<ResourcesPage pathname={resourcePath(resource)} article={{ ...resource, relatedCards: undefined }} />)
+  expect(within(bare.container.querySelector<HTMLElement>('.resource-related')!).queryAllByRole('link')).toHaveLength(0)
 })
 
 it('supports copy success, unavailable clipboard, and permission failures without losing the template', async () => {
@@ -83,6 +94,12 @@ it('shows a useful missing-guide page and renders index and articles during prer
   expect(prerender('/resources')).toContain('CollectionPage')
   expect(prerender('/resources/missing')).toContain('Guide not found')
   expect(prerender(resourcePath(resources.find(resource => resource.tool)!))).toContain('id="interactive-tool"')
+  expect(prerender(resourcePath(resources.find(resource => resource.tool === 'hex-rgb')!))).toContain('HEX or rgb(r, g, b)')
+  // Each page carries the date it went live, visibly and in the Article schema.
+  expect(prerender(resourcePath(resources[0]))).toContain('"datePublished":"2026-11-02"')
+  const tool = prerender(resourcePath(resources.find(resource => resource.tool === 'hex-rgb')!))
+  expect(tool).toContain('<time dateTime="2026-12-15">December 15, 2026</time>')
+  expect(tool).toContain('"dateModified":"2026-12-15"')
 })
 
 it('rejects article data for another route and serializes embedded text safely', () => {

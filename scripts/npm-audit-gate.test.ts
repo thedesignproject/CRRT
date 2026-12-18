@@ -1,14 +1,21 @@
 import { expect, it } from 'vitest'
-import { blockingAdvisories } from './npm-audit-gate.mjs'
+import { blockingAdvisories, ignored } from './npm-audit-gate.mjs'
 
 const advisory = (name: string, severity: string, id: string) => ({ name, severity, title: `${name} issue`, url: `https://github.com/advisories/${id}` })
 
 it('ignores reviewed advisories, dependency pointers, and lower severities', () => {
-  expect(blockingAdvisories({ vulnerabilities: {
+  const report = { vulnerabilities: {
     picomatch: { via: [advisory('picomatch', 'high', 'GHSA-fc5q-39xc-vjpf')] },
     vite: { via: ['picomatch'] },
     minimatch: { via: [advisory('minimatch', 'moderate', 'GHSA-g3hv-75wg-m249')] },
-  } })).toEqual([])
+  } }
+  expect(blockingAdvisories(report)).toEqual(['picomatch: picomatch issue (high) https://github.com/advisories/GHSA-fc5q-39xc-vjpf'])
+  ignored.set('GHSA-fc5q-39xc-vjpf', 'reviewed')
+  try {
+    expect(blockingAdvisories(report)).toEqual([])
+  } finally {
+    ignored.delete('GHSA-fc5q-39xc-vjpf')
+  }
 })
 
 it('reports each other high or critical advisory once', () => {

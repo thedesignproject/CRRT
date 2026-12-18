@@ -1,9 +1,10 @@
 import posthog from '../../posthog'
 import { type ReactNode, useEffect, useRef, useState } from 'react'
 import { useKeyboardShortcuts } from '../../../src/lib/useKeyboardShortcuts'
-import { getExternalWorkDraft, retryExternalWorkSync, resolvePendingExternalWork, sendExternalWork, type ExternalWorkDraft, type ExternalWorkProvider, type ExternalWorkRecord } from '../api'
+import { getExternalWorkDraft, getProjectTrackers, retryExternalWorkSync, resolvePendingExternalWork, sendExternalWork, type ExternalWorkDraft, type ExternalWorkProvider, type ExternalWorkRecord } from '../api'
 import { timeAgo, truncateUrl } from '../lib/format'
 import { asset } from '../lib/routes'
+import { classifyExternalWorkFailure, externalWorkFailureMessage } from '../lib/external-work-errors'
 import type { Comment } from '../lib/types'
 import {
   BotIcon,
@@ -28,6 +29,7 @@ import {
 } from '@crrt/ui/components/dropdown-menu'
 import { Ellipsis, MousePointer2 } from 'lucide-react'
 import { ExternalWorkDialog } from './ExternalWorkDialog'
+import { mocksEnabled } from '../lib/mocks'
 
 const providerLabel = (provider: ExternalWorkProvider) =>
   provider === 'github' ? 'GitHub' : provider === 'linear' ? 'Linear' : 'Jira'
@@ -167,6 +169,8 @@ interface CommentDetailProps {
   onConnectStorybook?: () => void
   /** Marks the empty project's Storybook step as done. */
   storybookConnected?: boolean
+  /** Opens Project settings, where trackers are connected; omitted for people who can't manage the project. */
+  onOpenIntegrations?: () => void
   bodyEditor?: ReactNode
   personalActions?: ReactNode
   /** Fetches fresh signed screenshot links after one fails to load. */
@@ -195,16 +199,29 @@ export function CommentDetail({
   readOnly = false,
   onConnectStorybook,
   storybookConnected,
+  onOpenIntegrations,
   bodyEditor,
   personalActions,
 }: CommentDetailProps | PersonalDetailProps) {
   const [shortcutsEnabled] = useKeyboardShortcuts('dashboard')
   const [issueBusy, setIssueBusy] = useState(false)
   const [issueError, setIssueError] = useState<string | null>(null)
+  // What the person can do about a failed "prepare issue": connect the tracker, or retry.
+  const [issueRecovery, setIssueRecovery] = useState<{ kind: 'connect' | 'retry'; provider: ExternalWorkProvider } | null>(null)
   const [syncBusy, setSyncBusy] = useState(false)
   const [createdExternalWork, setCreatedExternalWork] = useState<Record<string, ExternalWorkRecord[]>>({})
   const [pendingRecovery, setPendingRecovery] = useState(false)
   const [externalWorkDraft, setExternalWorkDraft] = useState<ExternalWorkDraft | null>(null)
+  // Null until known (or when the check fails): the menu then offers every tracker and the send flow explains.
+  const [trackers, setTrackers] = useState<Record<ExternalWorkProvider, { connected: boolean }> | null>(null)
+  useEffect(() => {
+    setTrackers(null)
+    // The mock preview has no integrations API; unknown keeps the menu offering every tracker.
+    if (readOnly || !selectedProject || mocksEnabled) return
+    let current = true
+    getProjectTrackers(apiBase, accessToken, selectedProject).then((next) => { if (current) setTrackers(next) }, () => {})
+    return () => { current = false }
+  }, [apiBase, accessToken, selectedProject, readOnly])
   const issueRequests = useRef(new Map<string, symbol>())
   const syncRequests = useRef(new Set<string>())
   const selectedId = selectedComment?.id ?? null
@@ -241,6 +258,7 @@ export function CommentDetail({
   const openExternalWork = (work: ExternalWorkRecord) => {
     const url = safeExternalWorkUrl(work)
     if (!url) {
+      setIssueRecovery(null)
       setIssueError(`Could not open the ${providerLabel(work.provider)} issue because its link is invalid.`)
       return
     }
@@ -251,6 +269,7 @@ export function CommentDetail({
   useEffect(() => {
     setIssueBusy(selectedId !== null && issueRequests.current.has(selectedId))
     setIssueError(null)
+    setIssueRecovery(null)
     setSyncBusy(selectedId !== null && syncRequests.current.has(selectedId))
     setExternalWorkDraft(null)
   }, [selectedId])
@@ -271,9 +290,10 @@ export function CommentDetail({
     issueRequests.current.set(commentId, request)
     setIssueBusy(true)
     setIssueError(null)
+    setIssueRecovery(null)
     try {
       const prepared = await getExternalWorkDraft(apiBase, accessToken, commentId, provider)
-      if (!prepared.connected) throw new Error(`${provider}_not_connected`)
+      if (!prepared.connected) throw new Error(`${provider}_${prepared.reason ?? 'not_connected'}`)
       if (prepared.existing) {
         const remembered = externalWorkRecord(provider, prepared.existing)
         if (!remembered) throw new Error('missing_external_work_identity')
@@ -282,8 +302,13 @@ export function CommentDetail({
       } else if (selectedIdRef.current === commentId) {
         setExternalWorkDraft(prepared)
       }
-    } catch {
-      if (selectedIdRef.current === commentId) setIssueError(`Could not prepare the ${providerLabel(provider)} issue. Check Project Settings and try again.`)
+    } catch (error) {
+      if (selectedIdRef.current === commentId) {
+        const failure = classifyExternalWorkFailure(error)
+        setIssueError(externalWorkFailureMessage(failure, providerLabel(provider), Boolean(onOpenIntegrations)))
+        if (failure === 'unavailable') setIssueRecovery({ kind: 'retry', provider })
+        else if ((failure === 'not_connected' || failure === 'revoked') && onOpenIntegrations) setIssueRecovery({ kind: 'connect', provider })
+      }
     } finally {
       issueRequests.current.delete(commentId)
       if (selectedIdRef.current === commentId) setIssueBusy(false)
@@ -347,6 +372,7 @@ export function CommentDetail({
     syncRequests.current.add(commentId)
     setSyncBusy(true)
     setIssueError(null)
+    setIssueRecovery(null)
     try {
       const result = await retryExternalWorkSync(apiBase, accessToken, commentId)
       if (selectedIdRef.current === commentId) {
@@ -404,7 +430,20 @@ export function CommentDetail({
                     <DropdownMenuLabel>
                       {selectedComment.reviewStatus === 'rejected' ? 'Send to · reopen to send' : 'Send to'}
                     </DropdownMenuLabel>
-                    {(['github', 'linear', 'jira'] as const).map(provider => (
+                    {(['github', 'linear', 'jira'] as const).map(provider => trackers?.[provider].connected === false ? (
+                      onOpenIntegrations ? (
+                        <DropdownMenuItem key={provider} onClick={onOpenIntegrations}>
+                          <ExternalLinkIcon size={13} /> Connect {providerLabel(provider)}
+                        </DropdownMenuItem>
+                      ) : (
+                        <DropdownMenuItem key={provider} disabled>
+                          <span className="flex flex-col">
+                            <span>{providerLabel(provider)}</span>
+                            <span className="text-xs text-text-subtle">Not connected. Ask a project manager.</span>
+                          </span>
+                        </DropdownMenuItem>
+                      )
+                    ) : (
                       <DropdownMenuItem
                         key={provider}
                         aria-label={`Send to ${providerLabel(provider)}`}
@@ -473,6 +512,18 @@ export function CommentDetail({
 
                   {issueError && !externalWorkDraft && (
                     <span role="alert" className="text-xs text-status-rejected">{issueError}</span>
+                  )}
+
+                  {issueError && !externalWorkDraft && issueRecovery?.kind === 'connect' && (
+                    <ActionBtn variant="neutral" onClick={onOpenIntegrations!}>
+                      Connect {providerLabel(issueRecovery.provider)}
+                    </ActionBtn>
+                  )}
+
+                  {issueError && !externalWorkDraft && issueRecovery?.kind === 'retry' && (
+                    <ActionBtn variant="neutral" disabled={issueBusy} onClick={() => { void prepareExternalWork(selectedComment, issueRecovery.provider) }}>
+                      Try again
+                    </ActionBtn>
                   )}
                 </section>
               )}

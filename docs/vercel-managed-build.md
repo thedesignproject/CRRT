@@ -5,15 +5,15 @@ Build Output API v3 output in `.vercel/output`. Automatic API discovery previous
 also compiled every `api/**/*.ts` route, producing 92 functions: 86 per-route API
 functions plus the six functions from our custom packager.
 
-`vercel.json` now selects one explicit `@vercel/static-build@29.0.0` builder for
+`vercel.json` now selects one explicit `@vercel/static-build` builder for
 `package.json`. This is Vercel's legacy `builds` configuration: it is deliberate
 here because it disables default API discovery while retaining Vercel-managed
-builds and variables. The builder's exact build-utils peer must match Vercel's
-builder environment, currently `15.5.0`. Earlier pins (`26.0.1` for `15.2.1`,
-`27.0.0` for `15.3.0`, `28.0.1` for `15.4.1`) failed npm peer resolution before the application build
-could start once Vercel upgraded that environment. When a deploy fails with
-`ERESOLVE` on `@vercel/build-utils`, pin the static-build release whose peer
-matches the version in the error.
+builds and variables. The builder is deliberately unversioned. Each static-build
+release requires one exact `@vercel/build-utils` peer, and Vercel upgrades that
+package in its builder environment on its own schedule. Exact pins (`26.0.1`
+through `31.0.0`) each failed npm peer resolution with `ERESOLVE` once Vercel
+upgraded, before the application build could start. Without a version, Vercel
+resolves the builder that matches its current environment. Do not pin it again.
 
 The static builder calls the `vercel-build` package script and recognizes the
 generated Build Output API output. The package script uses

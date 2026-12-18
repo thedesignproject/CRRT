@@ -1,4 +1,5 @@
 const TEXT_NODE = 3
+const ELEMENT_NODE = 1
 const CONTEXT_LENGTH = 30
 const MAX_CLIENT_RECTS = 20
 
@@ -61,9 +62,8 @@ export function resolveContainer(
 }
 
 function textLength(node: Node): number {
-  // textContent is only null for Document/DocumentType nodes, which can never
-  // appear inside a container walk — assert instead of branching.
-  return (node.textContent as string).length
+  // Comments (React SSR markers) report their data as textContent but are not part of an element's text.
+  return node.nodeType === TEXT_NODE || node.nodeType === ELEMENT_NODE ? (node.textContent as string).length : 0
 }
 
 // Converts a Range boundary point (node, offset) into a character offset
@@ -104,6 +104,34 @@ function walkToBoundary(
     walkToBoundary(current.childNodes[i], boundaryNode, boundaryOffset, state)
     if (state.done) return
   }
+}
+
+export function getRangeRect(range: RangeLike, container: Element): RangeRect {
+  const rect = range.getBoundingClientRect()
+  return rect.width || rect.height ? rect : container.getBoundingClientRect()
+}
+
+export function restoreTextRange(anchor: TextRangeAnchor, container: Element): Range | null {
+  const text = container.textContent as string
+  if (anchor.startOffset < 0 || anchor.startOffset >= anchor.endOffset || text.slice(anchor.startOffset, anchor.endOffset) !== anchor.selectedText) return null
+
+  const range = document.createRange()
+  const walker = document.createTreeWalker(container, NodeFilter.SHOW_TEXT)
+  let offset = 0
+  let started = false
+  for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+    const end = offset + (node as Text).length
+    if (!started && anchor.startOffset < end) {
+      range.setStart(node, anchor.startOffset - offset)
+      started = true
+    }
+    if (started && anchor.endOffset <= end) {
+      range.setEnd(node, anchor.endOffset - offset)
+      return range
+    }
+    offset = end
+  }
+  return null
 }
 
 /**
@@ -153,8 +181,7 @@ export function buildTextRangeAnchor(
 
   // happy-dom (and detached ranges) report zero-sized range rects; fall back
   // to the container's rect so the pin/popover still lands somewhere sane.
-  const rangeRect = range.getBoundingClientRect()
-  const rect = rangeRect.width === 0 && rangeRect.height === 0 ? container.getBoundingClientRect() : rangeRect
+  const rect = getRangeRect(range, container)
   const midpointClient = { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 }
 
   return { anchor, container, midpointClient }

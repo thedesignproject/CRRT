@@ -1,10 +1,8 @@
 import { readFile, writeFile } from 'node:fs/promises'
-import { resources, resourceMinutes, resourcePath } from '../apps/landing/resources/content.ts'
+import { resources, resourcePath } from '../apps/landing/resources/content.ts'
+import { resourceSummary } from '../apps/landing/resources/model.ts'
 
-const catalog = resources.map(({ answer, sections, questions, sources, related, seoTitle, ...metadata }) => ({
-  ...metadata,
-  minutes: resourceMinutes({ ...metadata, related, seoTitle, answer, sections, questions, sources }),
-}))
+const catalog = resources.map(resourceSummary)
 await writeFile(new URL('../apps/landing/resources/catalog.generated.ts', import.meta.url),
   `// Generated from content.ts before builds. Do not edit by hand.\nimport type { ResourceSummary } from './model'\n\nexport const resourceCatalog: ResourceSummary[] = ${JSON.stringify(catalog, null, 2)}\n`)
 

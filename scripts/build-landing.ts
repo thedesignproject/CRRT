@@ -10,6 +10,7 @@ process.env.NODE_ENV = 'production'
 await import('./generate-resource-catalog.ts')
 const { publicPages } = await import('./public-pages.ts')
 const { resources, resourcePath } = await import('../apps/landing/resources/content.ts')
+const { isCoreTool } = await import('../apps/landing/resources/model.ts')
 
 const root = resolve(import.meta.dirname, '..')
 const dist = join(root, 'apps/landing/dist')
@@ -55,7 +56,8 @@ for (const page of publicPages) {
   collectEntry(page.path.startsWith('/resources') ? 'resources/ResourcesPage.tsx' : 'App.tsx')
   if (page.path.startsWith('/resources')) {
     collectEntry(page.path === '/resources' ? 'resources/ResourcesIndex.tsx' : 'resources/ResourceArticle.tsx')
-    if (resources.find(resource => resourcePath(resource) === page.path)?.tool) collectEntry('resources/ResourceTool.tsx')
+    const tool = resources.find(resource => resourcePath(resource) === page.path)?.tool
+    if (tool) collectEntry(isCoreTool(tool) ? 'resources/ResourceTool.tsx' : 'resources/ExtendedResourceTools.tsx')
   }
   for (const [rel, files] of [['stylesheet', routeStyles], ['modulepreload', routeModules]] as const) {
     for (const file of files) {

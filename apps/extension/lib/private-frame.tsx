@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import type { ClickTarget, WidgetPage } from '../../../src/components/FeedbackWidget/types'
+import type { ClickTarget, PageTarget, WidgetPage } from '../../../src/components/FeedbackWidget/types'
 import { receiveFrameMessages, sendFrameMessage } from './frame-channel'
 
 const tellHost = (payload: unknown) => { void sendFrameMessage(0, payload).catch(() => {}) }
@@ -13,7 +13,7 @@ const actions = {
     finally { restoreComposerFocus(before) }
   },
   selecting: (value: boolean) => tellHost({ kind: 'selecting', value }),
-  track: (targets: { id: string; selector: string; x: number; y: number }[]) => tellHost({ kind: 'track', targets }),
+  track: (targets: PageTarget[]) => tellHost({ kind: 'track', targets }),
   highlight: (selector: string) => tellHost({ kind: 'highlight', selector }),
   focusEmbedded: (projectId: string) => tellHost({ kind: 'focus-embedded', projectId }),
   hide: () => tellHost({ kind: 'deactivate' }),

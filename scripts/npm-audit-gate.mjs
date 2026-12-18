@@ -4,9 +4,8 @@
 import { readFileSync } from 'node:fs'
 import { pathToFileURL } from 'node:url'
 
-export const ignored = new Map([
-  ['GHSA-fc5q-39xc-vjpf', 'picomatch ReDoS: every release through 4.0.7 is affected and no patched version exists yet. Remove once picomatch ships a fix.'],
-])
+// Entries: ['GHSA-…', 'why it is safe to ship and when to remove it'].
+export const ignored = new Map()
 
 const blocking = new Set(['high', 'critical'])
 

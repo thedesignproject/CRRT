@@ -5,9 +5,12 @@ import { WidgetAuthPage } from './components/WidgetAuthPage'
 import { useAccessReviewLink } from './hooks/useAccessReviewLink'
 import { SuggestedProjects } from './components/SuggestedProjects'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { Ellipsis } from 'lucide-react'
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@crrt/ui/components/dropdown-menu'
 import { InboxMoveUndo } from './components/InboxMoveUndo'
-import type { InboxUndoItem } from './api'
-import { acceptInvite as apiAcceptInvite, beginBillingCheckout, createShare, getPrompt, updateCommentVisibility as apiUpdateVisibility, updateImplementationStatus as apiUpdateImpl, updateReviewStatus as apiUpdateReview } from './api'
+import type { InboxUndoItem, RuleDecision } from './api'
+import { useAgentRuns, useNextSteps } from './hooks/useProjectData'
+import { acceptInvite as apiAcceptInvite, answerNextStepConflict, beginBillingCheckout, createShare, getPrompt, updateCommentVisibility as apiUpdateVisibility, updateImplementationStatus as apiUpdateImpl, updateReviewStatus as apiUpdateReview } from './api'
 import { useProjects } from './hooks/useProjects'
 import { useStorybookConnected } from './hooks/useStorybookConnected'
 import { useComments } from './hooks/useComments'
@@ -18,7 +21,7 @@ import { getDisplayStatus, isInactive, mapServerComment } from './lib/comment'
 import { applyDashboardTheme, getDashboardTheme } from './lib/theme'
 import { relPath, route } from './lib/routes'
 import { billingPlanSelection } from './lib/access-review-link'
-import { AGENTS, type Comment, type ImplStatus, type ReviewStatus, type StatusFilter } from './lib/types'
+import { AGENTS, PROMPT_AGENT_ID, agentActionLabel, agentNoun, type Comment, type ImplStatus, type ReviewStatus, type StatusFilter } from './lib/types'
 import { BillingPage } from './components/BillingPage'
 import { UserMenu } from './components/UserMenu'
 import { TrialOffer } from './components/TrialOffer'
@@ -27,6 +30,7 @@ import { DashboardShell } from './components/DashboardShell'
 import { CommentList } from './components/CommentList'
 import { CommentDetail } from './components/CommentDetail'
 import { NextStepsPage } from './components/NextStepsPage'
+import { useDirectDelivery } from './hooks/useDirectDelivery'
 import { AgentRunsPage } from './components/AgentRunsPage'
 import { AgentLauncher } from './components/AgentLauncher'
 import { StatusBar } from './components/StatusBar'
@@ -51,6 +55,16 @@ import { DocumentRecoveryProvider } from './documents/DocumentRecovery'
 import { DocumentsPage } from './documents/DocumentsPage'
 
 const API_BASE = import.meta.env.VITE_API_BASE || 'https://crrt.ai/api'
+const AGENT_STORAGE_KEY = 'crrt-dashboard-agent'
+
+/** The agent picked on an earlier visit, if it is still offered. */
+function storedAgent() {
+  try {
+    const id = window.localStorage.getItem(AGENT_STORAGE_KEY)
+    if (id && AGENTS.some((agent) => agent.id === id)) return id
+  } catch { /* storage unavailable */ }
+  return PROMPT_AGENT_ID
+}
 export function App() {
   return <DocumentRecoveryProvider><AppRoutes /></DocumentRecoveryProvider>
 }
@@ -204,7 +218,12 @@ function AuthenticatedApp({ accessToken, user, onSignOut }: { accessToken: strin
     setAddProjectOpen(true)
     setNewProjectRun((run) => run + 1)
   }
-  const [selectedAgent, setSelectedAgent] = useState('claude-code')
+  // The chosen destination sticks across visits; a plain prompt until someone picks a tool.
+  const [selectedAgent, setSelectedAgentState] = useState(storedAgent)
+  const setSelectedAgent = useCallback((id: string) => {
+    setSelectedAgentState(id)
+    try { window.localStorage.setItem(AGENT_STORAGE_KEY, id) } catch { /* storage unavailable: keep it for this visit */ }
+  }, [])
   const [agentDropdownOpen, setAgentDropdownOpen] = useState(false)
   const [copyStatus, setCopyStatus] = useState<'idle' | 'copying' | 'copied' | 'error'>('idle')
   const mutation = useFeedbackMutationError(`${accessToken}:${selectedProject}`)
@@ -227,31 +246,43 @@ function AuthenticatedApp({ accessToken, user, onSignOut }: { accessToken: strin
   const canManageProject = activeProject
     ? activeProject.capabilities?.includes('project:manage') ?? true
     : false
-  const readyAgentComments = useMemo(
-    () => commentsProjectId === selectedProject
-      ? comments.filter((comment) => getDisplayStatus(comment) === 'ready' && comment.visibility === 'shared')
-      : [],
-    [comments, commentsProjectId, selectedProject],
-  )
+  const [bulkMode, setBulkMode] = useState(false)
+  const [bulkSelectedIds, setBulkSelectedIds] = useState<Set<string>>(new Set())
+  // Agents work on the selected feedback when a selection includes ready items, otherwise on everything ready.
+  const readyAgentComments = useMemo(() => {
+    if (commentsProjectId !== selectedProject) return []
+    const ready = comments.filter((comment) => getDisplayStatus(comment) === 'ready' && comment.visibility === 'shared')
+    const selected = bulkMode ? ready.filter((comment) => bulkSelectedIds.has(comment.id)) : []
+    return selected.length > 0 ? selected : ready
+  }, [comments, commentsProjectId, selectedProject, bulkMode, bulkSelectedIds])
   const readyAgentCommentIds = useMemo(() => readyAgentComments.map((comment) => comment.id), [readyAgentComments])
-  const { session: agentSession, shareState: agentShareState, events: agentEvents, error: agentError, errorCode: agentErrorCode, copyPrompt, adoptSession } = useAgentSession(
+  const agentProject = canOpenAgentPanel && selectedProject ? selectedProject : null
+  const { session: agentSession, shareState: agentShareState, events: agentEvents, error: agentError, errorCode: agentErrorCode, copyPrompt, adoptSession, retry: retryAgentSession } = useAgentSession(
     API_BASE,
     accessToken,
-    canOpenAgentPanel && selectedProject ? selectedProject : null,
+    agentProject,
     readyAgentCommentIds,
     agentView !== null,
     user.id,
   )
+  // Reloading as sends move along keeps the feedback list and "Send N" in step with the terminal.
+  const directDelivery = useDirectDelivery(API_BASE, accessToken, agentProject, agentView === 'next-steps', refreshCommentsInBackground)
   const activeAgentShare = agentShareState
     && agentShareState.share.id === agentSession?.shareId
     && agentShareState.project.publicKey === selectedProject
     ? agentShareState : null
   const agentConnected = (activeAgentShare?.presence?.length ?? 0) > 0
+  // Changes when a connected agent reports something new (not on every check-in), so steps and runs follow the existing session poll.
+  const agentActivity = activeAgentShare?.presence.map((p) => `${p.agentId}:${p.status}:${p.summary ?? ''}`).join() ?? ''
+  const nextSteps = useNextSteps(API_BASE, accessToken, agentView === 'next-steps' ? selectedProject : null, `${readyAgentCommentIds.join()}|${agentActivity}`)
+  const agentRuns = useAgentRuns(API_BASE, accessToken, agentView === 'agent-runs' ? selectedProject : null, agentActivity)
+  const answerConflict = useCallback(async (stepId: string, decision: RuleDecision) => {
+    await answerNextStepConflict(API_BASE, accessToken, stepId, decision)
+    nextSteps.reload()
+  }, [accessToken, nextSteps.reload])
   const agentQueueComments = (activeAgentShare?.comments ?? []).map(mapServerComment)
     .filter((comment) => comment.visibility === 'shared')
   const selectedAgentMeta = AGENTS.find((a) => a.id === selectedAgent) ?? AGENTS[0]
-  const [bulkMode, setBulkMode] = useState(false)
-  const [bulkSelectedIds, setBulkSelectedIds] = useState<Set<string>>(new Set())
   const bulkGeneration = useRef(0)
   const readyUndoRequest = useRef<symbol | null>(null)
   const clearReadyUndo = useCallback(() => {
@@ -646,7 +677,7 @@ function AuthenticatedApp({ accessToken, user, onSignOut }: { accessToken: strin
       if (generation !== bulkGeneration.current) return
       adoptSession({ shareId: share.shareId, slug: share.slug, token: share.token, docUrl: share.tokenUrl }, commentIds)
       setView('agent-runs')
-      setBulkTransitionNotice(`${commentIds.length} selected item${commentIds.length === 1 ? '' : 's'} copied for ${selectedAgentMeta.name}.`)
+      setBulkTransitionNotice(`${commentIds.length} selected item${commentIds.length === 1 ? '' : 's'} ${selectedAgentMeta.id === PROMPT_AGENT_ID ? 'copied as a prompt' : `copied for ${selectedAgentMeta.name}`}.`)
     } catch (error) {
       if (generation !== bulkGeneration.current) return
       const requestError = error as Error & { code?: string }
@@ -921,7 +952,7 @@ function AuthenticatedApp({ accessToken, user, onSignOut }: { accessToken: strin
           checkAvailability={checkAvailability}
           onCreate={handleAddProject}
           error={addProjectError}
-          planRequired={projectGate.planRequired ? { label: projectGate.trialAvailable ? 'Start free trial' : 'Choose a plan' } : undefined}
+          planRequired={projectGate.planRequired ? { label: projectGate.trialAvailable ? 'Start free trial' : 'Subscribe to Pro', trial: projectGate.trialAvailable } : undefined}
           firstPin={commentsProjectId === selectedProject && serverComments.length > 0}
           onOpenProject={() => setAddProjectOpen(false)}
           onCheckFirstPin={checkFirstPin}
@@ -934,7 +965,7 @@ function AuthenticatedApp({ accessToken, user, onSignOut }: { accessToken: strin
       ) : view === 'recordings' ? (
         <RecordingsPage apiBase={API_BASE} accessToken={accessToken} />
       ) : view === 'brain' ? (
-        <BrainPage />
+        <BrainPage apiBase={API_BASE} accessToken={accessToken} projects={projects} />
       ) : agentView === 'next-steps' ? (
         <NextStepsPage
           projectName={activeProject!.name}
@@ -944,13 +975,16 @@ function AuthenticatedApp({ accessToken, user, onSignOut }: { accessToken: strin
           agentErrorCode={agentErrorCode}
           agentConnected={agentConnected}
           onUpgrade={openAgentUpgrade}
+          onRetry={retryAgentSession}
           onOpenComment={openComment}
           onOpenRuns={() => setView('agent-runs')}
+          direct={directDelivery}
+          nextSteps={{ steps: nextSteps.data, error: nextSteps.error, onAnswer: answerConflict }}
         />
       ) : agentView === 'agent-runs' ? (
         <AgentRunsPage
           projectName={activeProject!.name}
-          agentName={selectedAgentMeta.name}
+          agentName={agentNoun(selectedAgentMeta, true)}
           connected={agentConnected}
           queue={agentQueueComments}
           events={agentEvents}
@@ -959,8 +993,10 @@ function AuthenticatedApp({ accessToken, user, onSignOut }: { accessToken: strin
           notice={bulkTransitionNotice}
           selectedCommentId={selectedCommentId}
           onUpgrade={openAgentUpgrade}
+          onRetry={retryAgentSession}
           onOpenComment={openComment}
           onOpenNextSteps={() => setView('next-steps')}
+          pastRuns={{ runs: agentRuns.data, error: agentRuns.error }}
         />
       ) : view === 'super-admin' && superadmin ? (
         <SuperAdminPanel apiBase={API_BASE} accessToken={accessToken} />
@@ -974,6 +1010,8 @@ function AuthenticatedApp({ accessToken, user, onSignOut }: { accessToken: strin
           onBack={() => { setConnectStorybook(false); setView('feedback') }}
           onProjectsChanged={refreshProjects}
           connectStorybook={connectStorybook}
+          // Refresh first so the auto-select never picks the deleted project; no projects left opens onboarding.
+          onDeleted={async () => { await refreshProjects(); setSelectedCommentId(''); selectProject('') }}
         />
       ) : (
       <>
@@ -1008,6 +1046,7 @@ function AuthenticatedApp({ accessToken, user, onSignOut }: { accessToken: strin
           readOnly={!canManageFeedback}
           onConnectStorybook={activeProject?.role === 'owner' ? openStorybookSetup : undefined}
           storybookConnected={storybookConnected === true}
+          onOpenIntegrations={canManageProject ? () => { setConnectStorybook(false); setView('settings') } : undefined}
           selectedComment={selectedComment}
           selectedProject={selectedProject}
           commentsLoading={commentsLoading}
@@ -1039,12 +1078,20 @@ function AuthenticatedApp({ accessToken, user, onSignOut }: { accessToken: strin
               disabled={bulkActionBusy}
               onClick={() => { void handoffSelectedToAgent() }}
             >
-              {bulkActionBusy ? 'Working…' : allSelectedReady ? `Send to ${selectedAgentMeta.name}` : 'Mark ready'}
+              {bulkActionBusy ? 'Working…' : allSelectedReady ? agentActionLabel(selectedAgentMeta) : 'Mark ready'}
             </button>
             <button type="button" className="dashboard-bulk-secondary" disabled={bulkActionBusy} onClick={() => { void applyBulkAction('done') }}>Mark done</button>
-            <button type="button" className="dashboard-bulk-secondary" disabled={bulkActionBusy} onClick={() => { void applyBulkAction('reopen') }}>Reopen</button>
-            <button type="button" className="dashboard-bulk-secondary dashboard-bulk-danger" disabled={bulkActionBusy} title="Reject feedback only; linked issues stay unchanged" onClick={() => { void applyBulkAction('reject') }}>Reject</button>
-            <span className="text-xs text-muted-foreground">Reject keeps linked issues unchanged.</span>
+            <DropdownMenu>
+              <DropdownMenuTrigger className="dashboard-bulk-secondary" disabled={bulkActionBusy} aria-label="More bulk actions">
+                <Ellipsis size={16} />
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end" side="top" className="w-60">
+                <DropdownMenuItem onClick={() => { void applyBulkAction('reopen') }}>Reopen</DropdownMenuItem>
+                <DropdownMenuItem variant="destructive" onClick={() => { void applyBulkAction('reject') }}>
+                  <span className="flex flex-col">Reject<span className="text-xs text-muted-foreground">Linked issues stay unchanged.</span></span>
+                </DropdownMenuItem>
+              </DropdownMenuContent>
+            </DropdownMenu>
           </BulkActionBar>
         )}
       </div>

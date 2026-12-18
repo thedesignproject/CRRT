@@ -14,7 +14,7 @@ export default defineConfig({
     name: 'visual-only-adapters',
     enforce: 'pre',
     generateBundle() {
-      this.emitFile({ type: 'asset', fileName: 'dashboard/crrt-isologo.png', source: readFileSync(resolve(repo, 'apps/dashboard/public/crrt-isologo.png')) })
+      for (const file of ['crrt-isologo.png', 'agent-logos/claude.svg', 'agent-logos/openai.svg', 'agent-logos/cursor.svg']) this.emitFile({ type: 'asset', fileName: `dashboard/${file}`, source: readFileSync(resolve(repo, 'apps/dashboard/public', file)) })
     },
     resolveId(source, importer) {
       if (!importer || !source.startsWith('.')) return
