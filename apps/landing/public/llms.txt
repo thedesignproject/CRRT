@@ -40,6 +40,15 @@ A human must create the handoff and provide its share slug and scoped token. Ann
 - [Text contrast checker for UI color pairs](https://crrt.ai/resources/text-contrast-checker): Check a color pair and copy a precise review note.
 - [px to rem converter with an adjustable root size](https://crrt.ai/resources/px-to-rem-converter): Convert a value using the root size your project actually uses.
 - [Visual feedback brief builder](https://crrt.ai/resources/visual-feedback-brief-builder): Build a clear, copyable UI change request.
+- [How to separate design preference from a usability problem](https://crrt.ai/resources/how-to-separate-design-preference-from-a-usability-problem): An observation tied to a task, kept separate from taste.
+- [When should feedback include video instead of screenshots?](https://crrt.ai/resources/when-should-feedback-include-video-instead-of-screenshots): A clear rule for when a screenshot is enough and when you need video.
+- [How to report a bug that appears only after interaction](https://crrt.ai/resources/how-to-report-a-bug-that-appears-only-after-interaction): A bug report that starts from a known state and shows the transition.
+- [How to turn conflicting stakeholder comments into a decision](https://crrt.ai/resources/how-to-turn-conflicting-stakeholder-comments-into-a-decision): One recorded decision, with an owner, from conflicting comments.
+- [How to triage a large feedback batch](https://crrt.ai/resources/how-to-triage-a-large-feedback-batch): A prioritized batch with owners, and open questions kept separate.
+- [How to keep feedback attached to the right prototype version](https://crrt.ai/resources/how-to-keep-feedback-attached-to-the-right-prototype-version): Feedback that stays tied to the build it was written against.
+- [How to collect asynchronous review without a long meeting](https://crrt.ai/resources/how-to-collect-asynchronous-review-without-a-long-meeting): An async review with a shared format and a clear way to decide.
+- [How to define review rounds without endless revisions](https://crrt.ai/resources/how-to-define-review-rounds-without-endless-revisions): Review rounds with a purpose, a fixed version, and an end.
+- [How to distinguish product feedback from new project scope](https://crrt.ai/resources/how-to-distinguish-product-feedback-from-new-project-scope): A clear line between feedback and new scope, with an owner.
 - [HEX / RGB converter](https://crrt.ai/resources/hex-rgb-converter): Convert opaque sRGB color notation while preserving channel values.
 - [Similar-color finder](https://crrt.ai/resources/similar-color-finder): Highlight opaque color pairs within an explicit RGB channel-distance threshold.
 - [Type-scale and line-height playground](https://crrt.ai/resources/type-scale-playground): Compare heading size, body size, and body line height on editable sample content.
