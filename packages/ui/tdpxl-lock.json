@@ -1,0 +1,435 @@
+{
+  "$schema": "https://tdpxl.designproject.io/schema/lock.json",
+  "lockfileVersion": 1,
+  "items": {
+    "button": {
+      "version": "0.1.0",
+      "type": "registry:ui",
+      "registryDependencies": [
+        "spinner",
+        "theme",
+        "utils"
+      ],
+      "dependencies": [
+        "class-variance-authority@^0.7.1",
+        "radix-ui@^1.8.1"
+      ],
+      "files": [
+        {
+          "path": "registry/ui/button.tsx",
+          "type": "registry:ui",
+          "kind": "file",
+          "target": "src/components/button.tsx",
+          "source": "sha256:e6bc7051a475253b8553c8792c11f8e22c9c4a40bbe4e3b932ffceeef182d9c3",
+          "written": "sha256:4371652b1fe5e7b2f14364b5b77a3724f8439f825b189f58524b1a1341d6746d"
+        },
+        {
+          "path": "registry/ui/button.meta.json",
+          "type": "registry:meta",
+          "kind": "file",
+          "target": "src/components/button.meta.json",
+          "source": "sha256:8c027b9638f945c41af130f73c5381917f74bd31f372350979c63bcd8830f98d",
+          "written": "sha256:8c027b9638f945c41af130f73c5381917f74bd31f372350979c63bcd8830f98d"
+        }
+      ]
+    },
+    "command": {
+      "version": "0.1.0",
+      "type": "registry:ui",
+      "registryDependencies": [
+        "dialog",
+        "theme",
+        "utils"
+      ],
+      "dependencies": [
+        "cmdk@^1.1.1",
+        "lucide-react@^1.56.0"
+      ],
+      "files": [
+        {
+          "path": "registry/ui/command.tsx",
+          "type": "registry:ui",
+          "kind": "file",
+          "target": "src/components/command.tsx",
+          "source": "sha256:49e634929ffb4140e6884b79f11ae06ca1e1da87e93539f1441451331fb2d349",
+          "written": "sha256:76756e88ac18591a24bd4eb9b64fb25f823909364bef6a1d3c4c0d2ba4f95b84"
+        },
+        {
+          "path": "registry/ui/command.meta.json",
+          "type": "registry:meta",
+          "kind": "file",
+          "target": "src/components/command.meta.json",
+          "source": "sha256:a8a547e4086df13332d7df81f58c2010a2c2cda4f9c2c966d3ad845113fff433",
+          "written": "sha256:a8a547e4086df13332d7df81f58c2010a2c2cda4f9c2c966d3ad845113fff433"
+        }
+      ]
+    },
+    "dialog": {
+      "version": "0.1.0",
+      "type": "registry:ui",
+      "registryDependencies": [
+        "theme",
+        "utils"
+      ],
+      "dependencies": [
+        "lucide-react@^1.56.0",
+        "radix-ui@^1.8.1"
+      ],
+      "files": [
+        {
+          "path": "registry/ui/dialog.tsx",
+          "type": "registry:ui",
+          "kind": "file",
+          "target": "src/components/dialog.tsx",
+          "source": "sha256:dc3b315d67e21753c7766078d55da80a0173db1944411fc60e17b5ed0dbaa27a",
+          "written": "sha256:f23b5d57ecb34745665a1262a522b7f8184cdcfe5c731d83c484dbfc352a38df"
+        },
+        {
+          "path": "registry/ui/dialog.meta.json",
+          "type": "registry:meta",
+          "kind": "file",
+          "target": "src/components/dialog.meta.json",
+          "source": "sha256:9b830fcea4f5e6801119fb0bd8034c92d9ecc2bb655227f82ad4b99c21fff131",
+          "written": "sha256:9b830fcea4f5e6801119fb0bd8034c92d9ecc2bb655227f82ad4b99c21fff131"
+        }
+      ]
+    },
+    "dropdown-menu": {
+      "version": "0.1.0",
+      "type": "registry:ui",
+      "registryDependencies": [
+        "theme",
+        "use-inert-background",
+        "utils"
+      ],
+      "dependencies": [
+        "lucide-react@^1.56.0",
+        "radix-ui@^1.8.1"
+      ],
+      "files": [
+        {
+          "path": "registry/ui/dropdown-menu.tsx",
+          "type": "registry:ui",
+          "kind": "file",
+          "target": "src/components/dropdown-menu.tsx",
+          "source": "sha256:909dafd3a6641ed856eaae1df474b42387d073c7c4459500d5d81c86716ac1b9",
+          "written": "sha256:042ab737be95ec4135c947a5e7ecfec62bcbfa36d243c7d7c1e79d18c8db6d50"
+        },
+        {
+          "path": "registry/ui/dropdown-menu.meta.json",
+          "type": "registry:meta",
+          "kind": "file",
+          "target": "src/components/dropdown-menu.meta.json",
+          "source": "sha256:b7f823eb19648bff5a2550b924174c83449657071f4a4a669b92429206549915",
+          "written": "sha256:b7f823eb19648bff5a2550b924174c83449657071f4a4a669b92429206549915"
+        }
+      ]
+    },
+    "guide": {
+      "version": "0.1.0",
+      "type": "registry:guide",
+      "files": [
+        {
+          "path": "registry/guide/rules.json",
+          "type": "registry:file",
+          "kind": "file",
+          "target": "tdpxl/rules.json",
+          "source": "sha256:78a2b6440abec8d890e2ff540bc02f9f9f78d4dc8f47b4689212877e64e29c90",
+          "written": "sha256:78a2b6440abec8d890e2ff540bc02f9f9f78d4dc8f47b4689212877e64e29c90"
+        },
+        {
+          "path": "registry/guide/skills/tdpxl-find-components/SKILL.md",
+          "type": "registry:file",
+          "kind": "file",
+          "target": ".claude/skills/tdpxl-find-components/SKILL.md",
+          "source": "sha256:cfe9c0b708a0e19915420b1eec319415243bb8b2a22c2881d54b9de7d62abf04",
+          "written": "sha256:cfe9c0b708a0e19915420b1eec319415243bb8b2a22c2881d54b9de7d62abf04"
+        }
+      ]
+    },
+    "input": {
+      "version": "0.1.0",
+      "type": "registry:ui",
+      "registryDependencies": [
+        "theme",
+        "utils"
+      ],
+      "dependencies": [
+        "class-variance-authority@^0.7.1"
+      ],
+      "files": [
+        {
+          "path": "registry/ui/input.tsx",
+          "type": "registry:ui",
+          "kind": "file",
+          "target": "src/components/input.tsx",
+          "source": "sha256:e699e809c09f00d07f4fdb12fe1b57e7e6eff4b0cee5d694b77416f58cd6f2dc",
+          "written": "sha256:bb9768236b43eb6bd5d2e31d90715459df4672660d50808bf724ecef984ee780"
+        },
+        {
+          "path": "registry/ui/input.meta.json",
+          "type": "registry:meta",
+          "kind": "file",
+          "target": "src/components/input.meta.json",
+          "source": "sha256:7fee26ca1ab170f9e9ef4c94cfbb308c247a46318797ed2177e65e2510ee21db",
+          "written": "sha256:7fee26ca1ab170f9e9ef4c94cfbb308c247a46318797ed2177e65e2510ee21db"
+        }
+      ]
+    },
+    "kbd": {
+      "version": "0.1.0",
+      "type": "registry:ui",
+      "registryDependencies": [
+        "theme",
+        "utils"
+      ],
+      "files": [
+        {
+          "path": "registry/ui/kbd.tsx",
+          "type": "registry:ui",
+          "kind": "file",
+          "target": "src/components/kbd.tsx",
+          "source": "sha256:daf66d2f4894747c78d791efffd3fb2ec480eb095621a94c7a9d2a1540aa1671",
+          "written": "sha256:5756f5d4f2a17fd6d9a61096db7b6812adf3346a6c5a667b6fb714b275d85ced"
+        },
+        {
+          "path": "registry/ui/kbd.meta.json",
+          "type": "registry:meta",
+          "kind": "file",
+          "target": "src/components/kbd.meta.json",
+          "source": "sha256:8f6808a4ae542f9d5437c3d5ea92bc845f4a6c0f3e2f4d786a1ef8c0134941ee",
+          "written": "sha256:8f6808a4ae542f9d5437c3d5ea92bc845f4a6c0f3e2f4d786a1ef8c0134941ee"
+        }
+      ]
+    },
+    "popover": {
+      "version": "0.1.0",
+      "type": "registry:ui",
+      "registryDependencies": [
+        "theme",
+        "utils"
+      ],
+      "dependencies": [
+        "radix-ui@^1.8.1"
+      ],
+      "files": [
+        {
+          "path": "registry/ui/popover.tsx",
+          "type": "registry:ui",
+          "kind": "file",
+          "target": "src/components/popover.tsx",
+          "source": "sha256:6c79f2453a8df2c0f451363f7a4a5cdbd1df4b986c80086a6681e11068bc375b",
+          "written": "sha256:466ead68c7f5eace05f0442d98d8d63c113dc7d55432f70612d44ec1e64625ad"
+        },
+        {
+          "path": "registry/ui/popover.meta.json",
+          "type": "registry:meta",
+          "kind": "file",
+          "target": "src/components/popover.meta.json",
+          "source": "sha256:6e7794c5f699ce092ffda9e9103789c09291b931328e0c4550bdeba8b4e92eca",
+          "written": "sha256:6e7794c5f699ce092ffda9e9103789c09291b931328e0c4550bdeba8b4e92eca"
+        }
+      ]
+    },
+    "select": {
+      "version": "0.1.0",
+      "type": "registry:ui",
+      "registryDependencies": [
+        "theme",
+        "utils"
+      ],
+      "dependencies": [
+        "lucide-react@^1.56.0",
+        "radix-ui@^1.8.1"
+      ],
+      "files": [
+        {
+          "path": "registry/ui/select.tsx",
+          "type": "registry:ui",
+          "kind": "file",
+          "target": "src/components/select.tsx",
+          "source": "sha256:8df4a8b43067ba8d392275b063c63ba26deea32bc1e9255426fa16b18150daf4",
+          "written": "sha256:765eea748d1854c73dffbdcf129dd9776497f23df98fbb54e782d596af5e8f47"
+        },
+        {
+          "path": "registry/ui/select.meta.json",
+          "type": "registry:meta",
+          "kind": "file",
+          "target": "src/components/select.meta.json",
+          "source": "sha256:2d93372b1ee8e485de84657d786412e2bb8eb8a760984f0c470ffdca964a317d",
+          "written": "sha256:2d93372b1ee8e485de84657d786412e2bb8eb8a760984f0c470ffdca964a317d"
+        }
+      ]
+    },
+    "sheet": {
+      "version": "0.1.0",
+      "type": "registry:ui",
+      "registryDependencies": [
+        "theme",
+        "utils"
+      ],
+      "dependencies": [
+        "lucide-react@^1.56.0",
+        "radix-ui@^1.8.1"
+      ],
+      "files": [
+        {
+          "path": "registry/ui/sheet.tsx",
+          "type": "registry:ui",
+          "kind": "file",
+          "target": "src/components/sheet.tsx",
+          "source": "sha256:8819eea1dbca94215ea5eb85087b709d718a4ad5deacbd7fc45624c2d14add5a",
+          "written": "sha256:3eb4fa7095265300aef994697b7792d777040d84a1ceb8c04a33aa277ff41844"
+        },
+        {
+          "path": "registry/ui/sheet.meta.json",
+          "type": "registry:meta",
+          "kind": "file",
+          "target": "src/components/sheet.meta.json",
+          "source": "sha256:3f54787921e7d991556f44bfde513817e7f1250fab883d79a25c6bad53df0dcb",
+          "written": "sha256:3f54787921e7d991556f44bfde513817e7f1250fab883d79a25c6bad53df0dcb"
+        }
+      ]
+    },
+    "spinner": {
+      "version": "0.1.0",
+      "type": "registry:ui",
+      "registryDependencies": [
+        "theme",
+        "utils"
+      ],
+      "dependencies": [
+        "lucide-react@^1.56.0"
+      ],
+      "files": [
+        {
+          "path": "registry/ui/spinner.tsx",
+          "type": "registry:ui",
+          "kind": "file",
+          "target": "src/components/spinner.tsx",
+          "source": "sha256:93a99c9a482b40bab253f6b4003328802e084405bdfd446bddcba3116bef11d1",
+          "written": "sha256:142eaabd76ed1bbe646395c8aa0eaedcf455ebb7fdc3187c14e4c802a85c32f3"
+        },
+        {
+          "path": "registry/ui/spinner.meta.json",
+          "type": "registry:meta",
+          "kind": "file",
+          "target": "src/components/spinner.meta.json",
+          "source": "sha256:f50db8a534f5f6451672c1fd16fe4151359c2007949fa2aecbfefa5c4980cb78",
+          "written": "sha256:f50db8a534f5f6451672c1fd16fe4151359c2007949fa2aecbfefa5c4980cb78"
+        }
+      ]
+    },
+    "tabs": {
+      "version": "0.1.0",
+      "type": "registry:ui",
+      "registryDependencies": [
+        "theme",
+        "utils"
+      ],
+      "dependencies": [
+        "class-variance-authority@^0.7.1",
+        "radix-ui@^1.8.1"
+      ],
+      "files": [
+        {
+          "path": "registry/ui/tabs.tsx",
+          "type": "registry:ui",
+          "kind": "file",
+          "target": "src/components/tabs.tsx",
+          "source": "sha256:378bb0e17c865918beb3735d447757d6bae0add9079a37d8254bfb70c8aa88cd",
+          "written": "sha256:d3976304961667fa73805359cc2ee0ac05fcf58bc60a4451bcabddbccca0b42d"
+        },
+        {
+          "path": "registry/ui/tabs.meta.json",
+          "type": "registry:meta",
+          "kind": "file",
+          "target": "src/components/tabs.meta.json",
+          "source": "sha256:acef96aa57d2be97d3857b5fe7bd7435fbe7f6bea0ce22ab539b355f185c0592",
+          "written": "sha256:acef96aa57d2be97d3857b5fe7bd7435fbe7f6bea0ce22ab539b355f185c0592"
+        }
+      ]
+    },
+    "theme": {
+      "version": "0.1.0",
+      "type": "registry:theme",
+      "registryDependencies": [
+        "guide"
+      ],
+      "dependencies": [
+        "tw-animate-css@^1.4.0"
+      ],
+      "files": [
+        {
+          "path": "css.json",
+          "type": "registry:theme",
+          "kind": "theme",
+          "target": "src/styles/tdpxl.css",
+          "source": "sha256:a73756fa03ab88824cb045d115cdc2356d4af9acaec5d8f91de86f4435231f9c",
+          "written": "sha256:34197feba8860c72352a768996273768c595268e8f1c15837af00bd973b574eb"
+        }
+      ]
+    },
+    "tooltip": {
+      "version": "0.1.0",
+      "type": "registry:ui",
+      "registryDependencies": [
+        "theme",
+        "utils"
+      ],
+      "dependencies": [
+        "radix-ui@^1.8.1"
+      ],
+      "files": [
+        {
+          "path": "registry/ui/tooltip.tsx",
+          "type": "registry:ui",
+          "kind": "file",
+          "target": "src/components/tooltip.tsx",
+          "source": "sha256:b900ee354ae23d65884cb1315fae0eba0a9314aad545b00c3e3d3a6d87dea4ca",
+          "written": "sha256:2d3a6c187e52a868ec1f18a8e568410ba9b5bfe7c5a5c349617b1fe640288e1c"
+        },
+        {
+          "path": "registry/ui/tooltip.meta.json",
+          "type": "registry:meta",
+          "kind": "file",
+          "target": "src/components/tooltip.meta.json",
+          "source": "sha256:377b7f02060785c190fe41448e6905781494dd0782079bcbf29ce47cd1e5efe5",
+          "written": "sha256:377b7f02060785c190fe41448e6905781494dd0782079bcbf29ce47cd1e5efe5"
+        }
+      ]
+    },
+    "use-inert-background": {
+      "version": "0.1.0",
+      "type": "registry:hook",
+      "files": [
+        {
+          "path": "registry/hooks/use-inert-background.ts",
+          "type": "registry:hook",
+          "kind": "file",
+          "target": "src/hooks/use-inert-background.ts",
+          "source": "sha256:f3aa4aae9edc5747f65feb91653f2525d9fc9cd661a9aa25d9dd740f46710e87",
+          "written": "sha256:f3aa4aae9edc5747f65feb91653f2525d9fc9cd661a9aa25d9dd740f46710e87"
+        }
+      ]
+    },
+    "utils": {
+      "version": "0.1.0",
+      "type": "registry:lib",
+      "dependencies": [
+        "clsx@^2.1.1",
+        "tailwind-merge@^3.7.0"
+      ],
+      "files": [
+        {
+          "path": "registry/lib/utils.ts",
+          "type": "registry:lib",
+          "kind": "file",
+          "target": "src/lib/utils.ts",
+          "source": "sha256:542a3d6b1a32eeec5b0254981c6835949dce500f6515fe4ea103b7306986dc9f",
+          "written": "sha256:542a3d6b1a32eeec5b0254981c6835949dce500f6515fe4ea103b7306986dc9f"
+        }
+      ]
+    }
+  }
+}

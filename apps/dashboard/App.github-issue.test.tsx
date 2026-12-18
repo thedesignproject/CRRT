@@ -219,7 +219,7 @@ it('deselects a directly selected feedback item without opening it', async () =>
 
 /** Bulk Reopen and Reject live in the bar's More menu. */
 function bulkMenuAction(name: 'Reject' | 'Reopen') {
-  fireEvent.click(screen.getByRole('button', { name: 'More bulk actions' }))
+  fireEvent.pointerDown(screen.getByRole('button', { name: 'More bulk actions' }), { button: 0, ctrlKey: false })
   fireEvent.click(screen.getByRole('menuitem', { name: new RegExp(`^${name}`) }))
 }
 
@@ -1602,7 +1602,7 @@ it.each(['Reopen','Reject'] as const)('restores previous states and ownership th
  render(<App />)
  fireEvent.click(await screen.findByRole('button',{name:'show all'}))
  fireEvent.click(screen.getByRole('button',{name:'select visible test comments'}))
- fireEvent.click(screen.getByRole('button',{name:'More bulk actions'}))
+ fireEvent.pointerDown(screen.getByRole('button',{name:'More bulk actions'}),{button:0,ctrlKey:false})
  expect(screen.getByText('Linked issues stay unchanged.')).toBeInTheDocument()
  fireEvent.click(screen.getByRole('menuitem',{name:new RegExp(`^${action}`)}))
  const undo=await screen.findByRole('button',{name:`Undo ${action.toLowerCase()}`})

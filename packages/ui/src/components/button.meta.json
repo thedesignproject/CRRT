@@ -1,0 +1,127 @@
+{
+  "$schema": "https://tdpxl.designproject.io/schema/usage.json",
+  "schemaVersion": 2,
+  "component": "button",
+  "purpose": "Trigger an action, or style a real link as one, with a clear hierarchy between the main action and the rest.",
+  "whenToUse": [
+    "Submit a form, start an operation, or open an overlay such as a dialog, sheet or menu.",
+    "Navigate with button styling by passing asChild and a single real anchor (or router Link) as the child, so the element stays a link.",
+    "Show the state of an in-flight action with loading: the button keeps its width and focus and ignores repeated activation.",
+    "Use iconOnly for a compact, square action in toolbars or table rows, always with an accessible name."
+  ],
+  "whenNotToUse": [
+    "An on/off setting that applies immediately; that is a state, not an action.",
+    "A pressed formatting option such as bold or italic, or a set of mutually exclusive views.",
+    "Plain text navigation inside a paragraph, where a text link reads better and keeps the reading flow."
+  ],
+  "alternatives": [
+    {
+      "component": "switch",
+      "reason": "An immediate on/off setting with a persistent state."
+    },
+    {
+      "component": "toggle",
+      "reason": "A pressed state for a single formatting or view option."
+    },
+    {
+      "component": "toggle-group",
+      "reason": "A set of related pressed options, single or multiple."
+    },
+    {
+      "component": "dropdown-menu",
+      "reason": "Several secondary actions behind one trigger instead of a row of buttons."
+    }
+  ],
+  "antiPatterns": [
+    "More than one filled primary button in the same view region; hierarchy disappears and users hesitate.",
+    "An icon-only button without aria-label or aria-labelledby.",
+    "A native button that navigates with onClick instead of a real link (no open-in-new-tab, no URL preview, wrong semantics).",
+    "Disabling a button to show progress: focus is lost and screen readers stop announcing it. Use loading instead.",
+    "A button inside a form without an explicit type, which submits the form by accident.",
+    "Labels that describe the control instead of the outcome, such as 'Click here' or 'Submit' when 'Save changes' is meant."
+  ],
+  "anatomy": [
+    {
+      "part": "Button",
+      "role": "The element: a native button, or its single child when asChild is set. Carries intent, emphasis (filled, stroke, lighter, ghost or link), size, loading and iconOnly. The link emphasis has no fill or horizontal padding and underlines on hover; it keeps the size height as its target."
+    },
+    {
+      "part": "Leading or trailing icon",
+      "role": "Optional child SVG; sized and spaced by the size variant. Decorative unless it is the only content."
+    },
+    {
+      "part": "Spinner",
+      "role": "Rendered over the content while loading; the label stays in the accessible name."
+    }
+  ],
+  "interaction": [
+    "Enter and Space activate a native button; a link rendered through asChild activates with Enter only, like any link.",
+    "Focus is shown with a visible outline on keyboard focus only (focus-visible); pointer clicks do not leave a ring.",
+    "While loading the button stays focusable, sets aria-busy and aria-disabled, and swallows clicks and submissions until loading ends.",
+    "Disabled buttons are skipped by Tab and ignore pointer input; prefer explaining why an action is unavailable next to it.",
+    "Hover and pressed feedback come from emphasis, never from color alone; the label never changes on hover."
+  ],
+  "responsive": [
+    "Touch targets: keep at least 24x24 CSS pixels (WCAG 2.5.8) and prefer 44x44 for primary actions on touch screens; Studio's sizes (24 to 36px) are desktop-dense, so pad or enlarge primary actions on touch layouts.",
+    "At narrow widths, stack action rows vertically or let the primary action span the full width; keep the primary action last in reading order on desktop footers and first when stacked.",
+    "Long labels wrap rather than truncate; never truncate an action label with an ellipsis.",
+    "Icon-only buttons stay square at every size; do not use them as the only path to an important action on mobile."
+  ],
+  "content": [
+    "Start with a verb that names the outcome: 'Save changes', 'Create project', 'Delete file'.",
+    "Keep labels to one to three words; put explanations in surrounding text, not in the button.",
+    "Use sentence case and no trailing punctuation.",
+    "For destructive actions name the object ('Delete project'), use intent='error', and confirm with an alert dialog when the action cannot be undone.",
+    "Use the link emphasis for low-priority actions such as Skip or View details; when it navigates, render an anchor with asChild instead of a button."
+  ],
+  "customization": {
+    "safe": [
+      "Colors behind intent roles (primary, neutral, error), as long as the role pairs keep their contrast.",
+      "Radius, font family and weight, letter spacing and the shadow scale.",
+      "Size scale values (height, padding, gap), keeping the order xs < sm < md < lg.",
+      "Hover and pressed tints, as long as they remain distinguishable from the resting state.",
+      "The link emphasis color per intent and its underline offset, as long as hover and focus remain distinguishable."
+    ],
+    "verify": [
+      {
+        "change": "Any primary, neutral or error color, or the surface they sit on",
+        "check": "tdpxl check contrast (label 4.5:1, focus outline 3:1 against the surface)"
+      },
+      {
+        "change": "Height or padding of a size",
+        "check": "Target size: 24x24 minimum, 44x44 recommended for touch primary actions"
+      },
+      {
+        "change": "Removing or restyling the focus outline",
+        "check": "Keyboard focus stays visible with 3:1 contrast (WCAG 2.4.7 and 2.4.11)"
+      },
+      {
+        "change": "Replacing the spinner or loading behavior",
+        "check": "aria-busy is set, width is kept, repeated activation is ignored"
+      },
+      {
+        "change": "Link emphasis colors",
+        "check": "tdpxl check contrast (link text 4.5:1 against the surface in both themes, including hover)"
+      },
+      {
+        "change": "Link emphasis placed inside running text",
+        "check": "Manual: links inside paragraphs need a non-color cue such as a permanent underline; the hover-only underline is for standalone actions"
+      }
+    ]
+  },
+  "ruleRefs": {
+    "component": [
+      "button-focus",
+      "real-api"
+    ],
+    "visual": [
+      "theme-parity",
+      "reflow",
+      "content-stress",
+      "text-contrast",
+      "state-meaning",
+      "keyboard-focus",
+      "target-size"
+    ]
+  }
+}

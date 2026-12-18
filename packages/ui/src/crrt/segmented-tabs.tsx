@@ -11,7 +11,11 @@ type SegmentedTabsProps<T extends string> = {
   className?: string;
 };
 
-/** Compact segmented control (filters, agent client picker). Arrow keys, Home and End move selection. */
+/**
+ * Compact segmented control (filters, agent client picker). Arrow keys, Home and End move selection.
+ *
+ * @summary Compact segmented picker for a few options; for status filters with counts use FilterTabs.
+ */
 export function SegmentedTabs<T extends string>({ label, options, value, onChange, size = "md", className }: SegmentedTabsProps<T>) {
   const focusable = focusableTab(options, value);
   return (

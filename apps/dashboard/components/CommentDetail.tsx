@@ -414,7 +414,7 @@ export function CommentDetail({
               <DropdownMenu>
                 <DropdownMenuTrigger
                   aria-label="More actions"
-                  className="inline-flex size-8 items-center justify-center rounded-lg text-text-subtle transition-colors hover:bg-surface-3 hover:text-text-strong data-popup-open:bg-surface-3 data-popup-open:text-text-strong"
+                  className="inline-flex size-8 items-center justify-center rounded-lg text-text-subtle transition-colors hover:bg-surface-3 hover:text-text-strong data-[state=open]:bg-surface-3 data-[state=open]:text-text-strong"
                 >
                   <Ellipsis size={16} />
                 </DropdownMenuTrigger>

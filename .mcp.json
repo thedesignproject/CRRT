@@ -1,0 +1,15 @@
+{
+  "mcpServers": {
+    "tdpxl": {
+      "command": "npx",
+      "args": [
+        "-y",
+        "@thedesignproject/tdpxl-mcp@0.2.0"
+      ]
+    },
+    "storybook": {
+      "type": "http",
+      "url": "http://localhost:6007/mcp"
+    }
+  }
+}

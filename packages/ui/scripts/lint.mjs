@@ -36,8 +36,8 @@ async function listTsx(dir) {
 const RULES = [
   {
     id: "foundations/spacing",
-    // p/m/gap/space with an arbitrary [..] value → off the scale.
-    re: /\b(?:p[xytrbl]?|m[xytrbl]?|gap(?:-[xy])?|space-[xy])-\[[^\]]+\]/g,
+    // p/m/gap/space with an arbitrary [..] value → off the scale. [inherit] reuses the parent's step.
+    re: /\b(?:p[xytrbl]?|m[xytrbl]?|gap(?:-[xy])?|space-[xy])-\[(?!inherit\])[^\]]+\]/g,
     message: (m) =>
       `arbitrary spacing "${m}" — use a scale step (Tailwind v4 has fractional steps like p-4.5). See brain/design/DIRECTION.md`,
   },

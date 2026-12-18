@@ -1,0 +1,162 @@
+{
+  "$schema": "https://tdpxl.designproject.io/schema/usage.json",
+  "schemaVersion": 2,
+  "component": "dropdown-menu",
+  "purpose": "Collect actions or menu choices behind one visible button, opened on demand, with full menu keyboard navigation.",
+  "whenToUse": [
+    "Group secondary actions for an object (Edit, Duplicate, Move, Delete) behind a 'more' button on a row, card or header.",
+    "Offer view options that apply immediately, with checkbox items (show or hide columns) or radio items (sort order).",
+    "Nest a short secondary list (Move to folder) in a submenu instead of crowding the first level.",
+    "Show account or app commands under a profile button."
+  ],
+  "whenNotToUse": [
+    "Choosing a value that is submitted with a form; use a select or combobox, which carry a label and form semantics.",
+    "Site or app navigation between pages; use navigation menu, sidebar or plain links.",
+    "A single primary action; show it as a button instead of hiding it in a menu.",
+    "Long or searchable lists of commands; use command."
+  ],
+  "alternatives": [
+    {
+      "component": "select",
+      "reason": "A labelled form field whose value is submitted."
+    },
+    {
+      "component": "context-menu",
+      "reason": "The same commands as a right-click or long-press shortcut on the object itself, alongside a visible trigger."
+    },
+    {
+      "component": "menubar",
+      "reason": "Several always-visible top-level menus for an app-style editor."
+    },
+    {
+      "component": "command",
+      "reason": "A searchable list when there are many commands."
+    },
+    {
+      "component": "navigation-menu",
+      "reason": "Links to sections of a site."
+    },
+    {
+      "component": "popover",
+      "reason": "A small form or free content rather than a list of commands."
+    }
+  ],
+  "antiPatterns": [
+    "An icon-only trigger without aria-label; name the object too when there are many ('Options for invoice 042').",
+    "Expecting defaultChecked on checkbox items to own state; use checked with onCheckedChange, and value with onValueChange on the radio group.",
+    "Assuming that selecting an item performs, persists or confirms its action; the item only fires onSelect.",
+    "A destructive item that acts immediately on an irreversible change; open an alert dialog from it instead.",
+    "Using the deprecated variant prop on DropdownMenuItem in new code; use intent=\"error\" for destructive items, matching Button.",
+    "Hiding disabled items without explanation, or leaving them enabled and failing silently.",
+    "Submenus more than one level deep; they are hard to operate with a pointer and on small screens."
+  ],
+  "anatomy": [
+    {
+      "part": "DropdownMenu",
+      "role": "Root. Open state uncontrolled or controlled (open, onOpenChange); modal by default, with modal={false} for a non-modal menu."
+    },
+    {
+      "part": "DropdownMenuTrigger",
+      "role": "The button that opens the menu, usually a Button through asChild. Exposes aria-haspopup and aria-expanded."
+    },
+    {
+      "part": "DropdownMenuContent",
+      "role": "Portaled menu panel with the menu role. Accepts side, align and sideOffset; while it is modal the page behind is hidden and made inert."
+    },
+    {
+      "part": "DropdownMenuItem",
+      "role": "A command (menuitem). intent=\"error\" marks a destructive action; inset aligns it with items that have indicators; disabled skips it."
+    },
+    {
+      "part": "DropdownMenuCheckboxItem / DropdownMenuRadioGroup / DropdownMenuRadioItem",
+      "role": "Selectable items with menuitemcheckbox and menuitemradio roles and a visible indicator; state is owned through checked or value."
+    },
+    {
+      "part": "DropdownMenuSub / DropdownMenuSubTrigger / DropdownMenuSubContent",
+      "role": "A nested menu opened from a sub-trigger that shows a direction-aware chevron."
+    },
+    {
+      "part": "DropdownMenuLabel / DropdownMenuGroup / DropdownMenuSeparator",
+      "role": "Non-interactive heading, grouping and divider for long menus."
+    },
+    {
+      "part": "DropdownMenuShortcut",
+      "role": "Visual hint of a keyboard shortcut at the end of an item; it does not bind the key."
+    },
+    {
+      "part": "DropdownMenuPortal",
+      "role": "Portal part for custom compositions such as rendering into a specific container."
+    }
+  ],
+  "interaction": [
+    "Enter, Space or ArrowDown on the focused trigger opens the menu and focuses the first enabled item; a click opens it too.",
+    "ArrowUp and ArrowDown move between items, Home and End jump to the first and last, and typing a letter moves to the next matching item; disabled items are skipped.",
+    "ArrowRight (ArrowLeft in right-to-left layouts) opens a submenu and focuses its first item; ArrowLeft or Escape returns to the parent item.",
+    "Enter or Space activates an item and closes the menu; call event.preventDefault() in onSelect to keep it open, for example while toggling several checkbox items.",
+    "Escape or a click outside closes the menu and returns focus to the trigger (WCAG 2.4.3).",
+    "While a modal menu is open, the rest of the page is hidden from assistive technology and inert, so Tab cannot reach the background; modal={false} leaves the page operable."
+  ],
+  "responsive": [
+    "The menu flips and shifts to stay inside the viewport; on narrow screens align it to the trigger's end (align=\"end\") for triggers near the right edge.",
+    "Keep item labels short so the panel fits a 320px viewport without truncating them (WCAG 1.4.10); let long labels wrap rather than clip.",
+    "Item height is about 32px, which meets WCAG 2.5.8; avoid shrinking it and keep icon-only triggers at least 24x24 CSS pixels, 44x44 preferred on touch.",
+    "Submenus are awkward on touch screens; on mobile prefer flattening one level or moving the list into a drawer."
+  ],
+  "content": [
+    "Start item labels with a verb and name the object when it helps: 'Edit', 'Duplicate', 'Delete invoice'.",
+    "Order items by frequency and put destructive items last, separated, with intent=\"error\" and a confirmation for irreversible actions.",
+    "Use a label or group heading when the menu mixes commands and settings, and reflect the current choice on the trigger ('Sort: Newest first').",
+    "End a label with an ellipsis only when the item opens another step that asks for more input ('Rename…').",
+    "Show shortcuts consistently with DropdownMenuShortcut and bind them in the application; never rely on the hint alone."
+  ],
+  "customization": {
+    "safe": [
+      "Panel surface, border, radius, shadow, item padding and highlighted background through semantic roles.",
+      "Icon set and icon size inside items.",
+      "Panel width and default align or side, keeping collision handling enabled.",
+      "Animation, keeping the motion-reduce fallback."
+    ],
+    "verify": [
+      {
+        "change": "Item text, highlighted background or error intent colors",
+        "check": "tdpxl check contrast (item text 4.5:1 in normal, highlighted and destructive states, both themes)"
+      },
+      {
+        "change": "Highlight style",
+        "check": "Keyboard focus on items stays visible with 3:1 non-text contrast (WCAG 2.4.7, 1.4.11)"
+      },
+      {
+        "change": "Checkbox or radio indicators",
+        "check": "Selected state is shown by the indicator shape, not only by color (state-meaning)"
+      },
+      {
+        "change": "Item height or padding",
+        "check": "Target size: 24x24 minimum for items and the trigger"
+      },
+      {
+        "change": "modal prop, portal container or inert handling",
+        "check": "Escape returns focus to the trigger; with a modal menu the background is not reachable by Tab; tdpxl check rules"
+      }
+    ]
+  },
+  "ruleRefs": {
+    "component": [
+      "overlay-keyboard",
+      "overlay-names",
+      "overlay-state",
+      "real-api"
+    ],
+    "visual": [
+      "theme-parity",
+      "reflow",
+      "content-stress",
+      "text-contrast",
+      "non-text-contrast",
+      "state-meaning",
+      "keyboard-focus",
+      "target-size",
+      "overlay-visibility",
+      "reduced-motion"
+    ]
+  }
+}

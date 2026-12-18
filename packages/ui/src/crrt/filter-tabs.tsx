@@ -12,7 +12,11 @@ type FilterTabsProps<T extends string> = {
   controls?: string;
 };
 
-/** Status filter with counts (All / Open / Agent / Testing / Done). Arrow keys, Home and End move. */
+/**
+ * Status filter with counts (All / Open / Agent / Testing / Done). Arrow keys, Home and End move.
+ *
+ * @summary Status filter with counts over a list; for panels within a view use Tabs.
+ */
 export function FilterTabs<T extends string>({ label, options, value, onChange, controls }: FilterTabsProps<T>) {
   const ids = options.map((o) => o.id);
   const focusable = focusableTab(ids, value);

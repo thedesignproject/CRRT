@@ -43,7 +43,11 @@ function withHighlights(text: string, highlight: string[]) {
   );
 }
 
-/** "Just show me the prompt": a copyable agent prompt that replaces install snippets. */
+/**
+ * "Just show me the prompt": a copyable agent prompt that replaces install snippets.
+ *
+ * @summary Copyable agent prompt with highlighted values; for shell commands use CommandBlock.
+ */
 export function PromptBlock({ header, prompt, highlight = [], onCopy, beforeCopy, disabled = false, className }: PromptBlockProps) {
   const { state, copy } = useCopy();
   // Once beforeCopy has said yes, copying by hand is safe and needs no gate.

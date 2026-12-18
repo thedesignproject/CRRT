@@ -1,7 +1,11 @@
 import type { CSSProperties } from "react";
 import { cn } from "../lib/utils";
 
-/** The pixel carrot. Brand mark and the one metaphor (quota, 404, empty states). */
+/**
+ * The pixel carrot. Brand mark and the one metaphor (quota, 404, empty states).
+ *
+ * @summary CRRT's pixel carrot brand mark; not for status or decoration.
+ */
 export function CarrotMark({ size = 22, className, style }: { size?: number; className?: string; style?: CSSProperties }) {
   return (
     <svg
