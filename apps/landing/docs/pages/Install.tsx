@@ -53,6 +53,35 @@ export function Providers({ children }: { children: React.ReactNode }) {
   )
 }`
 
+const scriptSnippet = `<!-- In the <head> of your shared layout, so it loads on every page -->
+<script
+  src="https://cdn.jsdelivr.net/npm/@thedesignproject/crrt/dist/crrt.js"
+  data-project="proj_your_app_name"
+  defer
+></script>`
+
+const astroSnippet = `---
+// src/layouts/Layout.astro
+---
+<html>
+  <head>
+    <!-- data-astro-rerun remounts it after View Transitions navigations -->
+    <script
+      src="https://cdn.jsdelivr.net/npm/@thedesignproject/crrt/dist/crrt.js"
+      data-project="proj_your_app_name"
+      data-astro-rerun
+      defer
+    ></script>
+  </head>
+  <body><slot /></body>
+</html>`
+
+const runtimeSnippet = `// Set the project at runtime instead of with data-project
+window.CRRT.mount({ projectId: 'proj_your_app_name', theme: 'system' })
+
+// Remove the widget
+window.CRRT.unmount()`
+
 const themeSnippet = `// Follow theme state owned by your app
 <FeedbackWidget projectId="proj_your_app_name" theme={appTheme} />
 
@@ -66,7 +95,7 @@ export function InstallPage({ pathname, onNavigate }: InstallPageProps) {
       onNavigate={onNavigate}
       marker="install"
       title="Install the widget."
-      description="Add CRRT to any React app and start collecting visual feedback in about two minutes."
+      description="Add CRRT to any site, with or without React, and start collecting visual feedback in about two minutes."
     >
       <Section>
         <H2>1. Add the package</H2>
@@ -89,6 +118,42 @@ export function InstallPage({ pathname, onNavigate }: InstallPageProps) {
           <Strong>projectId</Strong> scopes feedback to a specific app — get yours from the dashboard after
           creating a project. <Strong>apiBase</Strong> defaults to <InlineCode>https://crrt.ai/api</InlineCode>,
           so you can omit it unless you're self-hosting.
+        </Callout>
+      </Section>
+
+      <Section>
+        <H2>Sites without React</H2>
+        <P>
+          Astro, Webflow, Framer, WordPress or plain HTML: add one script tag instead of the package. It
+          carries its own React, so you don't add React to your site or touch your build.
+        </P>
+        <CodeBlock language="html" code={scriptSnippet} />
+        <P>
+          The tag takes the same options as the props below, as data attributes:{' '}
+          <InlineCode>data-project</InlineCode> (required), <InlineCode>data-api-base</InlineCode>,{' '}
+          <InlineCode>data-theme</InlineCode> and <InlineCode>data-disabled</InlineCode>.
+        </P>
+
+        <H3>Astro</H3>
+        <P>
+          Astro leaves the tag as written because it has data attributes. If your site uses View
+          Transitions, add <InlineCode>data-astro-rerun</InlineCode> so the widget comes back after each
+          navigation.
+        </P>
+        <CodeBlock language="astro" code={astroSnippet} />
+
+        <H3>Set the project at runtime</H3>
+        <P>
+          Leave out <InlineCode>data-project</InlineCode> and call <InlineCode>window.CRRT.mount()</InlineCode>{' '}
+          once the script has loaded.
+        </P>
+        <CodeBlock language="js" code={runtimeSnippet} />
+
+        <Callout tone="info">
+          A strict Content-Security-Policy needs to allow <InlineCode>cdn.jsdelivr.net</InlineCode> in{' '}
+          <InlineCode>script-src</InlineCode> and your <Strong>apiBase</Strong> origin in{' '}
+          <InlineCode>connect-src</InlineCode>. Can't change the site's code at all? Use the{' '}
+          <Strong>CRRT Chrome extension</Strong> to leave feedback on any page.
         </Callout>
       </Section>
 
@@ -149,7 +214,7 @@ export function InstallPage({ pathname, onNavigate }: InstallPageProps) {
       <Section>
         <H2>Requirements</H2>
         <Ul>
-          <li>React 18 or 19 on the consuming app.</li>
+          <li>React 18 or 19 for the package. The script tag needs no React on your site.</li>
           <li>A modern browser with <InlineCode>structuredClone</InlineCode> and the Clipboard API (Chrome 76+, Safari 14+, Firefox 94+).</li>
           <li>An <InlineCode>apiBase</InlineCode> that responds to the public endpoints — covered automatically if you use <InlineCode>crrt.ai</InlineCode>.</li>
         </Ul>

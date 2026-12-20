@@ -2,14 +2,15 @@ import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ComponentProps } from 'react'
 import { FIRST_PIN_POLL_MS, NewProjectPage } from './NewProjectPage'
-import { setupPrompt } from '../lib/setup-prompt'
+import { scriptTag, setupPrompt } from '../lib/setup-prompt'
+import { CHROME_WEB_STORE_URL } from '../lib/chrome-extension'
 import { landingRoute, route } from '../lib/routes'
 
 type Props = ComponentProps<typeof NewProjectPage>
 const available = (key: string) => Promise.resolve({ key, available: true, suggestion: '' })
 let props: Props
 const page = (overrides: Partial<Props> = {}) => <NewProjectPage {...props} {...overrides} />
-const copy = () => act(async () => fireEvent.click(screen.getByRole('button', { name: /^(Copy prompt|Copied)$/ })))
+const copy = () => act(async () => fireEvent.click(screen.getByRole('button', { name: /^(Copy prompt|Copy tag|Copied)$/ })))
 const settle = () => act(async () => { vi.advanceTimersByTime(400) })
 const typeName = (value: string) => fireEvent.change(screen.getByLabelText('Project name'), { target: { value } })
 let writeText: ReturnType<typeof vi.fn>
@@ -185,6 +186,19 @@ describe('NewProjectPage', () => {
     await copy()
     expect(writeText).toHaveBeenCalledWith('Set up CRRT here as project acme.')
     expect(props.onCreate).toHaveBeenCalledWith('acme', 'Acme')
+  })
+
+  it('installs on any site with one script tag, and offers the extension when the code is out of reach', async () => {
+    render(page())
+    expect(screen.getByText(/add one script tag to any site. Connecting MCP is optional./)).toBeInTheDocument()
+    typeName('Astro Site')
+    await settle()
+    fireEvent.click(screen.getByRole('tab', { name: 'Script tag' }))
+    expect(screen.getByText('Paste this into your site’s <head>')).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'Use the Chrome extension' })).toHaveAttribute('href', CHROME_WEB_STORE_URL)
+    await copy()
+    expect(writeText).toHaveBeenCalledWith(scriptTag('astro-site'))
+    expect(props.onCreate).toHaveBeenCalledWith('astro-site', 'Astro Site')
   })
 
   it('looks for the first pin while waiting, only while the tab is visible', async () => {
