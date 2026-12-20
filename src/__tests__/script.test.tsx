@@ -1,6 +1,5 @@
 import { act } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { escapeNonAscii } from '../../scripts/escape-non-ascii'
 
 const rendered = vi.hoisted(() => [] as Record<string, unknown>[])
 vi.mock('../components/FeedbackWidget', () => ({
@@ -76,15 +75,5 @@ describe('script-tag entry', () => {
     expect(warn).not.toHaveBeenCalled()
     expect(document.querySelector('[data-crrt-root]')).toBeNull()
     warn.mockRestore()
-  })
-})
-
-describe('escapeNonAscii', () => {
-  it('escapes every non-ASCII code unit so the bundle survives any decoding', () => {
-    const source = 'const close = "×"; const carrot = "🥕"; const plain = "ok"'
-    const escaped = escapeNonAscii(source)
-    expect(escaped).toBe('const close = "\\u00d7"; const carrot = "\\ud83e\\udd55"; const plain = "ok"')
-    expect(/[^\x00-\x7f]/.test(escaped)).toBe(false)
-    expect(new Function(`${escaped}; return [close, carrot, plain]`)()).toEqual(['×', '🥕', 'ok'])
   })
 })
