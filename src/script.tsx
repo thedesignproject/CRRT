@@ -61,4 +61,5 @@ export function mountFromScript(script: Element | null, doc: Document = document
   else doc.addEventListener('DOMContentLoaded', () => mount(options), { once: true })
 }
 
-mountFromScript(typeof document === 'undefined' ? null : document.currentScript)
+// Only ever runs as a browser <script>, so document always exists here.
+mountFromScript(document.currentScript)
