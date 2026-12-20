@@ -1,4 +1,7 @@
 import { ConnectionStatus, InlineCode, PromptBlock, SetupChecklist, type SetupStep } from '@crrt/ui/crrt'
+import { buttonVariants } from '@crrt/ui/components/button'
+import { ExternalLink } from 'lucide-react'
+import { CHROME_WEB_STORE_URL } from '../lib/chrome-extension'
 import { landingRoute } from '../lib/routes'
 import { setupPrompt } from '../lib/setup-prompt'
 
@@ -9,13 +12,16 @@ interface ProjectEmptyStateProps {
   onConnectStorybook?: () => void
   /** Storybook is already connected, so its optional step shows as done. */
   storybookConnected?: boolean
+  /** Opens Project settings, where the site's domain is added. Omitted for people who can't manage the project. */
+  onOpenSettings?: () => void
 }
 
 /**
  * Shown in the detail pane while a project has no feedback yet. The app is the one
  * required source; Storybook is an optional extra step, not an alternative to it.
+ * Sites not built with React get the Chrome extension, which needs no code.
  */
-export function ProjectEmptyState({ projectId, onConnectStorybook, storybookConnected = false }: ProjectEmptyStateProps) {
+export function ProjectEmptyState({ projectId, onConnectStorybook, storybookConnected = false, onOpenSettings }: ProjectEmptyStateProps) {
   const steps: SetupStep[] = [
     { id: 'project', label: 'Create the project', done: true },
     { id: 'widget', label: 'Install the widget' },
@@ -41,6 +47,27 @@ export function ProjectEmptyState({ projectId, onConnectStorybook, storybookConn
           waitingFor={<>Waiting for the first pin on <InlineCode>{projectId}</InlineCode></>}
           hint="Open your app and click the carrot."
         />
+        <section aria-labelledby="no-react-install" className="flex flex-col gap-3 border-t border-border pt-6">
+          <div className="flex flex-col gap-1">
+            <h3 id="no-react-install" className="text-sm font-semibold text-text-strong">Site not built with React?</h3>
+            <p className="text-sm text-text-body">
+              Use the Chrome extension to pin feedback on any page, with no code to install.{' '}
+              {onOpenSettings
+                ? 'Add your site’s domain to this project so its feedback lands here.'
+                : 'Ask a project manager to add your site’s domain so its feedback lands here.'}
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <a href={CHROME_WEB_STORE_URL} target="_blank" rel="noopener noreferrer" className={buttonVariants({ variant: 'outline', size: 'sm' })}>
+              Add to Chrome <ExternalLink aria-hidden="true" />
+            </a>
+            {onOpenSettings && (
+              <button type="button" onClick={onOpenSettings} className={buttonVariants({ variant: 'ghost', size: 'sm' })}>
+                Add your domain
+              </button>
+            )}
+          </div>
+        </section>
         <p className="text-sm text-text-subtle">
           Need more detail? <a href={landingRoute('/docs/install')} target="_blank" rel="noopener noreferrer" className="font-medium text-text-strong hover:underline">Read the install guide →</a>
         </p>

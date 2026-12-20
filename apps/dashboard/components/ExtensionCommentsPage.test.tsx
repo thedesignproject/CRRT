@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 vi.mock('../api', () => ({ restoreInboxComments: vi.fn(), assignExtensionComment: vi.fn(), bulkAssignExtensionComments: vi.fn(), bulkDeleteExtensionComments: vi.fn(), deleteExtensionComment: vi.fn(), listExtensionComments: vi.fn(), updateExtensionComment: vi.fn(), getProjectGitHubStatus: vi.fn() }))
 import { restoreInboxComments, assignExtensionComment, bulkAssignExtensionComments, bulkDeleteExtensionComments, deleteExtensionComment, getProjectGitHubStatus, listExtensionComments, updateExtensionComment, type ExtensionCommentRecord, type Project } from '../api'
 import { ExtensionCommentsPage } from './ExtensionCommentsPage'
+import { CHROME_WEB_STORE_URL } from '../lib/chrome-extension'
 
 const first: ExtensionCommentRecord = { id: 'c1', projectId: null, pageUrl: 'https://example.com/path?q=1', pageHostname: 'example.com', x: 12.34, y: 56.78, selector: '#target', body: 'First comment', screenshotUrl: 'https://signed/image', authorName: 'u@example.com', createdAt: '2026-01-01T00:00:00Z', updatedAt: '2026-01-01T00:00:00Z' }
 const second: ExtensionCommentRecord = { ...first, id: 'c2', pageHostname: 'two.example', body: 'Second comment', screenshotUrl: null }
@@ -154,13 +155,13 @@ describe('ExtensionCommentsPage', () => {
     await screen.findByText('Your Inbox is empty')
     expect(screen.getByRole('heading', { name: 'Try the CRRT extension' })).toBeInTheDocument()
     expect(screen.getByText('Comments you leave with the CRRT browser extension will appear here.')).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'Coming soon' })).toBeDisabled()
+    expect(screen.getByRole('link', { name: 'Add to Chrome' })).toHaveAttribute('href', CHROME_WEB_STORE_URL)
     expect(screen.queryByText('Select an extension comment')).toBeNull()
     expect(screen.queryByRole('button', { name: 'Next' })).not.toBeInTheDocument(); view.unmount()
     vi.mocked(listExtensionComments).mockRejectedValueOnce('bad')
     render(<ExtensionCommentsPage apiBase="/api" accessToken="token" />)
     await screen.findByText('Could not load Inbox')
-    expect(screen.queryByRole('button', { name: 'Coming soon' })).toBeNull()
+    expect(screen.queryByRole('link', { name: 'Add to Chrome' })).toBeNull()
   })
 
   it('keeps editing available when update or delete fails', async () => {
