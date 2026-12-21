@@ -9,14 +9,6 @@
 
 ## 1. Concept
 
-### Dashboard exception — approved September 2026
-
-The dashboard uses self-hosted Figtree for UI/body, white surfaces, neutral grey navigation,
-and the `--crrt-dashboard-*` palette in tokens.css. New users default to light; saved dark
-preferences remain respected. Orange #c24c12 is the dashboard action color with white text;
-the canonical carrot asset retains its original orange. VT323 is limited to brand accents.
-This exception does not change widget or landing typography, palette, or theme defaults.
-
 CRRT.AI is a visual feedback widget. The brand operates as **pixel-CRT** — a pixel-art carrot rendered on a black ground, paired with a clean geometric sans wordmark.
 
 **Why pixel-art:** CRRT and CRT (cathode-ray tube) share an alphabet. The carrot in pixels is what the carrot looked like on the screens that invented the pixel.
@@ -269,14 +261,12 @@ Each lock the power-up frame deeper into the product. None are required for the 
 5. **Never replace the carrot orange (`#E8853D`) with a different orange** in widget UI. Marketing surfaces may use the broader brand palette.
 6. **Never use box-shadow on the badge trigger** — the asset has transparent corners. Use `filter: drop-shadow(…)`.
 7. **Pulse animation must respect `prefers-reduced-motion: reduce`** and degrade to a static dot.
-8. **Dark theme is the default.** Light theme is opt-in.
-9. **Pixel-art only in the carrot icon.** Wordmark, body, UI — Inter or JetBrains Mono or VT323, never pixel fonts.
+8. **Both themes work everywhere.** Each app's theme code sets the default: the dashboard starts dark, the landing page light.
+9. **Pixel-art only in the carrot icon.** Text never uses pixel fonts. Each app's tokens set its UI fonts (`brain/design/foundations/typography.md` for the dashboard); VT323 is only for CRT moments.
 
 ---
 
 ## 6. Approved exceptions
-
-The dashboard exception is in §1.
 
 ### Integrations glass treatment — approved October 2026
 
