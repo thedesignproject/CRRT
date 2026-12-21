@@ -18,7 +18,7 @@
 // In Git Bash on Windows, prefix the command with MSYS_NO_PATHCONV=1 so / stays a route.
 //   node .storybook/ds-lens/shots.mjs --app http://localhost:5173 --out ds-lens-shots / /invoices /settings
 //   [--app-root apps/web]  (the app's folder from the repo root, in a monorepo whose app isn't where this runs)
-//   [--only apps/web/,packages/ui/]  (the changed files that count, by path prefix; default: the app's folder)
+//   [--only apps/web/ --only packages/ui/src/x.tsx]  (the changed files that count: folders ending in /, or exact paths; default: the app's folder)
 //   [--storage-state signed-in.json]  (a Playwright storage state, for pages behind a login: sign in
 //   once with a short script that ends in `await context.storageState({ path: 'signed-in.json' })`) The panel is collapsed by default so
 // it covers little of the page. summary.json in --out is merged, not replaced, across runs. Each page
@@ -35,7 +35,7 @@ import { mkdirSync, writeFileSync, readFileSync, existsSync } from 'node:fs';
 import { join, relative } from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { changeOf } from './core/changes.mjs';
-import { readChanges, rebase } from './git-changes.mjs';
+import { readChanges, rebase, inScope } from './git-changes.mjs';
 
 const args = process.argv.slice(2);
 const opt = (name, fallback) => { const i = args.indexOf(`--${name}`); return i === -1 ? fallback : args.splice(i, 2)[1]; };
@@ -50,16 +50,18 @@ const storageState = opt('storage-state', undefined);
 const since = opt('since', 'HEAD');
 // The app's root from the repo root (its dev server names its own files from there); default: the folder this runs in.
 const appRoot = opt('app-root', null) ?? (() => { try { return relative(execFileSync('git', ['rev-parse', '--show-toplevel'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim(), process.cwd()).split('\\').join('/'); } catch { return ''; } })();
-// Only the app's UI files go to the page (--only <path prefixes from the repo root>; default: the app's root), read
-// after filtering: the rest of the repo's diff has no business in a browser.
-const only = opt('only', null)?.split(',').filter(Boolean) ?? [appRoot ? `${appRoot}/` : ''];
+// Only the app's UI files go to the page, read after filtering: the rest of the repo's diff has no business in a browser.
+// --only (repeatable): a path from the repo root, or a folder ending in /; default: the app's root.
+const only = [];
+for (let v; (v = opt('only', null)) != null;) only.push(v);
+if (!only.length) only.push(appRoot ? `${appRoot}/` : '');
 const flag = (name) => { const i = args.indexOf(`--${name}`); if (i !== -1) args.splice(i, 1); return i !== -1; };
 const all = flag('all');
 const json = flag('json');
 if (!['collapsed', 'open', 'hidden'].includes(panel)) { console.error('ds-lens: --panel must be collapsed, open or hidden'); process.exit(2); }
 let ids = args.filter((a) => !a.startsWith('--'));
 
-const changes = rebase(readChanges(since, (f) => /\.(tsx|jsx|css)$/.test(f) && only.some((p) => f.startsWith(p))), appRoot);
+const changes = rebase(readChanges(since, (f) => inScope(f, only)), appRoot);
 
 let chromium;
 try { ({ chromium } = createRequire(join(process.cwd(), 'package.json'))('playwright')); }

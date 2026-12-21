@@ -30,7 +30,7 @@ import { createHash } from 'node:crypto';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { changeOf } from './core/changes.mjs';
-import { readChanges } from './git-changes.mjs';
+import { readChanges, UI } from './git-changes.mjs';
 
 const MAX_ROUNDS = 3;
 const here = dirname(fileURLToPath(import.meta.url));
@@ -61,6 +61,14 @@ export function byApp(files, apps) {
   }
   return [...groups];
 }
+// shots.mjs's arguments for one app's lens run, or null when its change has no UI file (.ts alone changes no page
+// the lens can tell apart: with nothing to compare, every problem already there would count as new). The page gets
+// exactly this app's files (byApp's grouping), each its own --only.
+export function shotsArgs(app, files, url, since, routes) {
+  const ui = files.filter((f) => UI.test(f));
+  return ui.length ? ['--json', '--app', url, '--app-root', app.root, ...ui.flatMap((f) => ['--only', f]), '--since', since, ...routes] : null;
+}
+
 // The pages to look at for an app's changed files: { routes, skipped }.
 export function appRoutes(app, files) {
   const routes = new Set(), skipped = new Set();
@@ -105,7 +113,7 @@ async function main() {
     const audited = auditChange(app, files, changes, notes);
     if (audited.length) problems.push(`## ds-audit${many ? ` (${app.name})` : ''} (${audited.length})\n\n${audited.join('\n')}`);
   }
-  for (const [app, files] of apps) problems.push(...(await lensChange(app, files, notes, setup, many)));
+  for (const [app, files] of apps) if (files.some((f) => UI.test(f))) problems.push(...(await lensChange(app, files, notes, setup, many)));
   // The lens can't run on this machine yet (no Chromium): ask the agent once to set it up, then check again.
   if (setup.length && state.setup !== hash) {
     save({ setup: hash });
@@ -234,8 +242,9 @@ const run = (args) => new Promise((ok) => {
   p.on('close', (code) => ok({ code, out, err }));
 });
 
-async function lensChange(app, ui, notes, setup, many) {
+async function lensChange(app, changed, notes, setup, many) {
   if (!existsSync(join(here, 'shots.mjs'))) return [];
+  const ui = changed.filter((f) => UI.test(f));
   // Next.js: the app-router pages the change reaches; otherwise apps.json's routes.
   const { routes, skipped, next } = nextApp ? routesFor(ui.map(fromRoot)) : { ...appRoutes(app, ui), next: false };
   if (skipped.length) notes.push(`Pages with route parameters aren't checked (${skipped.join(', ')}): check them with shots.mjs yourself.`);
@@ -263,7 +272,7 @@ async function lensChange(app, ui, notes, setup, many) {
       ({ url, stop } = own);
       if (!await answers(own)) { notes.push(`The dev server didn't come up within 2 minutes (${own.log}), so the lens check was skipped.`); return []; }
     }
-    const shot = await run(['--json', '--app', url, '--app-root', app.root, '--only', app.files.join(','), '--since', process.env.DS_GATE_SINCE || 'HEAD', ...routes]);
+    const shot = await run(shotsArgs(app, ui, url, process.env.DS_GATE_SINCE || 'HEAD', routes));
     if (shot.code === 2) return setupProblem(shot.err);
     if (shot.err.trim()) notes.push(shot.err.trim().split('\n').join(' '));
     return shot.out.split('\n').filter((l) => l.startsWith('{')).map((l) => JSON.parse(l)).filter((r) => r.toFix > 0 && r.prompt).map((r) => `## Lens${many ? ` (${app.name})` : ''}: ${r.page} (${r.toFix} to fix)\n\n${r.prompt}`);

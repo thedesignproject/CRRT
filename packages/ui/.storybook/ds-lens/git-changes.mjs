@@ -21,6 +21,10 @@ export function readChanges(since = 'HEAD', keep = () => true) {
   } catch { return null; }
 }
 
+// The page's files (the lens reads UI), limited to `only`: exact paths, or prefixes ending in /.
+export const UI = /\.(tsx|jsx|css)$/;
+export const inScope = (f, only) => UI.test(f) && only.some((p) => (p.endsWith('/') || p === '' ? f.startsWith(p) : f === p));
+
 // The same changes with paths under `dir` (an app's root, from the repo root) made relative to it, the way that
 // app's dev server names its own files; other paths stay from the repo root, which the server's absolute paths end with.
 export function rebase(changes, dir) {

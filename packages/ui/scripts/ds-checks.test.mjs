@@ -5,8 +5,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { auditSource } from './ds-audit.mjs';
-import { appRoutes, byApp, loadApps } from '../.storybook/ds-lens/gate.mjs';
-import { readChanges, rebase } from '../.storybook/ds-lens/git-changes.mjs';
+import { appRoutes, byApp, loadApps, shotsArgs } from '../.storybook/ds-lens/gate.mjs';
+import { inScope, readChanges, rebase } from '../.storybook/ds-lens/git-changes.mjs';
 
 describe('ds-audit --forbid-import', () => {
   const imports = (src, file, forbid) => auditSource(src, file, new Set(), { forbid, root: '/repo' }).restrictedImports.map((f) => [f.line, f.value]);
@@ -36,6 +36,19 @@ describe('ds-gate apps', () => {
       ['dashboard', ['apps/dashboard/App.tsx', 'packages/ui/src/crrt/pin.tsx']],
       ['landing', ['packages/ui/landing/badge.stories.tsx', 'src/design-system/styles.css']],
     ]);
+  });
+
+  it('gives each app\'s lens only its own UI files, and no lens run for a .ts-only change', () => {
+    const changed = ['apps/dashboard/App.tsx', 'apps/dashboard/lib/api.ts', 'packages/ui/landing/button.stories.tsx', 'apps/landing/lib/re.ts'];
+    const groups = new Map(byApp(changed, apps).map(([app, files]) => [app.name, files]));
+    const only = (args) => args.flatMap((a, i) => (args[i - 1] === '--only' ? [a] : []));
+    expect(only(shotsArgs(dashboard, groups.get('dashboard'), 'http://localhost:1', 'HEAD', ['/']))).toEqual(['apps/dashboard/App.tsx']);
+    expect(only(shotsArgs(landing, groups.get('landing'), 'http://localhost:2', 'HEAD', ['/']))).toEqual(['packages/ui/landing/button.stories.tsx']);
+    expect(shotsArgs(landing, ['apps/landing/lib/re.ts'], 'http://localhost:2', 'HEAD', ['/'])).toBeNull();
+    // shots.mjs's filter: exact paths stay exact (the dashboard run never reads the landing story under packages/ui/).
+    expect(['apps/dashboard/App.tsx', 'packages/ui/landing/button.stories.tsx', 'apps/dashboard/lib/api.ts'].filter((f) => inScope(f, ['apps/dashboard/App.tsx']))).toEqual(['apps/dashboard/App.tsx']);
+    expect(inScope('packages/ui/landing/button.stories.tsx', ['packages/ui/'])).toBe(true);
+    expect(inScope('apps/dashboard/App.tsx.bak', ['apps/dashboard/App.tsx'])).toBe(false);
   });
 
   it('maps landing files to their pages, skipping pages that need data', () => {

@@ -6,7 +6,8 @@
 import { landingConfig } from '../../../apps/landing/vite.config.ts';
 
 const NO_API = '/__ds-mock-api';
-const CSP = "default-src 'self' data: blob:; script-src 'self' 'unsafe-inline' 'unsafe-eval'; style-src 'self' 'unsafe-inline'; connect-src 'self' ws:";
+// WebSockets (Vite's HMR) only back to this server: its loopback host and port, as the page asked for it.
+const csp = (host) => `default-src 'self' data: blob:; script-src 'self' 'unsafe-inline' 'unsafe-eval'; style-src 'self' 'unsafe-inline'; connect-src 'self'${/^(127\.0\.0\.1|localhost):\d+$/.test(host || '') ? ` ws://${host}` : ''}`;
 
 export default () => {
   const config = landingConfig({});
@@ -18,7 +19,7 @@ export default () => {
     plugins: [...config.plugins, {
       name: 'ds-mock-no-api',
       configureServer(server) {
-        server.middlewares.use((_req, res, next) => { res.setHeader('content-security-policy', CSP); next(); });
+        server.middlewares.use((req, res, next) => { res.setHeader('content-security-policy', csp(req.headers.host)); next(); });
         server.middlewares.use(NO_API, (_req, res) => {
           res.statusCode = 503;
           res.setHeader('content-type', 'application/json');
