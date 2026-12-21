@@ -1,5 +1,6 @@
-/** The self-contained widget build that jsDelivr serves straight from npm (widget 0.3.30+). */
-export const WIDGET_SCRIPT_URL = 'https://cdn.jsdelivr.net/npm/@thedesignproject/crrt/dist/crrt.js'
+/** The self-contained widget build that jsDelivr serves straight from npm (widget 0.3.30+).
+ * Pinned to major 0 so sites get fixes but never a breaking release without changing the tag. */
+export const WIDGET_SCRIPT_URL = 'https://cdn.jsdelivr.net/npm/@thedesignproject/crrt@0/dist/crrt.js'
 
 /** One tag that installs the widget on any site, with or without React. */
 export function scriptTag(projectId: string) {

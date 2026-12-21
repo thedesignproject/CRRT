@@ -55,7 +55,7 @@ export function Providers({ children }: { children: React.ReactNode }) {
 
 const scriptSnippet = `<!-- In the <head> of your shared layout, so it loads on every page -->
 <script
-  src="https://cdn.jsdelivr.net/npm/@thedesignproject/crrt/dist/crrt.js"
+  src="https://cdn.jsdelivr.net/npm/@thedesignproject/crrt@0/dist/crrt.js"
   data-project="proj_your_app_name"
   defer
 ></script>`
@@ -67,7 +67,7 @@ const astroSnippet = `---
   <head>
     <!-- data-astro-rerun remounts it after View Transitions navigations -->
     <script
-      src="https://cdn.jsdelivr.net/npm/@thedesignproject/crrt/dist/crrt.js"
+      src="https://cdn.jsdelivr.net/npm/@thedesignproject/crrt@0/dist/crrt.js"
       data-project="proj_your_app_name"
       data-astro-rerun
       defer
@@ -145,14 +145,17 @@ export function InstallPage({ pathname, onNavigate }: InstallPageProps) {
         <H3>Set the project at runtime</H3>
         <P>
           Leave out <InlineCode>data-project</InlineCode> and call <InlineCode>window.CRRT.mount()</InlineCode>{' '}
-          once the script has loaded.
+          once the script has loaded. The console then notes that the tag has no{' '}
+          <InlineCode>data-project</InlineCode>; you can ignore that.
         </P>
         <CodeBlock language="js" code={runtimeSnippet} />
 
         <Callout tone="info">
           A strict Content-Security-Policy needs to allow <InlineCode>cdn.jsdelivr.net</InlineCode> in{' '}
-          <InlineCode>script-src</InlineCode> and your <Strong>apiBase</Strong> origin in{' '}
-          <InlineCode>connect-src</InlineCode>. Can't change the site's code at all? Use the{' '}
+          <InlineCode>script-src</InlineCode>, your <Strong>apiBase</Strong> origin in{' '}
+          <InlineCode>connect-src</InlineCode>, <InlineCode>'unsafe-inline'</InlineCode> in{' '}
+          <InlineCode>style-src</InlineCode> for the widget's fonts, and <InlineCode>data:</InlineCode> in{' '}
+          <InlineCode>font-src</InlineCode>. Can't change the site's code at all? Use the{' '}
           <Strong>CRRT Chrome extension</Strong> to leave feedback on any page.
         </Callout>
       </Section>
@@ -176,6 +179,11 @@ export function InstallPage({ pathname, onNavigate }: InstallPageProps) {
               name: 'theme',
               type: "'light' | 'dark' | 'system'",
               description: <>Widget appearance. Defaults to <InlineCode>dark</InlineCode>; <InlineCode>system</InlineCode> follows the browser preference.</>,
+            },
+            {
+              name: 'disabled',
+              type: 'boolean',
+              description: <>Renders nothing and registers no listeners. On the script tag, <InlineCode>data-disabled</InlineCode> turns the widget off unless its value is <InlineCode>false</InlineCode>.</>,
             },
           ]}
         />

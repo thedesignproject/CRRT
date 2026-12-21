@@ -3,8 +3,8 @@ import { WIDGET_SCRIPT_URL, scriptTag, setupPrompt } from './setup-prompt'
 
 describe('setup prompt', () => {
   it('builds one script tag from the CDN build with the project ID', () => {
-    expect(WIDGET_SCRIPT_URL).toBe('https://cdn.jsdelivr.net/npm/@thedesignproject/crrt/dist/crrt.js')
-    expect(scriptTag('proj_astro')).toBe('<script src="https://cdn.jsdelivr.net/npm/@thedesignproject/crrt/dist/crrt.js" data-project="proj_astro" defer></script>')
+    expect(WIDGET_SCRIPT_URL).toBe('https://cdn.jsdelivr.net/npm/@thedesignproject/crrt@0/dist/crrt.js')
+    expect(scriptTag('proj_astro')).toBe('<script src="https://cdn.jsdelivr.net/npm/@thedesignproject/crrt@0/dist/crrt.js" data-project="proj_astro" defer></script>')
   })
 
   it('tells the agent how to install on React and on every other site', () => {
