@@ -1,0 +1,143 @@
+{
+  "$schema": "https://tdpxl.designproject.io/schema/usage.json",
+  "schemaVersion": 2,
+  "component": "tabs",
+  "purpose": "Switch between peer panels of related content in the same place, showing one panel at a time without leaving the page.",
+  "whenToUse": [
+    "Two to about seven sibling views of the same object (Overview, Activity, Settings) that people compare or visit in any order.",
+    "Reducing a long page when users rarely need all sections at once and each section stands on its own.",
+    "A settings area with a side list: set orientation=\"vertical\" so the list stacks and Arrow Up/Down move between tabs.",
+    "Panels that are expensive to render or fetch: set activationMode=\"manual\" so arrow keys only move focus and Enter or Space selects."
+  ],
+  "whenNotToUse": [
+    "Sequential steps that must be completed in order; use a stepper or a multi-step form with explicit Next/Back actions.",
+    "Navigating between pages or routes with their own URL; use links in navigation (a navigation menu, a sidebar or plain links).",
+    "A mutually exclusive form value; a radio group or toggle group submits and validates with the form.",
+    "Content users need to read side by side or scan together; hiding it in tabs forces memory and extra clicks."
+  ],
+  "alternatives": [
+    {
+      "component": "toggle-group",
+      "reason": "Switch a display mode of one view (list or grid) rather than swapping whole panels."
+    },
+    {
+      "component": "radio-group",
+      "reason": "A mutually exclusive choice that is part of a form."
+    },
+    {
+      "component": "accordion",
+      "reason": "Stacked sections that can open together and work better on narrow screens."
+    },
+    {
+      "component": "navigation-menu",
+      "reason": "Navigation between pages with real links."
+    }
+  ],
+  "antiPatterns": [
+    "Using tabs as a router: tabs do not change the URL by themselves. If a tab must be linkable, sync value with the URL yourself or use links.",
+    "Assuming switching tabs saves form data; unmounted panels lose uncontrolled input state unless you keep it.",
+    "A TabsTrigger without a matching TabsContent value, or panels whose content depends on another tab being visited first.",
+    "Disabled tabs with no explanation of why or how to make them available.",
+    "Nesting tabs inside tabs; two levels of hidden content make the structure hard to follow.",
+    "Icon-only tabs without a text label or aria-label."
+  ],
+  "anatomy": [
+    {
+      "part": "Tabs",
+      "role": "Root. Owns the selected value (value/onValueChange or defaultValue), orientation, dir and activationMode."
+    },
+    {
+      "part": "TabsList",
+      "role": "The tablist. variant is segmented (contained, default), underline (2px indicator on a bottom border), pill (filled active tab without a container) or bordered (joined outlined segments); triggers inherit it. Give it aria-label when the surrounding heading does not already name the set."
+    },
+    {
+      "part": "TabsTrigger",
+      "role": "One tab (role tab) with a value. Supports disabled; decorative icons sit before the label."
+    },
+    {
+      "part": "TabsContent",
+      "role": "The panel (role tabpanel) for the matching value, labelled by its tab. Focusable so keyboard users can reach panels without focusable content; keeps a visible focus outline."
+    }
+  ],
+  "interaction": [
+    "Follows the WAI-ARIA APG tabs pattern through Radix: only the selected tab is in the Tab order, so one Tab press enters the list and the next moves into the panel.",
+    "Arrow Left/Right (or Up/Down with orientation=\"vertical\") move between tabs and wrap; Home and End jump to the first and last tab. Horizontal arrows flip with dir=\"rtl\".",
+    "Automatic activation (default) selects a tab as soon as it receives focus; activationMode=\"manual\" requires Enter or Space, which avoids loading panels while users arrow past them.",
+    "Disabled tabs are skipped by arrow keys and cannot be selected by pointer.",
+    "Controlled value lets a parent select a tab (for example from a link or the URL); onValueChange reports user changes.",
+    "Inactive panels are unmounted by default; keep form state outside the panel or lift it to the parent when switching must not lose input."
+  ],
+  "responsive": [
+    "At 320px CSS width, many or long tabs must not cause page-level horizontal scroll (WCAG 1.4.10): let the TabsList scroll horizontally inside its container, shorten labels, or switch to a select or accordion on narrow screens.",
+    "Keyboard focus moved by arrow keys scrolls a scrollable list so the focused tab is visible; check it is not hidden behind fades or sticky elements (WCAG 2.4.11).",
+    "Vertical tabs need horizontal room; below a breakpoint, stack the list above the panel or use horizontal tabs instead.",
+    "Keep each tab at least 24x24 CSS pixels (WCAG 2.5.8), and larger on touch-first layouts."
+  ],
+  "content": [
+    "Label tabs with one or two words that name the panel's content ('Activity', 'Members'), in sentence case.",
+    "Keep labels parallel in grammar and similar in length; do not use verbs, since selecting a tab is not an action.",
+    "Order tabs by frequency of use, with the most common first and selected by default.",
+    "Counts can follow a label ('Inbox 3') but must be part of the tab's text so they are announced.",
+    "Give the set a name with aria-label on TabsList when no visible heading introduces it."
+  ],
+  "customization": {
+    "safe": [
+      "Track, indicator and active-tab treatment: a filled pill, an underline or a border all work as long as the selected tab is distinguishable without color alone.",
+      "Font, size, spacing, radius and gap between tabs.",
+      "Icons in triggers and the transition duration between states.",
+      "Panel padding and layout around the list.",
+      "The list variant per context: underline for page sections, segmented or bordered for compact view switches, pill for secondary navigation."
+    ],
+    "verify": [
+      {
+        "change": "Selected, rest or disabled tab colors",
+        "check": "tdpxl check contrast (tab text 4.5:1; selected indicator 3:1 against adjacent colors, WCAG 1.4.11)"
+      },
+      {
+        "change": "Selected-state styling",
+        "check": "Selected tab identifiable without color alone (shape, weight or indicator), in both themes"
+      },
+      {
+        "change": "Focus outline on tabs or panels",
+        "check": "Keyboard focus visible on tabs and on focusable panels (WCAG 2.4.7)"
+      },
+      {
+        "change": "Number of tabs, label length or list layout",
+        "check": "Reflow at 320px without page-level horizontal scroll; focused tab scrolled into view"
+      },
+      {
+        "change": "Trigger padding",
+        "check": "Target size: at least 24x24 CSS pixels per tab (WCAG 2.5.8)"
+      },
+      {
+        "change": "Transitions",
+        "check": "Reduced motion respected for state transitions"
+      },
+      {
+        "change": "Pill or bordered active state",
+        "check": "tdpxl check contrast (active fill or indicator 3:1 against the inactive state, or a non-color cue such as weight or underline)"
+      },
+      {
+        "change": "Underline indicator thickness or color",
+        "check": "Manual: the indicator stays visible in forced colors and at 200% zoom"
+      }
+    ]
+  },
+  "ruleRefs": {
+    "component": [
+      "collection-keyboard",
+      "real-api"
+    ],
+    "visual": [
+      "theme-parity",
+      "reflow",
+      "content-stress",
+      "text-contrast",
+      "non-text-contrast",
+      "state-meaning",
+      "keyboard-focus",
+      "target-size",
+      "reduced-motion"
+    ]
+  }
+}

@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest'
 
 describe('selector motion design tokens', () => {
   const tokens = readFileSync('branding/crrt/tokens.css', 'utf8')
-  const docs = readFileSync('branding/CRRT-DESIGN-SYSTEM.md', 'utf8')
+  const docs = readFileSync('branding/BRAND.md', 'utf8')
 
   it.each([
     ['--crrt-selector-motion-duration', '250ms'],

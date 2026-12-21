@@ -19,6 +19,8 @@ const style = document.createElement('style')
 style.textContent = tokensRaw
 document.head.prepend(style)
 applyDashboardTheme(getDashboardTheme())
+// Design system lens (Alt+Shift+L): development only, production builds drop it.
+if (import.meta.env.DEV) import('../../packages/ui/.storybook/ds-lens/app.js').then((m) => m.enableDsLens({ storybookUrl: 'http://localhost:6007' }))
 
 ReactDOM.createRoot(document.getElementById('root')!).render(
   <React.StrictMode>

@@ -3,7 +3,11 @@ import { cn } from "../lib/utils";
 
 type EmptyStateProps = { icon?: ReactNode; title: string; children?: ReactNode; action?: ReactNode; className?: string };
 
-/** Empty states explain *why* it's empty and offer the next move, never just "Nothing here". */
+/**
+ * Empty states explain *why* it's empty and offer the next move, never just "Nothing here".
+ *
+ * @summary Empty list or page that says why and offers the next move.
+ */
 export function EmptyState({ icon, title, children, action, className }: EmptyStateProps) {
   return (
     <div className={cn("flex flex-col items-center gap-2 px-6 py-16 text-center", className)}>

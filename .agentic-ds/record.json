@@ -1,0 +1,428 @@
+{
+  "components": {
+    "setup-base-library": {
+      "files": {
+        "AGENTS.md": {
+          "commit": "8dbf8e90e730b9ec2948e2376173af6d6bc29d2d",
+          "scope": "shared",
+          "version": "0.2.1"
+        },
+        "CLAUDE.md": {
+          "commit": "8dbf8e90e730b9ec2948e2376173af6d6bc29d2d",
+          "scope": "shared",
+          "version": "0.2.1"
+        },
+        "packages/ui/package.json": {
+          "commit": "8dbf8e90e730b9ec2948e2376173af6d6bc29d2d",
+          "scope": "shared",
+          "version": "0.2.1"
+        }
+      },
+      "installed": "0.2.1",
+      "options": {
+        "framework": "vite",
+        "library": "tdpxl",
+        "storybook": "yes"
+      },
+      "recorded": {
+        "commit": "8dbf8e90e730b9ec2948e2376173af6d6bc29d2d",
+        "version": "0.2.1"
+      }
+    },
+    "setup-create-pr": {
+      "files": {
+        ".agents/skills/create-pr/SKILL.md": {
+          "base": "6e5366d1df80fb0aa3c5be02ff4857372a2781522435dd3c3fefe5f9f2919b85",
+          "commit": "8dbf8e90e730b9ec2948e2376173af6d6bc29d2d",
+          "dirty": true,
+          "fallback": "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",
+          "scope": "rendered",
+          "version": "0.2.1"
+        },
+        ".agents/skills/create-pr/agents/openai.yaml": {
+          "base": "df6b6b35ae8231333e26740705bc39d82f93afd63623ccec148b905ddb6cc6bc",
+          "commit": "8dbf8e90e730b9ec2948e2376173af6d6bc29d2d",
+          "dirty": true,
+          "origin": "setup-create-pr/templates/create-pr/agents/openai.yaml",
+          "scope": "rendered",
+          "version": "0.2.1"
+        },
+        ".agents/skills/create-pr/capture.md": {
+          "base": "7f895a0c1540d26457823d408e303931fa20cb72b6f5d57d2b94326cbae118ee",
+          "commit": "8dbf8e90e730b9ec2948e2376173af6d6bc29d2d",
+          "dirty": true,
+          "origin": "setup-create-pr/templates/create-pr/capture.md",
+          "scope": "rendered",
+          "version": "0.2.1"
+        },
+        ".agents/skills/create-pr/review/browser.mjs": {
+          "base": "07d9e481c77029536872a3d127977cf485c1261a27469ed1629dc52d627281d1",
+          "commit": "8dbf8e90e730b9ec2948e2376173af6d6bc29d2d",
+          "dirty": true,
+          "origin": "setup-create-pr/templates/create-pr/review/browser.mjs",
+          "scope": "rendered",
+          "version": "0.2.1"
+        },
+        ".agents/skills/create-pr/review/capture.mjs": {
+          "base": "7d02dd785dad178a769932de3fe5b1fdaa56f3f8cebfbd8e523ee1f4fe2dcf4e",
+          "commit": "8dbf8e90e730b9ec2948e2376173af6d6bc29d2d",
+          "dirty": true,
+          "origin": "setup-create-pr/templates/create-pr/review/capture.mjs",
+          "scope": "rendered",
+          "version": "0.2.1"
+        },
+        ".agents/skills/create-pr/review/check.mjs": {
+          "base": "3423a54b65c0cfdeb02fd0cb679092c720f76e4468bb785509f721d4cc557588",
+          "commit": "8dbf8e90e730b9ec2948e2376173af6d6bc29d2d",
+          "dirty": true,
+          "origin": "setup-create-pr/templates/create-pr/review/check.mjs",
+          "scope": "rendered",
+          "version": "0.2.1"
+        },
+        ".agents/skills/create-pr/review/plan.mjs": {
+          "base": "6d0591cebb9329adc0f397d4bd939d89889b7eeb1b1249b15f27b7c4186ed436",
+          "commit": "8dbf8e90e730b9ec2948e2376173af6d6bc29d2d",
+          "dirty": true,
+          "origin": "setup-create-pr/templates/create-pr/review/plan.mjs",
+          "scope": "rendered",
+          "version": "0.2.1"
+        },
+        ".agents/skills/create-pr/review/pointer.mjs": {
+          "base": "7eaa653280b9d291fdb6aabcf9c8829ba2d3ac1f58704c960e0effa507eea40f",
+          "commit": "8dbf8e90e730b9ec2948e2376173af6d6bc29d2d",
+          "dirty": true,
+          "origin": "setup-create-pr/templates/create-pr/review/pointer.mjs",
+          "scope": "rendered",
+          "version": "0.2.1"
+        },
+        ".agents/skills/create-pr/review/proof.mjs": {
+          "base": "b73621b10dbbe3a337d3c68850bd4dfa3a4a3af0a6f63f25064c8a98007339c6",
+          "commit": "8dbf8e90e730b9ec2948e2376173af6d6bc29d2d",
+          "dirty": true,
+          "origin": "setup-create-pr/templates/create-pr/review/proof.mjs",
+          "scope": "rendered",
+          "version": "0.2.1"
+        },
+        ".agents/skills/create-pr/review/ready.mjs": {
+          "base": "b3bdb3b1f5c728ee0ae356e218a75bf71e87459c212e6ac7abe20cd09beef053",
+          "commit": "8dbf8e90e730b9ec2948e2376173af6d6bc29d2d",
+          "dirty": true,
+          "origin": "setup-create-pr/templates/create-pr/review/ready.mjs",
+          "scope": "rendered",
+          "version": "0.2.1"
+        },
+        ".claude/skills/create-pr/SKILL.md": {
+          "base": "62e95d4e0b2340362879140986aad50e1918fdda92313be650634abd1645ef70",
+          "commit": "8dbf8e90e730b9ec2948e2376173af6d6bc29d2d",
+          "dirty": true,
+          "fallback": "H4sIAAAAAAAAEz1QwU7DMAy99yt8BGlt77siDRA7IDgiDl7jttG8pNjOCn+PG02Tosh6fvZ7fm3bNgkvtIdBCI3aRZpAOkhcLOa0h6cKQxYoS9gqhOdoL+UEQXA0WAozCP0UUoOYYGH0nzFNBSeCdaYENhMUJQHUs4JlyIujCO8fO583GGOKOlOANcvZdWB0OaFrpHUHtRyFdK4THRwccWKIaQLknGh3s7LJGP0acB6Q+c+pdXElJqAQbduGSVeSCkK17XdCoqv7M4nTRKLu6sRxwK3VNa1n1Bwyc16rhs4obvbrnpjfrSZl2Oj6/dB1/e15Asm013Nk1v7O7z/fXo/H7hIet8RGT7Br/gGjBeT8iQEAAA==",
+          "scope": "rendered",
+          "version": "0.2.1"
+        },
+        ".github/workflows/ui-evidence.yml": {
+          "base": "dc2c917c89f340d7ff0b5f7e0cf4353659f5226085ba8fa15f6602eb33989962",
+          "commit": "8dbf8e90e730b9ec2948e2376173af6d6bc29d2d",
+          "dirty": true,
+          "origin": "setup-create-pr/templates/create-pr/ui-evidence.yml",
+          "scope": "rendered",
+          "version": "0.2.1"
+        },
+        ".gitignore": {
+          "commit": "8dbf8e90e730b9ec2948e2376173af6d6bc29d2d",
+          "dirty": true,
+          "scope": "shared",
+          "version": "0.2.1"
+        },
+        "AGENTS.md": {
+          "commit": "8dbf8e90e730b9ec2948e2376173af6d6bc29d2d",
+          "dirty": true,
+          "scope": "shared",
+          "version": "0.2.1"
+        },
+        "CLAUDE.md": {
+          "commit": "8dbf8e90e730b9ec2948e2376173af6d6bc29d2d",
+          "dirty": true,
+          "scope": "shared",
+          "version": "0.2.1"
+        }
+      },
+      "installed": "0.2.1",
+      "options": {
+        "filesOnly": "false",
+        "mode": "visuals",
+        "packageManager": "bun",
+        "repoFormat": "false",
+        "skill": "create-pr"
+      },
+      "recorded": {
+        "commit": "8dbf8e90e730b9ec2948e2376173af6d6bc29d2d",
+        "dirty": true,
+        "version": "0.2.1"
+      }
+    },
+    "setup-storybook-mcp": {
+      "files": {
+        ".claude/settings.json": {
+          "commit": "8dbf8e90e730b9ec2948e2376173af6d6bc29d2d",
+          "scope": "shared",
+          "version": "0.2.1"
+        },
+        ".claude/skills/create-component/SKILL.md": {
+          "base": "e7dd2982fed63b78c31e85aebbbbc0dc92ab67279ebaa72e9510c3703f48b5a1",
+          "commit": "8dbf8e90e730b9ec2948e2376173af6d6bc29d2d",
+          "scope": "adapted",
+          "source": "setup-storybook-mcp/templates/create-component/SKILL.md",
+          "version": "0.2.1"
+        },
+        ".codex/hooks.json": {
+          "commit": "8dbf8e90e730b9ec2948e2376173af6d6bc29d2d",
+          "scope": "shared",
+          "version": "0.2.1"
+        },
+        ".mcp.json": {
+          "commit": "8dbf8e90e730b9ec2948e2376173af6d6bc29d2d",
+          "scope": "shared",
+          "version": "0.2.1"
+        },
+        "AGENTS.md": {
+          "commit": "8dbf8e90e730b9ec2948e2376173af6d6bc29d2d",
+          "scope": "shared",
+          "version": "0.2.1"
+        },
+        "CLAUDE.md": {
+          "commit": "8dbf8e90e730b9ec2948e2376173af6d6bc29d2d",
+          "scope": "shared",
+          "version": "0.2.1"
+        },
+        "apps/dashboard/main.tsx": {
+          "commit": "8dbf8e90e730b9ec2948e2376173af6d6bc29d2d",
+          "scope": "shared",
+          "version": "0.2.1"
+        },
+        "apps/landing/main.tsx": {
+          "commit": "8dbf8e90e730b9ec2948e2376173af6d6bc29d2d",
+          "dirty": true,
+          "scope": "shared",
+          "version": "0.2.1"
+        },
+        "packages/ui/.storybook-landing/main.ts": {
+          "commit": "8dbf8e90e730b9ec2948e2376173af6d6bc29d2d",
+          "dirty": true,
+          "scope": "shared",
+          "version": "0.2.1"
+        },
+        "packages/ui/.storybook-landing/preview.tsx": {
+          "commit": "8dbf8e90e730b9ec2948e2376173af6d6bc29d2d",
+          "dirty": true,
+          "scope": "shared",
+          "version": "0.2.1"
+        },
+        "packages/ui/.storybook/agent-manifest.d.mts": {
+          "base": "5bb244807fd5b553f82da7c6a6d9ab2247148a20bd045878e17874a037d437a9",
+          "commit": "8dbf8e90e730b9ec2948e2376173af6d6bc29d2d",
+          "scope": "copy",
+          "source": "setup-storybook-mcp/scripts/agent-manifest.d.mts",
+          "version": "0.2.1"
+        },
+        "packages/ui/.storybook/agent-manifest.mjs": {
+          "base": "ad4f79ddf23eb4de3b0b1ad293d83fd3265877e9d5a2653e0673596f365a8f82",
+          "commit": "8dbf8e90e730b9ec2948e2376173af6d6bc29d2d",
+          "scope": "copy",
+          "source": "setup-storybook-mcp/scripts/agent-manifest.mjs",
+          "version": "0.2.1"
+        },
+        "packages/ui/.storybook/ds-lens/app.d.ts": {
+          "base": "95a899d3820fd4b90b80f775ce1c7b201d99bb92091c35f2724caefaf4038bc0",
+          "commit": "8dbf8e90e730b9ec2948e2376173af6d6bc29d2d",
+          "scope": "copy",
+          "source": "setup-storybook-mcp/scripts/ds-lens/app.d.ts",
+          "version": "0.2.1"
+        },
+        "packages/ui/.storybook/ds-lens/app.js": {
+          "base": "377f2b99cc3f279b70cf3be702f7c24eede7611d7dc24bb737ed10dcef6e92b3",
+          "commit": "8dbf8e90e730b9ec2948e2376173af6d6bc29d2d",
+          "scope": "copy",
+          "source": "setup-storybook-mcp/scripts/ds-lens/app.js",
+          "version": "0.2.1"
+        },
+        "packages/ui/.storybook/ds-lens/apps.json": {
+          "commit": "8dbf8e90e730b9ec2948e2376173af6d6bc29d2d",
+          "dirty": true,
+          "scope": "scaffold",
+          "version": "0.2.1"
+        },
+        "packages/ui/.storybook/ds-lens/components.mjs": {
+          "base": "da25f426885df7a1905b09a05437559749f723941d4ae169c0c80dbe22b3ca35",
+          "commit": "8dbf8e90e730b9ec2948e2376173af6d6bc29d2d",
+          "scope": "copy",
+          "source": "setup-storybook-mcp/scripts/ds-lens/components.mjs",
+          "version": "0.2.1"
+        },
+        "packages/ui/.storybook/ds-lens/core/changes.mjs": {
+          "base": "b1bcb11d4083f439db9038506f0e9b45c9f494a4faebea102f80c3c76a3f3357",
+          "commit": "8dbf8e90e730b9ec2948e2376173af6d6bc29d2d",
+          "scope": "copy",
+          "source": "setup-storybook-mcp/scripts/ds-lens/core/changes.mjs",
+          "version": "0.2.1"
+        },
+        "packages/ui/.storybook/ds-lens/core/colours.mjs": {
+          "base": "448dd6810a7fb1bd6f5e4f0c51871564806e64388d458880b5f84f2845f77818",
+          "commit": "8dbf8e90e730b9ec2948e2376173af6d6bc29d2d",
+          "scope": "copy",
+          "source": "setup-storybook-mcp/scripts/ds-lens/core/colours.mjs",
+          "version": "0.2.1"
+        },
+        "packages/ui/.storybook/ds-lens/core/lines.mjs": {
+          "base": "31ab737db0363cf370316d5c0f001ae68f9013678e8326fdaa735c9287a66575",
+          "commit": "8dbf8e90e730b9ec2948e2376173af6d6bc29d2d",
+          "scope": "copy",
+          "source": "setup-storybook-mcp/scripts/ds-lens/core/lines.mjs",
+          "version": "0.2.1"
+        },
+        "packages/ui/.storybook/ds-lens/core/manifest.mjs": {
+          "base": "dcc9d4ab25c138f76855134dedf5768da55a35b67d05ab0b480b71bb13317506",
+          "commit": "8dbf8e90e730b9ec2948e2376173af6d6bc29d2d",
+          "scope": "copy",
+          "source": "setup-storybook-mcp/scripts/ds-lens/core/manifest.mjs",
+          "version": "0.2.1"
+        },
+        "packages/ui/.storybook/ds-lens/core/panel-style.mjs": {
+          "base": "975092662a2bbc49002ee93762939737d45ba1ef462c5bc21797a4a33b0ff671",
+          "commit": "8dbf8e90e730b9ec2948e2376173af6d6bc29d2d",
+          "scope": "copy",
+          "source": "setup-storybook-mcp/scripts/ds-lens/core/panel-style.mjs",
+          "version": "0.2.1"
+        },
+        "packages/ui/.storybook/ds-lens/core/panel.mjs": {
+          "base": "09276e2f80091ea8dd527aded0f586117c038d40361d992fb413ba8ff5edd7aa",
+          "commit": "8dbf8e90e730b9ec2948e2376173af6d6bc29d2d",
+          "scope": "copy",
+          "source": "setup-storybook-mcp/scripts/ds-lens/core/panel.mjs",
+          "version": "0.2.1"
+        },
+        "packages/ui/.storybook/ds-lens/core/prompt.mjs": {
+          "base": "e08e273d5e092fa0d9d814393f05e47ea8d899e76b3304476bc4cc2d62e3e786",
+          "commit": "8dbf8e90e730b9ec2948e2376173af6d6bc29d2d",
+          "scope": "copy",
+          "source": "setup-storybook-mcp/scripts/ds-lens/core/prompt.mjs",
+          "version": "0.2.1"
+        },
+        "packages/ui/.storybook/ds-lens/core/rules.mjs": {
+          "base": "f7a1842e7933b5122489a17613801f3f5e3028cb322d8f0f4972591368ec3cf0",
+          "commit": "8dbf8e90e730b9ec2948e2376173af6d6bc29d2d",
+          "scope": "copy",
+          "source": "setup-storybook-mcp/scripts/ds-lens/core/rules.mjs",
+          "version": "0.2.1"
+        },
+        "packages/ui/.storybook/ds-lens/core/scan.mjs": {
+          "base": "b43638e62c418bbc8c6e537a41ee72c15caa374baa8035ed9ddb623afb9e66b0",
+          "commit": "8dbf8e90e730b9ec2948e2376173af6d6bc29d2d",
+          "scope": "copy",
+          "source": "setup-storybook-mcp/scripts/ds-lens/core/scan.mjs",
+          "version": "0.2.1"
+        },
+        "packages/ui/.storybook/ds-lens/core/source.mjs": {
+          "base": "65be3804acf131efee10c21ad75e73d333a46711eb8edbed2ba4510137fb7a27",
+          "commit": "8dbf8e90e730b9ec2948e2376173af6d6bc29d2d",
+          "scope": "copy",
+          "source": "setup-storybook-mcp/scripts/ds-lens/core/source.mjs",
+          "version": "0.2.1"
+        },
+        "packages/ui/.storybook/ds-lens/ds-lens.js": {
+          "base": "1d1dc53a00e6579c24cfe14be42d698b0fd6a1ca1e5f87f1143eb8bc3985b6da",
+          "commit": "8dbf8e90e730b9ec2948e2376173af6d6bc29d2d",
+          "scope": "copy",
+          "source": "setup-storybook-mcp/scripts/ds-lens/ds-lens.js",
+          "version": "0.2.1"
+        },
+        "packages/ui/.storybook/ds-lens/gate.mjs": {
+          "base": "7b2953654bfc0f689b15728f8db3a0272d8bc30f280b39e4a104b8f076b9d175",
+          "commit": "8dbf8e90e730b9ec2948e2376173af6d6bc29d2d",
+          "scope": "copy",
+          "source": "setup-storybook-mcp/scripts/ds-lens/gate.mjs",
+          "version": "0.2.1"
+        },
+        "packages/ui/.storybook/ds-lens/git-changes.mjs": {
+          "base": "9432b6d52e1b103dff04e39899d9377231f26912de3723d84da465edc3b5d876",
+          "commit": "8dbf8e90e730b9ec2948e2376173af6d6bc29d2d",
+          "scope": "copy",
+          "source": "setup-storybook-mcp/scripts/ds-lens/git-changes.mjs",
+          "version": "0.2.1"
+        },
+        "packages/ui/.storybook/ds-lens/shots.mjs": {
+          "base": "1ba5f43d15e2648a598c84c2f481cad1894516ec4c18827c3288f8522498b831",
+          "commit": "8dbf8e90e730b9ec2948e2376173af6d6bc29d2d",
+          "scope": "copy",
+          "source": "setup-storybook-mcp/scripts/ds-lens/shots.mjs",
+          "version": "0.2.1"
+        },
+        "packages/ui/.storybook/ds-lens/storybook.d.ts": {
+          "base": "33d850bf9f6801f360d61a62010b1301a472abf9b8df333cc6371d6780d67758",
+          "commit": "8dbf8e90e730b9ec2948e2376173af6d6bc29d2d",
+          "scope": "copy",
+          "source": "setup-storybook-mcp/scripts/ds-lens/storybook.d.ts",
+          "version": "0.2.1"
+        },
+        "packages/ui/.storybook/ds-lens/storybook.js": {
+          "base": "a39cf5661dc7fed7faf3f84f6ded9d15302a674887052e6cd2afd4bb5bf980f4",
+          "commit": "8dbf8e90e730b9ec2948e2376173af6d6bc29d2d",
+          "scope": "copy",
+          "source": "setup-storybook-mcp/scripts/ds-lens/storybook.js",
+          "version": "0.2.1"
+        },
+        "packages/ui/.storybook/main.ts": {
+          "commit": "8dbf8e90e730b9ec2948e2376173af6d6bc29d2d",
+          "scope": "shared",
+          "version": "0.2.1"
+        },
+        "packages/ui/.storybook/preview.tsx": {
+          "commit": "8dbf8e90e730b9ec2948e2376173af6d6bc29d2d",
+          "scope": "shared",
+          "version": "0.2.1"
+        },
+        "packages/ui/package.json": {
+          "commit": "8dbf8e90e730b9ec2948e2376173af6d6bc29d2d",
+          "dirty": true,
+          "keys": {
+            "/scripts/build-storybook:landing": {},
+            "/scripts/dev:landing:mock": {},
+            "/scripts/ds-audit": {},
+            "/scripts/ds-audit:landing": {},
+            "/scripts/ds-audit:landing:ci": {},
+            "/scripts/mcp-check": {},
+            "/scripts/postbuild-storybook:landing": {},
+            "/scripts/storybook:landing": {}
+          },
+          "scope": "shared",
+          "version": "0.2.1"
+        },
+        "packages/ui/scripts/ds-audit.mjs": {
+          "base": "4a40e0704a4b54404e1d8455235b8b32ab2543932ecaaf09f6147ae9bc1a3d86",
+          "commit": "8dbf8e90e730b9ec2948e2376173af6d6bc29d2d",
+          "scope": "copy",
+          "source": "setup-storybook-mcp/scripts/ds-audit.mjs",
+          "version": "0.2.1"
+        },
+        "packages/ui/scripts/mcp-check.mjs": {
+          "base": "6b986a32a07326f77c29e1419cb0f40c3dc192161520bc87a18e3e1d77d1bdc7",
+          "commit": "8dbf8e90e730b9ec2948e2376173af6d6bc29d2d",
+          "scope": "copy",
+          "source": "setup-storybook-mcp/scripts/mcp-check.mjs",
+          "version": "0.2.1"
+        }
+      },
+      "installed": "0.2.1",
+      "options": {
+        "lens": "both",
+        "publish": "none",
+        "tokenLint": "no"
+      },
+      "recorded": {
+        "commit": "8dbf8e90e730b9ec2948e2376173af6d6bc29d2d",
+        "dirty": true,
+        "version": "0.2.1"
+      }
+    }
+  },
+  "schemaVersion": 1
+}

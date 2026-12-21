@@ -1,0 +1,9 @@
+# Machine-written files: GitHub collapses them in pull requests.
+.agentic-ds/** linguist-generated=true
+packages/ui/.tdpxl/** linguist-generated=true
+packages/ui/tdpxl-lock.json linguist-generated=true
+packages/ui/.ds-audit-baseline.json linguist-generated=true
+packages/ui/.storybook/ds-lens/components.json linguist-generated=true
+packages/ui/.ds-audit-baseline.landing.json linguist-generated=true
+packages/ui/.ds-audit-baseline.library.json linguist-generated=true
+packages/ui/.storybook/ds-lens/components.landing.json linguist-generated=true

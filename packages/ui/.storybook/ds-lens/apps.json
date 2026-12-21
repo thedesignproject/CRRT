@@ -1,0 +1,33 @@
+{
+  "note": "Which app a changed file belongs to, for ds-gate (the longest matching prefix wins; files in no app aren't checked). Each app: its folder from the repo root, the component list its lens and library folders come from, its ds-audit and mock dev scripts (in packages/ui/package.json), and the pages to look at: the first route rule whose prefix matches a changed file, else `route` (null: a page that needs data, skipped with a note).",
+  "apps": [
+    {
+      "name": "dashboard",
+      "root": "apps/dashboard",
+      "files": ["apps/dashboard/", "packages/ui/"],
+      "components": "components.json",
+      "audit": "ds-audit",
+      "dev": "dev:mock",
+      "route": "/"
+    },
+    {
+      "name": "landing",
+      "root": "apps/landing",
+      "files": ["apps/landing/", "src/design-system/", "branding/crrt/", "packages/ui/landing/", "packages/ui/.storybook-landing/"],
+      "components": "components.landing.json",
+      "audit": "ds-audit:landing",
+      "dev": "dev:landing:mock",
+      "routes": [
+        { "files": "apps/landing/legal/PrivacyPage", "route": "/privacy" },
+        { "files": "apps/landing/legal/SupportPage", "route": "/support" },
+        { "files": "apps/landing/legal/TermsPage", "route": "/terms" },
+        { "files": "apps/landing/legal/AppsumoPage", "route": "/appsumo" },
+        { "files": "apps/landing/legal/appsumo", "route": "/appsumo" },
+        { "files": "apps/landing/resources/", "route": "/resources" },
+        { "files": "apps/landing/docs/", "route": "/docs" },
+        { "files": "apps/landing/product-audit/", "route": null }
+      ],
+      "route": "/"
+    }
+  ]
+}

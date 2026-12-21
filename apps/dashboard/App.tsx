@@ -1087,7 +1087,7 @@ function AuthenticatedApp({ accessToken, user, onSignOut }: { accessToken: strin
               </DropdownMenuTrigger>
               <DropdownMenuContent align="end" side="top" className="w-60">
                 <DropdownMenuItem onClick={() => { void applyBulkAction('reopen') }}>Reopen</DropdownMenuItem>
-                <DropdownMenuItem variant="destructive" onClick={() => { void applyBulkAction('reject') }}>
+                <DropdownMenuItem intent="error" onClick={() => { void applyBulkAction('reject') }}>
                   <span className="flex flex-col">Reject<span className="text-xs text-muted-foreground">Linked issues stay unchanged.</span></span>
                 </DropdownMenuItem>
               </DropdownMenuContent>

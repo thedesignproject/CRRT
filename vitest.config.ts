@@ -9,7 +9,7 @@ export default defineConfig({
       '@widget': resolve(__dirname, 'src'),
       '@crrt/ui': resolve(__dirname, 'packages/ui/src'),
     },
-    dedupe: ['react', 'react-dom', 'lucide-react', 'clsx', 'tailwind-merge', '@base-ui/react'],
+    dedupe: ['react', 'react-dom', 'lucide-react', 'clsx', 'tailwind-merge', 'radix-ui', 'cmdk'],
   },
   test: {
     environment: 'happy-dom',

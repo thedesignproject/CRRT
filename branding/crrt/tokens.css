@@ -1,6 +1,7 @@
 /* ============================================================
  * CRRT.AI — Design Tokens
- * Source of truth: branding/CRRT-DESIGN-SYSTEM.md
+ * Tokens for the landing page and extension (the dashboard uses packages/ui/src/tokens/tokens.css).
+ * Brand rules: branding/BRAND.md
  * Dark-first. Light theme via [data-theme="light"].
  * ========================================================== */
 

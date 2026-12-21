@@ -88,7 +88,11 @@ export function NavList({ items, activeId }: { items: NavItem[]; activeId: strin
   );
 }
 
-/** Dashboard frame: surface-1 sidebar + surface-2 main. Every dashboard screen uses it. */
+/**
+ * Dashboard frame: surface-1 sidebar + surface-2 main. Every dashboard screen uses it.
+ *
+ * @summary Dashboard frame: workspace sidebar, projects and top bar around a screen.
+ */
 export function AppShell({
   workspace,
   homeHref,

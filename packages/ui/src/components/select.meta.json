@@ -1,0 +1,144 @@
+{
+  "$schema": "https://tdpxl.designproject.io/schema/usage.json",
+  "schemaVersion": 2,
+  "component": "select",
+  "purpose": "Choose one value from a fixed list in a styled popup that keeps the page's look, with groups, disabled options and typeahead.",
+  "whenToUse": [
+    "Choosing one value from about 5 to 15 known options where space is limited.",
+    "Lists that benefit from group headings or a separator.",
+    "Desktop-first interfaces where the popup should match the rest of the product."
+  ],
+  "whenNotToUse": [
+    "Fewer than about five options that fit on screen; radio buttons show every choice at once.",
+    "Long lists people search by name, such as countries or people; use a combobox.",
+    "Mobile-first forms where the platform picker is easier; use a native select.",
+    "Choosing several values."
+  ],
+  "alternatives": [
+    {
+      "component": "native-select",
+      "reason": "The platform picker: best on phones and for long, familiar lists."
+    },
+    {
+      "component": "combobox",
+      "reason": "A searchable list, single or multiple selection."
+    },
+    {
+      "component": "radio-group",
+      "reason": "A few options shown all at once."
+    },
+    {
+      "component": "dropdown-menu",
+      "reason": "Actions or commands rather than a form value."
+    }
+  ],
+  "antiPatterns": [
+    "A trigger without an associated label; the placeholder or selected value is not its name.",
+    "Using a placeholder as the default and then treating it as a value; validate that a real option was chosen.",
+    "Options that are actions ('Delete…') mixed with values.",
+    "Hiding unavailable options without explanation; disable them and explain why in the hint.",
+    "Very long option labels that are truncated in the trigger."
+  ],
+  "anatomy": [
+    {
+      "part": "Select",
+      "role": "The Radix select root: value, defaultValue, onValueChange, open state, name, required and disabled. With name inside a form it submits through a hidden native select."
+    },
+    {
+      "part": "SelectTrigger",
+      "role": "The button (role=combobox) that opens the list and shows the value. Takes the id, aria-describedby and aria-invalid; shows a chevron. size is sm (28px), md (32px, default) or lg (36px), matching Input."
+    },
+    {
+      "part": "SelectValue",
+      "role": "The selected option's text, or the placeholder (styled as placeholder) when nothing is selected."
+    },
+    {
+      "part": "SelectContent",
+      "role": "The portaled popup, positioned below the trigger and at least as wide as it, limited to the available height, with scroll buttons."
+    },
+    {
+      "part": "SelectGroup and SelectLabel",
+      "role": "An option group and its heading."
+    },
+    {
+      "part": "SelectItem",
+      "role": "An option with a check indicator when selected; disabled items are skipped. Leading content (an icon, a small avatar or a status dot) is laid out before the text and repeated in the trigger for the selected option."
+    },
+    {
+      "part": "SelectSeparator",
+      "role": "A divider between groups."
+    }
+  ],
+  "interaction": [
+    "Enter, Space, Arrow Down or Arrow Up on the trigger opens the list; typing a letter selects the next matching option even when closed.",
+    "In the open list, arrow keys move, Home and End jump, typeahead finds options, Enter or Space selects and closes.",
+    "Escape or a click outside closes without changing the value; focus returns to the trigger.",
+    "Disabled items stay visible and are skipped; a disabled select leaves the Tab order.",
+    "aria-invalid on the trigger shows the error border; associate the error with aria-describedby."
+  ],
+  "responsive": [
+    "The trigger is full width and 40 CSS px high; the popup matches the trigger width and never exceeds the viewport height.",
+    "Long lists scroll inside the popup with scroll buttons; keep them under about 15 items or switch to a combobox.",
+    "On touch devices consider NativeSelect, which opens the platform picker.",
+    "Keep option labels short enough to fit the trigger at 320 CSS px; long values are not wrapped in the trigger."
+  ],
+  "content": [
+    "Label names the value ('Billing currency'); placeholder prompts the action ('Select a currency').",
+    "Order options logically (alphabetical, frequency or size) and group them when there are natural categories.",
+    "Error: ask for the choice and give a reason when it matters ('Choose a currency. It cannot be changed after the first invoice').",
+    "Unavailable options: say why in the label suffix or the hint ('Enterprise (contact sales)').",
+    "Hide decorative leading icons and avatars from assistive technology (aria-hidden) when the option text already names the value."
+  ],
+  "customization": {
+    "safe": [
+      "Trigger, popup, item highlight, check and focus colors through the semantic roles.",
+      "Radius, shadow, item padding and popup animation.",
+      "Trigger height, keeping the minimum target.",
+      "Leading icon, avatar or dot size inside options, keeping the option text as the accessible name."
+    ],
+    "verify": [
+      {
+        "change": "Trigger or popup colors, item highlight or check color",
+        "check": "tdpxl check contrast (value and option text 4.5:1; trigger border 3:1; the highlighted option distinguishable from the rest)"
+      },
+      {
+        "change": "Popup animation",
+        "check": "Animation stops with prefers-reduced-motion (motion-reduce is applied by default)"
+      },
+      {
+        "change": "Popup max height or position",
+        "check": "The popup stays within the viewport at 320 CSS px and 200% zoom, and focus returns to the trigger on close"
+      },
+      {
+        "change": "The focus ring (border color plus focus shadow)",
+        "check": "Keyboard focus stays visible with 3:1 contrast against the surface and is not hidden by sticky headers or footers (WCAG 2.4.7, 2.4.11)"
+      },
+      {
+        "change": "Any class in the component source",
+        "check": "tdpxl check rules (semantic color roles only, no raw ramps, no dark: variants)"
+      },
+      {
+        "change": "Status dots or leading icons in options",
+        "check": "Manual: the option text states the meaning; color is not the only cue"
+      }
+    ]
+  },
+  "ruleRefs": {
+    "component": [
+      "form-control-labels",
+      "form-control-focus",
+      "form-disabled-state",
+      "form-controlled-state",
+      "form-popup-keyboard"
+    ],
+    "visual": [
+      "theme-parity",
+      "reflow",
+      "content-stress",
+      "text-contrast",
+      "state-meaning",
+      "keyboard-focus",
+      "target-size"
+    ]
+  }
+}

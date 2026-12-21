@@ -1,4 +1,4 @@
-import { defineConfig, loadEnv } from 'vite'
+import { defineConfig, loadEnv, type UserConfig } from 'vite'
 import react from '@vitejs/plugin-react'
 import tailwindcss from '@tailwindcss/vite'
 import path from 'path'
@@ -6,8 +6,8 @@ import { readFileSync } from 'node:fs'
 
 const envDir = path.resolve(__dirname, '../..')
 
-export default defineConfig(({ mode }) => {
-  const env = { ...loadEnv(mode, envDir, ''), ...process.env }
+// The config from explicit values, reading nothing from .env files (packages/ui's design-system mock uses it bare).
+export function landingConfig(env: { SUPABASE_URL?: string; SUPABASE_KEY?: string }): UserConfig {
   return {
     root: __dirname,
     cacheDir: path.resolve(envDir, 'node_modules/.vite-landing'),
@@ -44,4 +44,6 @@ export default defineConfig(({ mode }) => {
       emptyOutDir: true,
     },
   }
-})
+}
+
+export default defineConfig(({ mode }) => landingConfig({ ...loadEnv(mode, envDir, ''), ...process.env }))

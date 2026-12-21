@@ -1,0 +1,592 @@
+{
+  "$schema": "https://tdpxl.designproject.io/schema/rules.json",
+  "schemaVersion": 1,
+  "contrast": {
+    "policy": "Semantic relationships, never fixed brand colors. Validate composited colors without rounding a failure upward. These representative pairs supplement the rendered story audit; they do not cover every consumer background.",
+    "text": {
+      "minimum": 4.5,
+      "pairs": [
+        [
+          "strong-950",
+          "white-0"
+        ],
+        [
+          "sub-600",
+          "white-0"
+        ],
+        [
+          "sub-600",
+          "weak-50"
+        ],
+        [
+          "soft-400",
+          "white-0"
+        ],
+        [
+          "soft-400",
+          "weak-25"
+        ],
+        [
+          "soft-400",
+          "weak-50"
+        ],
+        [
+          "primary-base",
+          "white-0"
+        ],
+        [
+          "white-0",
+          "primary-base"
+        ],
+        [
+          "white-0",
+          "primary-dark"
+        ],
+        [
+          "white-0",
+          "primary-darker"
+        ],
+        [
+          "primary-base",
+          "primary-alpha-10"
+        ],
+        [
+          "primary-base",
+          "primary-alpha-16"
+        ],
+        [
+          "error-base",
+          "white-0"
+        ],
+        [
+          "error-base",
+          "error-lighter"
+        ],
+        [
+          "error-base",
+          "error-light"
+        ],
+        [
+          "white-0",
+          "error-base"
+        ],
+        [
+          "error-dark",
+          "error-lighter"
+        ],
+        [
+          "success-dark",
+          "success-lighter"
+        ],
+        [
+          "warning-dark",
+          "warning-lighter"
+        ],
+        [
+          "information-dark",
+          "information-lighter"
+        ],
+        [
+          "faded-dark",
+          "faded-lighter"
+        ],
+        [
+          "white-0",
+          "highlight-base"
+        ],
+        [
+          "highlight-dark",
+          "highlight-light"
+        ],
+        [
+          "highlight-dark",
+          "highlight-lighter"
+        ],
+        [
+          "highlight-dark",
+          "white-0"
+        ],
+        [
+          "chart-1",
+          "white-0"
+        ],
+        [
+          "chart-2",
+          "white-0"
+        ],
+        [
+          "chart-3",
+          "white-0"
+        ],
+        [
+          "chart-4",
+          "white-0"
+        ],
+        [
+          "chart-5",
+          "white-0"
+        ],
+        [
+          "success-dark",
+          "white-0"
+        ],
+        [
+          "warning-dark",
+          "white-0"
+        ],
+        [
+          "error-dark",
+          "white-0"
+        ],
+        [
+          "information-dark",
+          "white-0"
+        ],
+        [
+          "faded-dark",
+          "white-0"
+        ],
+        [
+          "success-dark",
+          "success-light"
+        ],
+        [
+          "warning-dark",
+          "warning-light"
+        ],
+        [
+          "error-dark",
+          "error-light"
+        ],
+        [
+          "information-dark",
+          "information-light"
+        ],
+        [
+          "faded-dark",
+          "faded-light"
+        ]
+      ]
+    },
+    "nonText": {
+      "minimum": 3,
+      "pairs": [
+        [
+          "primary-base",
+          "white-0"
+        ],
+        [
+          "primary-base",
+          "weak-50"
+        ],
+        [
+          "error-base",
+          "white-0"
+        ]
+      ]
+    },
+    "themes": [
+      "light",
+      "dark"
+    ]
+  },
+  "style": {
+    "forbiddenPalettes": [
+      "slate",
+      "gray",
+      "zinc",
+      "neutral",
+      "stone",
+      "red",
+      "orange",
+      "amber",
+      "yellow",
+      "lime",
+      "green",
+      "emerald",
+      "teal",
+      "cyan",
+      "sky",
+      "blue",
+      "indigo",
+      "violet",
+      "purple",
+      "fuchsia",
+      "pink",
+      "rose"
+    ],
+    "forbidDarkVariant": true,
+    "forbidHexInClassNames": true,
+    "textRoles": [
+      "strong-950",
+      "sub-600",
+      "soft-400",
+      "disabled-300"
+    ],
+    "nonTextRoles": [
+      "weak-25",
+      "weak-50",
+      "soft-200",
+      "sub-300",
+      "surface-800",
+      "success-lighter",
+      "success-light",
+      "warning-lighter",
+      "warning-light",
+      "error-lighter",
+      "error-light",
+      "information-lighter",
+      "information-light",
+      "away-lighter",
+      "away-light",
+      "highlight-lighter",
+      "highlight-light",
+      "faded-lighter",
+      "faded-light"
+    ]
+  },
+  "visualRules": [
+    {
+      "id": "text-contrast",
+      "requirement": "Normal text, placeholders, and state text meet 4.5:1. Large text meets 3:1: at least 24 CSS px regular or 18.6667 CSS px bold. Measure actual composited foreground/background in every theme and relevant state without rounding a failure upward. Inactive controls and purely decorative text have criterion-specific exceptions; do not hide meaningful text to bypass the audit. When a control becomes active, do not expose a low-contrast intermediate color inherited from an inactive state. Check transition frames as well as settled endpoints in affected consumer compositions."
+    },
+    {
+      "id": "non-text-contrast",
+      "requirement": "Visual information needed to identify enabled controls, their states, or meaningful graphics meets 3:1 against adjacent colors where WCAG 1.4.11 applies. Check focus indicators, selected states, icons, and meaningful chart marks; not every decorative border is required to meet this ratio."
+    },
+    {
+      "id": "state-meaning",
+      "requirement": "Error, success, selection, and required state must not be communicated by color alone. Keep text, icons, shapes, and semantic associations when changing colors."
+    },
+    {
+      "id": "theme-parity",
+      "requirement": "Apply semantic token changes in both light and dark themes. Check base, hover, focus, selected, invalid, and disabled appearances. Do not replace semantic roles with scattered literal colors or dark variants."
+    },
+    {
+      "id": "keyboard-focus",
+      "requirement": "Keep visible keyboard focus and usable order. Author-created content must not entirely obscure the focused component. Modal focus containment and return behavior survive visual changes. Existing focus tests inspect outline/shadow presence; they do not establish indicator contrast or absence of all overlap. Recharts keyboard-entry surfaces retain a solid visible outline in both themes; passive wrappers must not gain fake widget semantics."
+    },
+    {
+      "id": "reflow",
+      "requirement": "At 320 CSS-pixel width, content reflows without loss or whole-page horizontal scrolling for vertically read content. Essential two-dimensional content such as data tables may need contained scrolling; document that exception rather than hiding overflow. At wider widths, check container fit and wrapping too."
+    },
+    {
+      "id": "text-resize",
+      "requirement": "At up to 200% text enlargement, preserve content and functionality, including labels, errors, and actions. Actual browser zoom/text-size review remains required; viewport resizing and CSS transforms are not equivalent proof."
+    },
+    {
+      "id": "target-size",
+      "requirement": "Review WCAG 2.5.8 minimum 24 by 24 CSS-pixel pointer targets or its spacing/equivalent/inline/user-agent/essential exceptions. Evaluate close buttons, icon buttons, switches, slider thumbs, and menu actions in context; visible icon dimensions alone do not determine target size."
+    },
+    {
+      "id": "overlay-visibility",
+      "requirement": "Open menus, popovers, tooltips, and panels fit the viewport horizontally; dialogs/panels keep actions reachable through appropriate scrolling. Collision placement, stacking, close affordances, and long content remain usable. Passing the representative geometry matrix does not prove every content length or nesting case."
+    },
+    {
+      "id": "hover-content",
+      "requirement": "Additional content on hover/focus must be dismissible, hoverable where applicable, and persistent under WCAG 1.4.13. Keep Escape behavior and test pointer travel into Tooltip content; no interactive controls inside a tooltip."
+    },
+    {
+      "id": "content-stress",
+      "requirement": "Review long labels, long unbroken strings, multiline errors, empty values, dense actions, and representative localized text. Wrap or provide access to full content without overlapping controls. Fixed demo text alone is not stress coverage. Preserve long unbroken text in Card, Empty, Alert and Marker; Item may truncate with full identity retained. Wide Table data stays in its focusable local scroll wrapper. Badge compact labels and ButtonGroup orientation remain consumer layout choices."
+    },
+    {
+      "id": "reduced-motion",
+      "requirement": "After motion customization, review actual delivered behavior with prefers-reduced-motion enabled. Storybook's test-only animation overrides improve test stability and do not prove that production animations honor this preference. Spinner and Skeleton must stop decorative rotation/pulse, and Progress must stop fill transitions under reduced motion using delivered source classes; Storybook-only CSS is not proof."
+    },
+    {
+      "id": "variant-state-coverage",
+      "requirement": "Cross each declared interactive visual variant with applicable normal, hover, focus, pointer-down, and disabled previews. Combine checked/selected/invalid/read-only/open states with hover and focus where meaningful. Disabled previews use real component props and semantics, never forced hover/focus. Passive surfaces do not acquire invented interactions. Source axes and size galleries must stay aligned. Pseudo-state screenshots compare authored CSS; retain real interaction contracts and flag missing authored focus/pressed treatments."
+    }
+  ],
+  "componentRules": [
+    {
+      "id": "semantic-colors",
+      "requirement": "Use semantic color roles from lib/tokens.ts, not raw ramps, literal colors, or undeclared color utilities."
+    },
+    {
+      "id": "text-roles",
+      "requirement": "Text, placeholder, caret and decoration colors use text roles; surface and tint roles (weak-*, soft-200, sub-300, surface-800, *-light, *-lighter) are too light to read."
+    },
+    {
+      "id": "theme-remapping",
+      "requirement": "Do not use dark: variants; dark mode remaps semantic roles."
+    },
+    {
+      "id": "style-delivery",
+      "requirement": "Registry consumers must receive the same shadows, typography and base styles as the portal."
+    },
+    {
+      "id": "real-api",
+      "requirement": "Use only properties accepted by actual source types. Button uses intent/emphasis; Toggle uses variant. Do not infer property names from other libraries."
+    },
+    {
+      "id": "field-associations",
+      "requirement": "Associate label/control and hint/error using htmlFor/id and aria-describedby. Invalid controls use aria-invalid. Show hint OR error."
+    },
+    {
+      "id": "dialog-keyboard",
+      "requirement": "Dialogs have accessible title/description, move focus inside, close with Escape and return focus to trigger."
+    },
+    {
+      "id": "button-focus",
+      "requirement": "Every enabled button emphasis has a visible keyboard focus indicator."
+    },
+    {
+      "id": "design-review",
+      "requirement": "Review visual hierarchy, layout, approved palette and new compositions with the design owner. Automated checks do not approve design."
+    },
+    {
+      "id": "form-control-labels",
+      "requirement": "Every form control has a stable accessible name. Associate label/control IDs and hints/errors through aria-describedby. Set aria-invalid on the actual control."
+    },
+    {
+      "id": "form-control-focus",
+      "requirement": "Enabled controls expose visible keyboard focus; disabled controls are skipped during sequential tab navigation."
+    },
+    {
+      "id": "form-disabled-state",
+      "requirement": "Disabled controls do not change state or invoke change handlers."
+    },
+    {
+      "id": "form-controlled-state",
+      "requirement": "Controlled controls reflect parent updates and emit the documented change callback without replacing public APIs."
+    },
+    {
+      "id": "form-popup-keyboard",
+      "requirement": "Select and Combobox support keyboard selection and Escape. Popups restore focus to the trigger."
+    },
+    {
+      "id": "form-submit-validation",
+      "requirement": "Invalid submissions expose associated errors and focus an invalid control. Corrected submissions clear errors and deliver valid values."
+    },
+    {
+      "id": "production-imports",
+      "requirement": "Distributed components must not depend on Storybook, tests, story fixtures, or portal demos. Fixtures are executable examples, not production APIs."
+    },
+    {
+      "id": "item-colors",
+      "requirement": "Charts, blocks and hooks use semantic roles only: no raw color ramps (gray-500, var(--color-blue-500)), no hex or functional color literals (rgb(), hsl(), oklch()), no dark: variants. A var(--color-x) must name a semantic role or a series key of the file's own ChartConfig."
+    },
+    {
+      "id": "chart-color-roles",
+      "requirement": "Chart series take categorical roles (--color-chart-1 to --color-chart-5). Status roles (success, error, warning, information, away, highlight, faded) carry meaning, so a chart may use them only with a documented reason listed in exceptions. Datum-colored series must not reuse a categorical role."
+    },
+    {
+      "id": "chart-accessible-name",
+      "requirement": "Every Recharts chart in a distributed chart or block passes a title prop. Recharts 3 renders the chart surface as a focusable role=application, and title is its accessible name. Use the visible chart heading so the spoken name matches what sighted users read."
+    },
+    {
+      "id": "registry-imports",
+      "requirement": "Distributed charts, blocks, hooks and registry/lib files import other TDPXL code only through @/registry/ui/*, @/registry/hooks/*, @/registry/charts/*, @/registry/lib/utils or @/lib/utils. Site code (@/components, @/app, other @/lib modules) is not installed in a consumer project."
+    },
+    {
+      "id": "client-boundary",
+      "requirement": "A distributed file that calls hooks (useX), reads state or effects, or attaches event handlers (onX={...}) starts with the \"use client\" directive, so it works as copied into a React Server Components app."
+    },
+    {
+      "id": "catalog-coverage",
+      "requirement": "Every entry in lib/charts.ts, lib/blocks.ts and lib/hooks.ts has its source (registry/charts/<name>.tsx, registry/blocks/<name>/page.tsx, registry/hooks/<name>.ts) and a story (stories/catalog/<name>.stories.tsx, stories/catalog/block-<name>.stories.tsx, or an MDX page with id tdpxl-hooks-<name>)."
+    },
+    {
+      "id": "published-items",
+      "requirement": "public/r JSON for charts, blocks and hooks matches the source file for file (run pnpm registry:build). Items whose source imports next/* declare meta.frameworks [\"next\"], and items that do not import it do not."
+    },
+    {
+      "id": "dependency-ranges",
+      "requirement": "Every npm dependency published in public/r carries a version range (name@^x.y.z) taken from package.json, so a consumer never installs a future major the copied source was not written against."
+    },
+    {
+      "id": "overlay-keyboard",
+      "requirement": "Menus and overlays support their documented keyboard entry, Escape, and focus behavior. Modal panels contain focus; disabled triggers suppress opening."
+    },
+    {
+      "id": "overlay-names",
+      "requirement": "Open dialogs/panels are named and modal panels have descriptions. Tooltip content describes its trigger. Audit open content, not only closed triggers."
+    },
+    {
+      "id": "overlay-state",
+      "requirement": "Controlled open and item selection follow actual primitive APIs. Tooltip respects shared provider settings. Do not assume ContextMenu supports controlled open or menu checkbox items support defaultChecked."
+    },
+    {
+      "id": "visual-customization",
+      "requirement": "Before changing colors, typography, spacing, sizes, radii, or motion, consult governance/visual-rules.json and docs/VISUAL-RULES.md. Preserve contrast, focus, state meaning, themes, and responsive behavior; run the documented checks and record manual gaps."
+    },
+    {
+      "id": "collection-keyboard",
+      "requirement": "Accordion and Tabs preserve their actual mode/value shapes, disabled navigation and controlled updates. Carousel checks actual scroll boundaries, loop behavior, setApi and native arrow-button activation. Tests are scoped to recorded scenarios; render coverage is not equivalent to behavior coverage."
+    },
+    {
+      "id": "date-selection",
+      "requirement": "Preserve actual single/multiple/range value shapes, controlled date changes, disabled-date skipping, required selection and bounded month navigation. Tests use fixed local dates; locale/timezone and availability policy need separate review."
+    },
+    {
+      "id": "menu-search-keyboard",
+      "requirement": "Menubar commands preserve roving focus, disabled-item skipping, submenu direction and checked/radio semantics. Command retains combobox focus and a valid active descendant while filtering; empty or disabled results must not invoke actions. Controlled dialog openers own explicit focus return when no primitive Trigger is composed."
+    },
+    {
+      "id": "sidebar-responsive",
+      "requirement": "Test actual viewports across the 768 CSS px breakpoint. Keep desktop open and mobile openMobile separate, preserve mobile dialog naming, keyboard dismissal and focus containment, and review return to the opener. Do not infer keyboard accessibility from collapsed CSS or simulated mobile flags. Collapsed desktop offcanvas content must be inert; expanding restores interaction while preserving consumer-owned inert values."
+    },
+    {
+      "id": "alert-decision",
+      "requirement": "Preserve Cancel initial focus, dialog title/description, modal Tab containment, Escape/Cancel return and explicit action callbacks. Outside pointer presses must not dismiss. A prevented action may remain open under consumer control; dismissal does not execute business logic."
+    },
+    {
+      "id": "supplemental-preview",
+      "requirement": "Default HoverCard Trigger is an anchor and needs a real destination to be keyboard reachable. Check focus/blur, Escape and pointer transfer without trapping focus. Its preview content is not keyboard-interactive; provide essential information and actions elsewhere. Do not invent modal, touch or disabled-root semantics."
+    },
+    {
+      "id": "disclosure-state",
+      "requirement": "Preserve disclosure trigger/content association, Enter/Space operation, controlled boolean updates and hidden-content keyboard exclusion. Disabled applies to toggling and does not automatically close an already open panel. forceMount and programmatic closure with focus inside require separate review. Content must forward consumer className while retaining its default classes when no override is provided."
+    },
+    {
+      "id": "resize-input",
+      "requirement": "Keep direct DOM separator placement and actual v4 APIs/units. Check native keyboard and pointer resizing against actual pane geometry, orientation and declared min/max sizes. Disabled handles ignore input and leave Tab order. Zero-size panels must not retain invisible keyboard targets; preserve consumer-owned inert. Do not infer persistence, stacking or every constraint combination from these scenarios."
+    },
+    {
+      "id": "scroller-reading-position",
+      "requirement": "Follow content-height changes only while the reader is at the end. Preserve reading position when adding or streaming content below an earlier position. Keep a keyboard-reachable viewport and an explicit return action; when it disappears, retain useful focus. Respect prefers-reduced-motion in delivered scrolling, not only Storybook animation overrides. Ignore delayed same-position scroll notifications after layout growth; update current reading intent before observer work instead of depending on a stale render closure. Its behavior stories cover repeated growth, reading position and recovery."
+    },
+    {
+      "id": "answer-activation",
+      "requirement": "Questionnaire + Title + Description + Options + Option; associate group labels explicitly. Options are native pressed buttons, not radios. The consumer owns selection, exclusivity, saving and submission. selected only reflects the supplied value; activation itself does not send data."
+    },
+    {
+      "id": "bounded-scroll",
+      "requirement": "ScrollArea wraps a focusable native viewport and vertical ScrollBar. Constrain its geometry; add horizontal ScrollBar for wide content. Root props are not viewport props. Do not invent viewportProps, controlled scroll or disabled APIs. Use MessageScroller for follow-new-content behavior. Native input and page containment are checked by its behavior stories."
+    },
+    {
+      "id": "notification-lifecycle",
+      "requirement": "Render Toaster once per notification scope and import toast from sonner. Toaster does not emit messages by itself. Keep consequential information available elsewhere. Scoped test fixtures use unique toaster IDs and dismiss only their owned notifications on cleanup. Theme follows next-themes unless explicitly supplied; Storybook document classes alone do not set that context. Caller toastOptions.classNames merge key by key with the wrapper defaults; an explicit theme prop wins over next-themes. Recheck styling/contrast when overriding them."
+    },
+    {
+      "id": "navigation-focus-routing",
+      "requirement": "Preserve named navigation/link semantics, direction/orientation keys, disabled-trigger skipping, controlled value callbacks, trigger/content association and Escape/Tab routing for shared and inline viewports. Native open audits retain the unmodified upstream focus-proxy finding. Do not suppress the rule or present closed-state audits/DOM focus as screen-reader approval."
+    },
+    {
+      "id": "attachment-actions",
+      "requirement": "Attachment + Media + Content/Title/Description + optional Trigger and Actions/Action siblings. Keep action hit targets above the row trigger without nesting buttons. Trigger defaults to type=button; explicit actions inside forms must choose type=button unless intended to submit. Consumers own uploads, removal, focus after removal, progress, image alternatives and disabled policy. State changes are presentational, not network operations. asChild retains its child semantics. Native pointer and responsive behavior is checked by its behavior stories."
+    },
+    {
+      "id": "pagination-navigation",
+      "requirement": "Pagination + Content + Item + Link/Previous/Next and optional Ellipsis. These are anchors, not a roving-focus widget or fetching engine. The consumer supplies hrefs, page state, routing and boundary policy. isActive only marks the current destination. aria-disabled alone does not cancel activation or change Tab order: prevent navigation and configure tabIndex deliberately. There is no disabled or asChild API on PaginationLink. The fixture intercepts native clicks to isolate callbacks from actual routing. Native and responsive behavior is checked by its behavior stories."
+    },
+    {
+      "id": "breadcrumb-hierarchy",
+      "requirement": "Breadcrumb + List + Item + Link/Page with decorative Separator/Ellipsis. Ancestors need real destination links. Page is a current, non-tabbable aria-disabled link representation; it does not navigate. asChild must retain a valid single child with appropriate semantics. Ellipsis is not an automatic overflow button. Consumers own routes and any optional collapse/menu behavior. Preserve full identity and wrapping for long labels. Native and responsive behavior is checked by its behavior stories."
+    },
+    {
+      "id": "avatar-review",
+      "requirement": "Avatar + Image + Fallback. Loading/error fallback is owned by Radix; image identity and presence text must remain understandable. Presence is not a live announcement or interactive control. Run its behavior stories after customization."
+    },
+    {
+      "id": "progress-review",
+      "requirement": "Progress forwards Radix progress semantics. Visible proportion must equal value/max. null means unknown, without an invented percentage; consumers own task state and naming. Run its behavior stories after customization."
+    },
+    {
+      "id": "spinner-review",
+      "requirement": "Spinner is an SVG status with an overridable accessible name. Decorative usage explicitly hides redundant status. Stop rotation for reduced-motion preference without hiding task information. Run its behavior stories after customization."
+    },
+    {
+      "id": "skeleton-review",
+      "requirement": "Skeleton is a passive placeholder. Consumers supply dimensions, aria-busy and durable loading text when needed. Stop pulse for reduced motion; it does not load data or announce completion. Run its behavior stories after customization."
+    },
+    {
+      "id": "label-review",
+      "requirement": "Label htmlFor matches a unique control id. Association and activation target the actual control. Disabled behavior belongs to that control, not the label. Run its behavior stories after customization."
+    },
+    {
+      "id": "direction-review",
+      "requirement": "DirectionProvider supplies Radix context; direction overrides dir. Set DOM dir separately for text/layout. Nested providers override locally. No automatic direction-aware CSS or business semantics are implied. Run its behavior stories after customization."
+    },
+    {
+      "id": "button-group-review",
+      "requirement": "ButtonGroup is a named layout group, not a toolbar or roving-tab widget. Children keep native button behavior. Choose orientation and concise labels for available width; decorative separators are not actions. Run its behavior stories after customization."
+    },
+    {
+      "id": "item-review",
+      "requirement": "Item + Content/Title/Description + Actions. asChild merges into one semantic child. No selection, keyboard commands or list semantics are invented. Truncated text stays available to assistive technology and consumers can expose full text with title. Run its behavior stories after customization."
+    },
+    {
+      "id": "empty-review",
+      "requirement": "Empty + Title/Description + optional Content/Media. Titles default to div; choose real heading semantics deliberately. Children own actions. Long text must reflow. Run its behavior stories after customization."
+    },
+    {
+      "id": "card-review",
+      "requirement": "Card is a passive surface. Title defaults to div, not an automatic heading. Consumers supply heading/region associations and action behavior. Content must remain contained when text grows. Run its behavior stories after customization."
+    },
+    {
+      "id": "table-review",
+      "requirement": "Table + Caption + Header/Body/Footer + Row + Head/Cell. Set column/row scope. Wide tabular data scrolls inside its wrapper, not the page. Selected styling is not automatic selection/sorting. Native keyboard scrolling must stay reachable. Run its behavior stories after customization."
+    },
+    {
+      "id": "message-review",
+      "requirement": "MessageGroup + Message + Avatar/Content + Header/Footer. Align does not identify author alone. Consumers choose announcement policy and actions; this passive row is not a message transport or live log. Run its behavior stories after customization."
+    },
+    {
+      "id": "bubble-review",
+      "requirement": "BubbleGroup + Bubble + Content/Reactions. Keep text contained and reactions understandable. Surface/placement does not encode author or reaction behavior alone; no implicit live region or button. Run its behavior stories after customization."
+    },
+    {
+      "id": "badge-review",
+      "requirement": "Badge is passive category/status text unless composed with a semantic child. Meaningful text accompanies colors. asChild keeps one link and consumer href/handler. All supported treatments require both-theme contrast. Run its behavior stories after customization."
+    },
+    {
+      "id": "kbd-review",
+      "requirement": "KbdGroup + Kbd describes keys; it does not register shortcuts. Consumers own shortcut handlers, naming and conflicts. Keep native kbd elements passive. Run its behavior stories after customization."
+    },
+    {
+      "id": "separator-review",
+      "requirement": "Separator defaults decorative=true. decorative=false adds separator semantics; orientation sets geometry and accessible orientation. It is not a draggable splitter or focus target. Run its behavior stories after customization."
+    },
+    {
+      "id": "aspect-ratio-review",
+      "requirement": "AspectRatio reserves media geometry for a positive meaningful ratio. Consumers supply alternative text, responsive width and object-fit. This is a passive sizing wrapper, not an image loader. Run its behavior stories after customization."
+    },
+    {
+      "id": "alert-review",
+      "requirement": "Alert + Title/Description defaults role=alert. Use that assertive role only for appropriate updates; consumers can override to status. Text explains status without relying on color/icon. It does not dismiss or submit. Run its behavior stories after customization."
+    },
+    {
+      "id": "marker-review",
+      "requirement": "Marker + optional Icon + Content is a passive conversation position label. Do not turn separators into commands or rely on decorative rules as the only meaning. Labels must wrap at narrow widths. Run its behavior stories after customization."
+    },
+    {
+      "id": "chart-review",
+      "requirement": "ChartContainer owns series context and scoped color variables; Recharts owns visualization interaction. Tooltip and Legend content require context. Preserve zero values, meaningful series labels and a durable textual data alternative. Run its behavior stories after customization."
+    },
+    {
+      "id": "date-picker-field",
+      "requirement": "DatePicker + Button trigger + Popover + Calendar. Match mode to the value shape (Date or DateRange) and choose controlled value/onValueChange or uncontrolled defaultValue. Name the trigger with a visible label through aria-labelledby or htmlFor; the selected value stays in its name or description. Forward hint/error ids and aria-invalid to the trigger. Single selection closes and restores focus; range selection stays open until dismissed. Disabled dates are explicit matchers, not availability policy; locale/timezone review stays separate."
+    },
+    {
+      "id": "data-table-review",
+      "requirement": "DataTable composes Table with TanStack Table v9 state. Keep a caption, column scope and aria-sort on the sorted header; sort buttons carry the visible column title. Name the filter input, every selection checkbox (per-row label) and every icon-only pagination button. Supply stable getRowId for selection across sorting and paging. Client-side models process only loaded rows; server data needs manual modes and consumer-owned fetching. Loading marks the table busy with a status message; empty results stay inside the table body."
+    },
+    {
+      "id": "tag-review",
+      "requirement": "Tag is a passive label unless it contains TagCheckbox or TagClose. TagLabel names both actions by ID; TagClose keeps a 24x24 target and a 'Remove <label>' name. Removal, selection state and focus after removal belong to the consumer. Colors are decorative; the label carries meaning. Run the corresponding stories after customization."
+    },
+    {
+      "id": "badge-group-review",
+      "requirement": "BadgeGroup is passive text unless composed with asChild and one link. The inner badge and message stay in the accessible name; the arrow is decorative and mirrors in right-to-left layouts. Meaning must not depend on the color role alone. Run the corresponding stories after customization."
+    },
+    {
+      "id": "featured-icon-review",
+      "requirement": "FeaturedIcon is decorative and hidden from assistive technology by default. Pass label only when the icon stands alone and carries meaning; then it is exposed as one named image. It is never focusable or operable. Run the corresponding stories after customization."
+    },
+    {
+      "id": "progress-circle-review",
+      "requirement": "ProgressCircle exposes role=progressbar with aria-valuemin, aria-valuemax, aria-valuenow and aria-valuetext from value, max and getValueLabel; visible value and announced value match. Unknown values announce no number. label, aria-label or aria-labelledby names it. The arc transition stops under reduced motion. Run the corresponding stories after customization."
+    },
+    {
+      "id": "rating-review",
+      "requirement": "Rating is one image named by getValueLabel ('4 out of 5'); its stars are hidden. RatingInput uses native radios inside a radiogroup: Tab enters, arrow keys move and select, each star is named ('3 stars'), disabled and required are native. Consumers name the group and own the value. Run the corresponding stories after customization."
+    },
+    {
+      "id": "file-upload-review",
+      "requirement": "FileUploadDropzone opens the native picker from a real button described by its hint, accepts drag and drop as an optional shortcut, validates accept and maxSize and shows rejection messages in a status region. It never uploads: onFiles receives accepted files. FileUploadItem shows consumer-owned progress, errors and labelled remove/retry buttons. Run the corresponding stories after customization."
+    }
+  ]
+}

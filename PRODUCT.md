@@ -30,4 +30,4 @@ Avoid generic AI feature marketing, gamification, decorative gradients, nested c
 
 ## Accessibility & Inclusion
 
-Follow the existing keyboard, focus, contrast, responsive layout, and reduced-motion requirements in `rules/ux.md` and `branding/CRRT-DESIGN-SYSTEM.md`. Keep long-form content readable and all essential navigation available without animation.
+Follow the existing keyboard, focus, contrast, responsive layout, and reduced-motion requirements in `rules/ux.md` and `branding/BRAND.md`. Keep long-form content readable and all essential navigation available without animation.
