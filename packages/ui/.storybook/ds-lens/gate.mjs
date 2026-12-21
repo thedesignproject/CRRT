@@ -20,6 +20,8 @@
 // changes nothing, it chose to leave them (saying why), and may finish; after 3 rounds in a row it may too. It never blocks on its own failure (no git, the server didn't
 // start): it lets the agent finish and says why.
 // DS_GATE_SINCE=<ref> compares with a branch or commit instead of the uncommitted work.
+// Monorepo with several apps: apps.json next to this file says which app each changed file belongs to, and
+// each app's component list, ds-audit and dev scripts and pages; a change to two apps checks both.
 import { readFileSync, writeFileSync, existsSync, readdirSync, openSync } from 'node:fs';
 import { join, dirname, resolve, relative, sep, delimiter } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -37,7 +39,38 @@ let input = {};
 const say = (o) => { if (o) console.log(JSON.stringify(o)); process.exit(0); };
 const pass = (note) => say(note && { systemMessage: `ds-gate: ${note}` });
 const pkg = (() => { try { return JSON.parse(readFileSync(join(root, 'package.json'), 'utf8')); } catch { return {}; } })();
-const lensDir = relative(root, here).split(sep).join('/');
+const posix = (p) => p.split(sep).join('/');
+// Changed files are named from the repo root.
+const top = (() => { try { return execFileSync('git', ['rev-parse', '--show-toplevel'], { cwd: here, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim(); } catch { return root; } })();
+const lensDir = posix(relative(top, here));
+const fromTop = (f) => join(top, f);
+const fromRoot = (f) => posix(relative(root, fromTop(f)));
+
+// The apps this checks: apps.json, else this package as the one app.
+export function loadApps(dir = here, pkgRoot = posix(relative(top, root))) {
+  try { return JSON.parse(readFileSync(join(dir, 'apps.json'), 'utf8')).apps; } catch {}
+  return [{ name: 'app', root: pkgRoot, files: [pkgRoot ? `${pkgRoot}/` : ''], components: 'components.json', audit: 'ds-audit', dev: ['dev:mock', 'dev'].find((s) => pkg.scripts?.[s]), route: '/' }];
+}
+// Changed files by app (the longest matching prefix): [[app, files], ...] for the apps the change touched.
+export function byApp(files, apps) {
+  const groups = new Map();
+  for (const f of files) {
+    let best = null, len = -1;
+    for (const app of apps) for (const p of app.files) if (f.startsWith(p) && p.length > len) { best = app; len = p.length; }
+    if (best) groups.set(best, [...(groups.get(best) || []), f]);
+  }
+  return [...groups];
+}
+// The pages to look at for an app's changed files: { routes, skipped }.
+export function appRoutes(app, files) {
+  const routes = new Set(), skipped = new Set();
+  for (const f of files) {
+    const rule = (app.routes || []).find((r) => f.startsWith(r.files));
+    const route = rule ? rule.route : app.route ?? '/';
+    if (route == null) skipped.add(f); else routes.add(route);
+  }
+  return { routes: [...routes], skipped: [...skipped] };
+}
 
 // A package.json script run the way the package manager would: in the platform's shell (sh, or cmd on
 // Windows), with node_modules/.bin on the path. Windows spells the variable Path.
@@ -49,21 +82,25 @@ const script = (name, extra) => [pkg.scripts[name], ...extra.map(quote)].join(' 
 
 async function main() {
   const changes = readChanges(process.env.DS_GATE_SINCE || 'HEAD');
-  const ui = Object.keys(changes?.files || {}).filter((f) => /\.(tsx|jsx|css)$/.test(f) && !f.startsWith(`${lensDir}/`));
+  const apps = byApp(Object.keys(changes?.files || {}).filter((f) => /\.(tsx|jsx|css)$/.test(f) && !f.startsWith(`${lensDir}/`)), loadApps());
+  const ui = apps.flatMap(([, files]) => files);
   if (!ui.length) return pass();
 
   const statePath = resolve(execFileSync('git', ['rev-parse', '--git-path', 'ds-gate.json'], { encoding: 'utf8' }).trim());
   const state = (() => { try { return JSON.parse(readFileSync(statePath, 'utf8')); } catch { return {}; } })();
-  const hash = createHash('sha1').update(JSON.stringify(ui.map((f) => [f, changes.files[f], changes.files[f].status === 'added' && existsSync(f) ? readFileSync(f, 'utf8') : '']))).digest('hex');
+  const hash = createHash('sha1').update(JSON.stringify(ui.map((f) => [f, changes.files[f], changes.files[f].status === 'added' && existsSync(fromTop(f)) ? readFileSync(fromTop(f), 'utf8') : '']))).digest('hex');
   if (state.passed === hash) return pass();
   // Sent back and changed nothing: the agent chose to leave what's left (and said why), so it may finish.
   if (input.stop_hook_active && state.blocked === hash) { writeFileSync(statePath, JSON.stringify({ ...state, passed: hash, rounds: 0 })); return pass('the agent was sent back and changed nothing, so it may finish with the problems it left (its summary should say why).'); }
   const save = (s) => writeFileSync(statePath, JSON.stringify({ ...state, ...s }));
 
   const problems = [], notes = [], setup = [];
-  const audited = auditChange(ui, changes, notes);
-  if (audited.length) problems.push(`## ds-audit (${audited.length})\n\n${audited.join('\n')}`);
-  problems.push(...(await lensChange(ui, notes, setup)));
+  const many = apps.length > 1;
+  for (const [app, files] of apps) {
+    const audited = auditChange(app, files, changes, notes);
+    if (audited.length) problems.push(`## ds-audit${many ? ` (${app.name})` : ''} (${audited.length})\n\n${audited.join('\n')}`);
+  }
+  for (const [app, files] of apps) problems.push(...(await lensChange(app, files, notes, setup, many)));
   // The lens can't run on this machine yet (no Chromium): ask the agent once to set it up, then check again.
   if (setup.length && state.setup !== hash) {
     save({ setup: hash });
@@ -90,19 +127,20 @@ async function main() {
   });
 }
 
-// ds-audit's findings on the change's lines (a new file counts whole).
-function auditChange(ui, changes, notes) {
-  // The library's own files (folders of the lens's components.json) keep their code: ds-audit is for screens and stories.
-  const lib = (() => { try { return new Set(Object.values(JSON.parse(readFileSync(join(here, 'components.json'), 'utf8')).components || {}).map((c) => c.file && dirname(c.file)).filter(Boolean)); } catch { return new Set(); } })();
-  const files = ui.filter((f) => /\.[jt]sx$/.test(f) && existsSync(f) && (/\.stories\.[jt]sx$/.test(f) || !lib.has(dirname(f))));
+// ds-audit's findings on the change's lines (a new file counts whole), with the app's own ds-audit script.
+function auditChange(app, ui, changes, notes) {
+  // The library's own files (folders of the app's component list) keep their code: ds-audit is for screens and stories.
+  const lib = (() => { try { return new Set(Object.values(JSON.parse(readFileSync(join(here, app.components), 'utf8')).components || {}).map((c) => c.file && dirname(c.file)).filter(Boolean)); } catch { return new Set(); } })();
+  const files = ui.filter((f) => /\.[jt]sx$/.test(f) && existsSync(fromTop(f)) && (/\.stories\.[jt]sx$/.test(f) || !lib.has(dirname(f))));
   if (!files.length) return [];
-  if (!pkg.scripts?.['ds-audit']) { notes.push('No ds-audit script in package.json, so the static check was skipped.'); return []; }
+  if (!pkg.scripts?.[app.audit]) { notes.push(`No ${app.audit} script in package.json, so the static check was skipped.`); return []; }
   let out;
-  try { out = execSync(script('ds-audit', ['--report-only', ...files]), { encoding: 'utf8', env, stdio: ['ignore', 'pipe', 'ignore'], windowsHide: true }); }
-  catch (e) { notes.push(`ds-audit failed (${(e.stderr || e.message || '').toString().split('\n')[0]}).`); return []; }
+  try { out = execSync(script(app.audit, ['--report-only', ...files.map(fromRoot)]), { encoding: 'utf8', env, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true }); }
+  catch (e) { notes.push(`${app.audit} failed (${(e.stderr || e.message || '').toString().trim().split('\n')[0]}).`); return []; }
   const report = JSON.parse(out.trim().split('\n').filter((l) => l.startsWith('{')).pop() || '{}');
-  const what = { handRolled: (f) => `<${f.tag}> by hand: use ${f.use}`, unknownComponents: (f) => `<${f.name}> isn't a library component`, tokenViolations: (f) => `raw value ${f.value}: use a theme token (add one to the theme if none fits)`, placeholders: (f) => `placeholder text "${f.text}"`, ignoreWithoutReason: () => 'ds-audit-ignore without a reason' };
+  const what = { handRolled: (f) => `<${f.tag}> by hand: use ${f.use}`, unknownComponents: (f) => `<${f.name}> isn't a library component`, tokenViolations: (f) => `raw value ${f.value}: use a theme token (add one to the theme if none fits)`, placeholders: (f) => `placeholder text "${f.text}"`, restrictedImports: (f) => `imports ${f.value}: the ${app.name} uses its own library (AGENTS.md says which)`, ignoreWithoutReason: () => 'ds-audit-ignore without a reason' };
   return Object.entries(what).flatMap(([key, text]) => (report[key] || [])
+    .map((f) => ({ ...f, file: posix(relative(top, resolve(root, f.file))) }))
     .filter((f) => changeOf({ file: f.file, line: f.line, evidence: [f.value ?? f.tag ?? f.name ?? f.text].filter(Boolean) }, changes) === 'new')
     .map((f) => `- ${f.file}:${f.line} ${text(f)}`));
 }
@@ -189,13 +227,14 @@ const run = (args) => new Promise((ok) => {
   p.on('close', (code) => ok({ code, out, err }));
 });
 
-async function lensChange(ui, notes, setup) {
+async function lensChange(app, ui, notes, setup, many) {
   if (!existsSync(join(here, 'shots.mjs'))) return [];
-  const { routes, skipped, next } = routesFor(ui);
+  // Next.js: the app-router pages the change reaches; otherwise apps.json's routes.
+  const { routes, skipped, next } = nextApp ? routesFor(ui.map(fromRoot)) : { ...appRoutes(app, ui), next: false };
   if (skipped.length) notes.push(`Pages with route parameters aren't checked (${skipped.join(', ')}): check them with shots.mjs yourself.`);
-  if (next && !routes.length) return [];
-  const dev = ['dev:mock', 'dev'].find((s) => pkg.scripts?.[s]);
-  if (!dev) { notes.push('No dev script, so the lens check was skipped.'); return []; }
+  if (!routes.length) return [];
+  const dev = app.dev && pkg.scripts?.[app.dev] ? app.dev : null;
+  if (!dev) { notes.push(`No dev script for the ${app.name}, so its lens check was skipped.`); return []; }
   // shots.mjs's exit 2 is a setup problem: one it can say how to fix (Playwright or its Chromium missing) goes to the agent.
   const setupProblem = (err) => {
     const why = err.trim().split('\n').filter((l) => l.startsWith('ds-lens:')).join(' ') || err.trim().split('\n')[0];
@@ -212,15 +251,15 @@ async function lensChange(ui, notes, setup) {
   for (let t = Date.now(), running; next && (running = runningNext(dev)) && Date.now() - t < 120000; await sleep(500)) if (await up(running)) { url = running; break; }
   try {
     if (!url) {
-      const own = await startOwn(dev, 'ds-gate');
+      const own = await startOwn(dev, `ds-gate-${app.name}`);
       if (!own) { notes.push(`The \`${dev}\` script isn't a plain \`next dev\`, so the check doesn't start it and the lens was skipped: start the app's dev server the way you normally do and the check will use it.`); return []; }
       ({ url, stop } = own);
       if (!await answers(own)) { notes.push(`The dev server didn't come up within 2 minutes (${own.log}), so the lens check was skipped.`); return []; }
     }
-    const shot = await run(['--json', '--app', url, '--since', process.env.DS_GATE_SINCE || 'HEAD', ...(next ? routes : ['/'])]);
+    const shot = await run(['--json', '--app', url, '--app-root', app.root, '--since', process.env.DS_GATE_SINCE || 'HEAD', ...routes]);
     if (shot.code === 2) return setupProblem(shot.err);
     if (shot.err.trim()) notes.push(shot.err.trim().split('\n').join(' '));
-    return shot.out.split('\n').filter((l) => l.startsWith('{')).map((l) => JSON.parse(l)).filter((r) => r.toFix > 0 && r.prompt).map((r) => `## Lens: ${r.page} (${r.toFix} to fix)\n\n${r.prompt}`);
+    return shot.out.split('\n').filter((l) => l.startsWith('{')).map((l) => JSON.parse(l)).filter((r) => r.toFix > 0 && r.prompt).map((r) => `## Lens${many ? ` (${app.name})` : ''}: ${r.page} (${r.toFix} to fix)\n\n${r.prompt}`);
   } finally { stop(); }
 }
 

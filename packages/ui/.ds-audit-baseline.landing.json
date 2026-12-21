@@ -1,0 +1,266 @@
+{
+  "version": 1,
+  "note": "ds-audit baseline: existing findings that are allowed for now. It may only shrink (--prune-baseline); never add to it to make a check pass.",
+  "entries": {
+    "../../apps/landing/components/ChromeLogo.tsx": {
+      "raw-value": {
+        "#34A853": 1,
+        "#4285F4": 1,
+        "#EA4335": 1,
+        "#FBBC05": 1
+      }
+    },
+    "../../apps/landing/components/ConnectAgent.tsx": {
+      "hand-rolled": {
+        "button": 1
+      }
+    },
+    "../../apps/landing/components/EasterEgg.tsx": {
+      "raw-value": {
+        "rgba(": 1
+      }
+    },
+    "../../apps/landing/components/Navigation.tsx": {
+      "hand-rolled": {
+        "button": 1
+      }
+    },
+    "../../apps/landing/components/PillButton.tsx": {
+      "hand-rolled": {
+        "button": 1
+      }
+    },
+    "../../apps/landing/components/PixelIcons.tsx": {
+      "raw-value": {
+        "rgba(": 2
+      }
+    },
+    "../../apps/landing/docs/DocsLayout.tsx": {
+      "hand-rolled": {
+        "button": 1
+      },
+      "raw-value": {
+        "rgba(": 1,
+        "text-[13px]": 1,
+        "text-white": 2
+      }
+    },
+    "../../apps/landing/docs/Prose.tsx": {
+      "hand-rolled": {
+        "button": 1
+      },
+      "raw-value": {
+        "rgba(": 6
+      }
+    },
+    "../../apps/landing/docs/pages/AgentHandoff.tsx": {
+      "unknown-component": {
+        "REVIEWER_API_TOKEN": 2
+      }
+    },
+    "../../apps/landing/docs/pages/Install.tsx": {
+      "unknown-component": {
+        "YourApp": 1
+      }
+    },
+    "../../apps/landing/legal/AppsumoPage.tsx": {
+      "restricted-import": {
+        "../../../packages/ui/src/tokens/tokens.css?raw": 1
+      }
+    },
+    "../../apps/landing/legal/PrivacyPage.test.tsx": {
+      "placeholder": {
+        "TODO": 1
+      }
+    },
+    "../../apps/landing/loadLandingApp.tsx": {
+      "unknown-component": {
+        "App": 1,
+        "ExtendedResourceTools": 1,
+        "ResourceArticle": 1,
+        "ResourceTool": 1,
+        "ResourcesIndex": 1,
+        "ResourcesPage": 1
+      }
+    },
+    "../../apps/landing/resources/ExtendedResourceTools.test.tsx": {
+      "raw-value": {
+        "#000000": 1,
+        "#000001": 1,
+        "#010203": 1,
+        "#ffffff": 1,
+        "rgb(": 3
+      }
+    },
+    "../../apps/landing/resources/ExtendedResourceTools.tsx": {
+      "hand-rolled": {
+        "button": 3
+      },
+      "raw-value": {
+        "#202329": 1,
+        "#303640": 1,
+        "#336699": 1,
+        "#707680": 1,
+        "#727781": 1,
+        "#FFFFFF": 1,
+        "rgb(": 1
+      }
+    },
+    "../../apps/landing/resources/ResourceArticle.tsx": {
+      "hand-rolled": {
+        "button": 1
+      }
+    },
+    "../../apps/landing/resources/ResourceTool.test.tsx": {
+      "raw-value": {
+        "#000": 2,
+        "#777": 1,
+        "#fff": 1
+      }
+    },
+    "../../apps/landing/resources/ResourceTool.tsx": {
+      "hand-rolled": {
+        "button": 1
+      },
+      "raw-value": {
+        "#202329": 2,
+        "#FFFFFF": 1,
+        "#fff": 1
+      }
+    },
+    "../../apps/landing/resources/ResourcesIndex.tsx": {
+      "hand-rolled": {
+        "button": 4
+      }
+    },
+    "../../apps/landing/resources/ResourcesPage.test.tsx": {
+      "raw-value": {
+        "rgb(": 1
+      }
+    },
+    "../../apps/landing/resources/additionalContent.ts": {
+      "raw-value": {
+        "rgba(": 1
+      }
+    },
+    "../../apps/landing/resources/content.ts": {
+      "raw-value": {
+        "#202329": 1,
+        "#2256b8": 1,
+        "#646b75": 1,
+        "#d9dce1": 1,
+        "#ffffff": 1
+      }
+    },
+    "../../apps/landing/resources/extendedCalculations.test.ts": {
+      "raw-value": {
+        "#000": 6,
+        "#000000": 3,
+        "#000001": 2,
+        "#000011": 1,
+        "#001": 2,
+        "#00FF10": 1,
+        "#336699": 1,
+        "#369": 1,
+        "#fff": 7,
+        "#ffffff": 2,
+        "rgb(": 6,
+        "rgba(": 1
+      }
+    },
+    "../../apps/landing/resources/extendedCalculations.ts": {
+      "raw-value": {
+        "#202329": 1,
+        "#b44414": 1,
+        "rgb(": 2
+      }
+    },
+    "../../apps/landing/resources/fullBriefArticles.ts": {
+      "placeholder": {
+        "card 16": 1
+      },
+      "raw-value": {
+        "#336699": 1,
+        "#707680": 1,
+        "#727781": 1,
+        "#fff": 1,
+        "rgb(": 2
+      }
+    },
+    "../../apps/landing/resources/toolCalculations.test.ts": {
+      "raw-value": {
+        "#000": 2,
+        "#0a0a0a": 1,
+        "#0b0b0b": 1,
+        "#202329": 1,
+        "#777": 4,
+        "#AABB33": 1,
+        "#aB3": 1,
+        "#abcd": 1,
+        "#fff": 6,
+        "#ffffffff": 1,
+        "rgb(": 1
+      }
+    },
+    "../../apps/landing/sections/FAQ.tsx": {
+      "hand-rolled": {
+        "button": 1
+      }
+    },
+    "../../apps/landing/sections/FakeDashboard.tsx": {
+      "raw-value": {
+        "#1F3A2F": 2,
+        "#28C840": 1,
+        "#6B6560": 1,
+        "#A8A29A": 1,
+        "#B85F1F": 1,
+        "#E8853D": 5,
+        "#E8E5DF": 1,
+        "#FEBC2E": 1,
+        "#FF5F57": 1,
+        "#FFB000": 4,
+        "#FFFFFF": 2,
+        "#fff": 1,
+        "rgba(": 10
+      }
+    },
+    "../../apps/landing/sections/FeedbackJourney.tsx": {
+      "unknown-component": {
+        "Mark": 1
+      }
+    },
+    "../../apps/landing/sections/Hero.test.tsx": {
+      "unknown-component": {
+        "Hero": 3,
+        "Navigation": 2,
+        "ThemeProvider": 5
+      }
+    },
+    "../../apps/landing/sections/Hero.tsx": {
+      "hand-rolled": {
+        "button": 1
+      }
+    },
+    "../../apps/landing/sections/InstallPaths.tsx": {
+      "raw-value": {
+        "#FF4785": 1
+      },
+      "unknown-component": {
+        "item.Icon": 1
+      }
+    },
+    "../../apps/landing/sections/Integrations.tsx": {
+      "hand-rolled": {
+        "button": 1
+      },
+      "unknown-component": {
+        "Mark": 1
+      }
+    },
+    "../../apps/landing/sections/Pricing.tsx": {
+      "hand-rolled": {
+        "button": 1
+      }
+    }
+  }
+}

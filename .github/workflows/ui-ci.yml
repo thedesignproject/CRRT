@@ -5,12 +5,18 @@ on:
     paths:
       - 'packages/ui/**'
       - 'brain/design/**'
+      - 'apps/**'
+      - 'src/design-system/**'
+      - 'branding/**'
       - '.github/workflows/ui-ci.yml'
   push:
     branches: [trunk]
     paths:
       - 'packages/ui/**'
       - 'brain/design/**'
+      - 'apps/**'
+      - 'src/design-system/**'
+      - 'branding/**'
       - '.github/workflows/ui-ci.yml'
 
 concurrency:
@@ -38,6 +44,11 @@ jobs:
       - uses: oven-sh/setup-bun@v2
         with:
           bun-version: latest
+      # Root packages too: the dashboard's and the landing library's stories and audits import React and
+      # friends from the root install (a separate lockfile).
+      - name: Install root dependencies
+        working-directory: .
+        run: bun install --frozen-lockfile
       - run: bun install --frozen-lockfile
       - run: bun run typecheck
       - run: bun run lint
@@ -49,3 +60,7 @@ jobs:
           python3 -m pip install diff-cover==10.0.0
           bun run test:diff-coverage
       - run: bun run build-storybook --quiet
+      - run: bun run build-storybook:landing --quiet
+      # Each app against its own library; existing findings are in the baselines, which may only shrink.
+      - run: bun run ds-audit:ci
+      - run: bun run ds-audit:landing:ci

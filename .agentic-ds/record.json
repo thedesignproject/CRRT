@@ -114,6 +114,24 @@
           "scope": "shared",
           "version": "0.2.1"
         },
+        "apps/landing/main.tsx": {
+          "commit": "8dbf8e90e730b9ec2948e2376173af6d6bc29d2d",
+          "dirty": true,
+          "scope": "shared",
+          "version": "0.2.1"
+        },
+        "packages/ui/.storybook-landing/main.ts": {
+          "commit": "8dbf8e90e730b9ec2948e2376173af6d6bc29d2d",
+          "dirty": true,
+          "scope": "shared",
+          "version": "0.2.1"
+        },
+        "packages/ui/.storybook-landing/preview.tsx": {
+          "commit": "8dbf8e90e730b9ec2948e2376173af6d6bc29d2d",
+          "dirty": true,
+          "scope": "shared",
+          "version": "0.2.1"
+        },
         "packages/ui/.storybook/agent-manifest.d.mts": {
           "base": "5bb244807fd5b553f82da7c6a6d9ab2247148a20bd045878e17874a037d437a9",
           "commit": "8dbf8e90e730b9ec2948e2376173af6d6bc29d2d",
@@ -140,6 +158,12 @@
           "commit": "8dbf8e90e730b9ec2948e2376173af6d6bc29d2d",
           "scope": "copy",
           "source": "setup-storybook-mcp/scripts/ds-lens/app.js",
+          "version": "0.2.1"
+        },
+        "packages/ui/.storybook/ds-lens/apps.json": {
+          "commit": "8dbf8e90e730b9ec2948e2376173af6d6bc29d2d",
+          "dirty": true,
+          "scope": "scaffold",
           "version": "0.2.1"
         },
         "packages/ui/.storybook/ds-lens/components.mjs": {
@@ -273,9 +297,16 @@
         },
         "packages/ui/package.json": {
           "commit": "8dbf8e90e730b9ec2948e2376173af6d6bc29d2d",
+          "dirty": true,
           "keys": {
+            "/scripts/build-storybook:landing": {},
+            "/scripts/dev:landing:mock": {},
             "/scripts/ds-audit": {},
-            "/scripts/mcp-check": {}
+            "/scripts/ds-audit:landing": {},
+            "/scripts/ds-audit:landing:ci": {},
+            "/scripts/mcp-check": {},
+            "/scripts/postbuild-storybook:landing": {},
+            "/scripts/storybook:landing": {}
           },
           "scope": "shared",
           "version": "0.2.1"
@@ -303,6 +334,7 @@
       },
       "recorded": {
         "commit": "8dbf8e90e730b9ec2948e2376173af6d6bc29d2d",
+        "dirty": true,
         "version": "0.2.1"
       }
     }

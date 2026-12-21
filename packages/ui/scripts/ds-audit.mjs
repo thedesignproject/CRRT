@@ -2,14 +2,17 @@
 // ds-audit: zero-dependency design-system audit for JSX/TSX screens and stories.
 //
 //   node scripts/ds-audit.mjs [--manifest <path|url>] [--components A,B] [--report-only]
-//        [--warn rule,...] [--baseline <file> | --write-baseline <file> | --prune-baseline <file>] <files or dirs...>
+//        [--warn rule,...] [--forbid-import <path,...>] [--baseline <file> | --write-baseline <file> | --prune-baseline <file>] <files or dirs...>
 //
 // Prints one line of JSON: dsComponents, handRolled, unknownComponents,
 // tokenViolations, placeholders, dsShare, suppressed. Exits 1 when any violation is found
 // (0 with --report-only), 2 on usage errors.
 //
 // Rules: hand-rolled, unknown-component, raw-value (hex, colour functions, arbitrary and palette
-// Tailwind values), placeholder (and ignore-without-reason).
+// Tailwind values), placeholder, restricted-import (and ignore-without-reason).
+// --forbid-import packages/ui,@crrt/ui flags imports of those paths or packages (and anything under them), by
+// specifier or, for a relative import, by the repo-relative file it reaches: in a monorepo, which library a
+// screen may use. shortcut: aliases count only as written (@widget/design-system); list each alias a repo has.
 // --warn reports the listed rules without failing on them.
 //
 // Existing code (a baseline, like ESLint's bulk suppressions): --write-baseline records today's
@@ -27,7 +30,8 @@
 // storybook-static/manifests/components.json when it exists.
 // shortcut: regex scan, not a JSX parser; upgrade to an AST walk if false positives become a problem.
 import { readFileSync, writeFileSync, existsSync, statSync, readdirSync, realpathSync } from 'node:fs';
-import { join, extname, relative, sep } from 'node:path';
+import { join, extname, relative, sep, resolve, dirname } from 'node:path';
+import { execFileSync } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
 
 const SOURCE_EXT = new Set(['.jsx', '.tsx', '.js', '.ts', '.mjs']);
@@ -65,16 +69,17 @@ const ID_KEY = /\b\w*(?:id|order|ref|number|num|no|sku|code|invoice|ticket|issue
 const ID_WORD = /\b(?:order|invoice|ticket|issue|po|pr|no|ref|case|item)\.?\s*$/i;
 export const notAColour = (before) => ID_KEY.test(before) || ID_WORD.test(before);
 
-export const RULES = { handRolled: 'hand-rolled', unknownComponents: 'unknown-component', tokenViolations: 'raw-value', placeholders: 'placeholder' };
+export const RULES = { handRolled: 'hand-rolled', unknownComponents: 'unknown-component', tokenViolations: 'raw-value', placeholders: 'placeholder', restrictedImports: 'restricted-import' };
 const valueOf = (f) => f.tag ?? f.name ?? f.value ?? f.text;
 
 export function parseArgs(argv) {
-  const opts = { files: [], components: null, manifest: null, reportOnly: false, warn: [], baseline: null, baselineMode: null };
+  const opts = { files: [], components: null, manifest: null, reportOnly: false, warn: [], forbid: [], baseline: null, baselineMode: null };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (a === '--report-only') opts.reportOnly = true;
     else if (a === '--components') opts.components = (argv[++i] ?? '').split(',').map((s) => s.trim()).filter(Boolean);
     else if (a === '--manifest') opts.manifest = argv[++i];
+    else if (a === '--forbid-import') opts.forbid.push(...(argv[++i] ?? '').split(',').map((s) => s.trim().replace(/\/+$/, '')).filter(Boolean));
     else if (a === '--warn') opts.warn = (argv[++i] ?? '').split(',').map((s) => s.trim()).filter(Boolean);
     else if (['--baseline', '--write-baseline', '--prune-baseline'].includes(a)) {
       if (opts.baselineMode) throw new Error('use only one of --baseline, --write-baseline, --prune-baseline');
@@ -124,7 +129,8 @@ function collectFiles(paths) {
   const walk = (p) => {
     const st = statSync(p);
     if (st.isDirectory()) {
-      for (const name of readdirSync(p)) if (name !== 'node_modules' && !name.startsWith('.')) walk(join(p, name));
+      // Build output isn't source (a local apps/x/dist would also differ from CI's clean checkout).
+      for (const name of readdirSync(p)) if (!/^(node_modules|dist|build|coverage|storybook-static.*|\..*)$/.test(name)) walk(join(p, name));
     } else if (SOURCE_EXT.has(extname(p))) out.push(p);
   };
   for (const p of paths) walk(p);
@@ -160,11 +166,23 @@ export function stripComments(src) {
 
 const lineOf = (src, index) => src.slice(0, index).split('\n').length;
 
-export function auditSource(src, file, components) {
+// The repo root, for repo-relative import targets (the folder itself outside git).
+const repoRoot = () => { try { return execFileSync('git', ['rev-parse', '--show-toplevel'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim(); } catch { return process.cwd(); } };
+const under = (path, prefix) => path === prefix || path.startsWith(`${prefix}/`);
+
+// `forbid`: paths from the repo root or package names; `root`: the repo root (`file` is relative to the cwd).
+export function auditSource(src, file, components, { forbid = [], root = process.cwd() } = {}) {
   const code = stripComments(src);
   const known = components ?? new Set();
   const lower = new Map([...known].map((n) => [n.toLowerCase(), n]));
-  const result = { dsComponents: {}, handRolled: [], unknownComponents: [], tokenViolations: [], placeholders: [], dsUses: 0, intrinsic: 0 };
+  const result = { dsComponents: {}, handRolled: [], unknownComponents: [], tokenViolations: [], placeholders: [], restrictedImports: [], dsUses: 0, intrinsic: 0 };
+
+  // Static, side-effect and dynamic imports, and re-exports. The specifier stays the finding's value, so a baseline matches it.
+  if (forbid.length) for (const m of code.matchAll(/(?:\bfrom\s*|\bimport\s*\(?\s*)(['"])([^'"]+)\1/g)) {
+    const spec = m[2];
+    const target = spec.startsWith('.') ? relative(root, resolve(dirname(file), spec.split('?')[0])).split(sep).join('/') : spec;
+    if (forbid.some((p) => under(spec, p) || under(target, p))) result.restrictedImports.push({ rule: 'restricted-import', file, line: lineOf(code, m.index), value: spec });
+  }
 
   const imported = new Set();
   for (const m of code.matchAll(/import\s+(?:type\s+)?([^'";]+?)\s+from\s+['"][^'"]+['"]/g)) {
@@ -266,12 +284,12 @@ export function pruneBaseline(baseline, findings) {
   return toBaseline(out);
 }
 
-export function audit(files, components) {
-  const total = { files: files.length, dsComponents: {}, handRolled: [], unknownComponents: [], tokenViolations: [], placeholders: [], ignoreWithoutReason: [], suppressed: [], dsShare: null };
+export function audit(files, components, { forbid = [], root = forbid.length ? repoRoot() : process.cwd() } = {}) {
+  const total = { files: files.length, dsComponents: {}, handRolled: [], unknownComponents: [], tokenViolations: [], placeholders: [], restrictedImports: [], ignoreWithoutReason: [], suppressed: [], dsShare: null };
   let dsUses = 0;
   let intrinsic = 0;
   for (const file of files) {
-    const r = auditSource(readFileSync(file, 'utf8'), file, components);
+    const r = auditSource(readFileSync(file, 'utf8'), file, components, { forbid, root });
     for (const [k, v] of Object.entries(r.dsComponents)) total.dsComponents[k] = (total.dsComponents[k] ?? 0) + v;
     for (const key of [...Object.keys(RULES), 'ignoreWithoutReason', 'suppressed']) total[key].push(...r[key]);
     dsUses += r.dsUses;
@@ -290,7 +308,7 @@ async function main() {
   let opts;
   try { opts = parseArgs(process.argv.slice(2)); } catch (e) { console.error(e.message); process.exit(2); }
   if (opts.help || opts.files.length === 0) {
-    console.error('usage: ds-audit [--manifest <path|url>] [--components A,B] [--report-only] [--warn rule,...] [--baseline|--write-baseline|--prune-baseline <file>] <files or dirs...>');
+    console.error('usage: ds-audit [--manifest <path|url>] [--components A,B] [--report-only] [--warn rule,...] [--forbid-import <path,...>] [--baseline|--write-baseline|--prune-baseline <file>] <files or dirs...>');
     process.exit(opts.help ? 0 : 2);
   }
   let components;
@@ -301,7 +319,7 @@ async function main() {
   } catch (e) { console.error(`ds-audit: ${e.message}`); process.exit(2); }
   if (!components) console.error('ds-audit: no component list (use --manifest or --components); hand-rolled checks are off');
   // Paths relative to where it runs (the repo root), so a committed baseline works on any machine.
-  const report = audit(files.map((f) => relative(process.cwd(), f).split(sep).join('/')), components);
+  const report = audit(files.map((f) => relative(process.cwd(), f).split(sep).join('/')), components, { forbid: opts.forbid });
   const all = findingsOf(report);
   let failing = all;
   if (opts.baselineMode === 'write-baseline') { // a summary, not thousands of findings

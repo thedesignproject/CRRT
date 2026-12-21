@@ -29,6 +29,8 @@
   "include": [
     "src",
     "*.config.ts",
-    ".storybook"
+    ".storybook",
+    ".storybook-landing",
+    "landing"
   ]
 }

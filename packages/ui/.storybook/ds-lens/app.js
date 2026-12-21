@@ -23,7 +23,8 @@ function rootSelector(root) {
 
 // The corner button is hidden in automated browsers (navigator.webdriver) so it can't cover a control an
 // end-to-end test clicks; the shortcut and ?dsLens=on still work there.
-export function enableDsLens({ root, storybookUrl = manifest.storybookUrl, launcher = !navigator.webdriver } = {}) {
+// `components`: another component list (an app with its own library, e.g. components.landing.json); default components.json.
+export function enableDsLens({ root, components = manifest, storybookUrl = components.storybookUrl, launcher = !navigator.webdriver } = {}) {
   if (window.__dsLensApp) return window.__dsLensApp;
   // A page framed inside the app (a preview iframe) would get a second panel; the top page's lens is the one to use.
   if (window.top !== window) return (window.__dsLensApp = { on() {}, off() {}, toggle() {} });
@@ -69,11 +70,11 @@ export function enableDsLens({ root, storybookUrl = manifest.storybookUrl, launc
 
   // "See Button" opens the component's story, or its docs page when the list came from a library without Storybook.
   const storyLink = storybookUrl ? (id) => ({ href: `${storybookUrl.replace(/\/$/, '')}/?path=/story/${id}`, target: '_blank' })
-    : manifest.docsUrl ? (id) => ({ href: manifest.docsUrl.replace('{id}', id), target: '_blank' }) : null;
+    : components.docsUrl ? (id) => ({ href: components.docsUrl.replace('{id}', id), target: '_blank' }) : null;
 
   function on() {
     if (lens) return;
-    lens = mountLens({ root: rootSelector(root), manifest, storyLink, onClose: off });
+    lens = mountLens({ root: rootSelector(root), manifest: components, storyLink, onClose: off });
     remember(true);
     host.hidden = true;
   }

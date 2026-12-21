@@ -5,11 +5,16 @@
 //   node <lens folder>/components.mjs                    # Storybook when the repo has one, else tdpxl-lock.json, else shadcn's components.json
 //   node <lens folder>/components.mjs --url http://localhost:6006      # a running Storybook
 //   node <lens folder>/components.mjs --from storybook|tdpxl|shadcn|<folder>
+//   node <lens folder>/components.mjs --static storybook-static-landing --links http://localhost:6008 --out <file>
+//        (a second Storybook's build, its URL for "See X" links, and where to write the list)
 //
+// With Storybook, file paths are from the repo root (git's top level), so a library outside the Storybook's folder (a monorepo's
+// other package) is kept, and two libraries' files never look alike.
 // Run it from the repo root. Re-run after adding or renaming components (as a postbuild-storybook
 // script, or after `tdpxl add` / `shadcn add`).
 import { readFileSync, writeFileSync, existsSync, readdirSync, statSync, realpathSync } from 'node:fs';
-import { basename, dirname, join, relative, isAbsolute } from 'node:path';
+import { basename, dirname, join, relative, isAbsolute, resolve } from 'node:path';
+import { execFileSync } from 'node:child_process';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 // ds-lens.js is an ES module without a "type": "module" package around it (it also runs in browsers):
 // Node would print MODULE_TYPELESS_PACKAGE_JSON on every run, so that one warning is dropped.
@@ -23,6 +28,7 @@ const readJson = (p) => {
   try { return JSON.parse(readFileSync(p, 'utf8').replace(/\/\*[\s\S]*?\*\/|(?<![:"\w])\/\/.*$/gm, '').replace(/,(\s*[}\]])/g, '$1')); } catch { return null; }
 };
 const posix = (p) => p.split('\\').join('/');
+const repoRoot = () => { try { return execFileSync('git', ['rev-parse', '--show-toplevel'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim(); } catch { return process.cwd(); } };
 
 export const pascal = (s) => s.replace(/(?:^|[-_.])(\w)/g, (_, c) => c.toUpperCase());
 
@@ -87,33 +93,34 @@ function newestStory(dir, depth = 6) {
   return newest;
 }
 
-export async function fromStorybook(urlArg) {
+export async function fromStorybook(urlArg, { staticDir = 'storybook-static', links } = {}) {
   const scriptPort = (() => { try { return /(?:-p|--port)[ =](\d+)/.exec(JSON.parse(readFileSync('package.json', 'utf8')).scripts?.storybook || '')?.[1]; } catch { return null; } })();
-  const storybookUrl = (urlArg ?? `http://localhost:${scriptPort || 6006}`).replace(/\/$/, '');
-  const staticManifest = 'storybook-static/manifests/components.json';
+  const storybookUrl = (links ?? urlArg ?? `http://localhost:${scriptPort || 6006}`).replace(/\/$/, '');
+  const staticManifest = `${staticDir}/manifests/components.json`;
   let manifest;
   if (!urlArg && existsSync(staticManifest)) {
     manifest = JSON.parse(readFileSync(staticManifest, 'utf8'));
-    const index = 'storybook-static/index.json';
+    const index = `${staticDir}/index.json`;
     if (existsSync(index)) manifest = withIndex(manifest, JSON.parse(readFileSync(index, 'utf8')));
     const built = statSync(staticManifest).mtimeMs;
     console.log(`ds-lens: reading ${staticManifest} (built ${new Date(built).toLocaleString()})`);
     if (newestStory('.') > built) console.warn('ds-lens: warning: some stories are newer than storybook-static; rebuild Storybook (build-storybook) or pass --url to read the running one');
   } else {
-    manifest = await fetch(`${storybookUrl}/manifests/components.json`).then((r) => (r.ok ? r.json() : null)).catch(() => null);
+    manifest = await fetch(`${(urlArg ?? storybookUrl).replace(/\/$/, '')}/manifests/components.json`).then((r) => (r.ok ? r.json() : null)).catch(() => null);
     if (!manifest) { console.error(`ds-lens: no components manifest in ${staticManifest} or at ${storybookUrl} (build or start Storybook first)`); process.exit(2); }
-    manifest = withIndex(manifest, await fetch(`${storybookUrl}/index.json`).then((r) => (r.ok ? r.json() : null)).catch(() => null));
+    manifest = withIndex(manifest, await fetch(`${(urlArg ?? storybookUrl).replace(/\/$/, '')}/index.json`).then((r) => (r.ok ? r.json() : null)).catch(() => null));
   }
   const components = {};
+  const top = repoRoot();
   // Same rules as the lens: entries with a meta.component, minus screen stories.
   for (const c of libraryEntries(manifest)) {
-    // The source file, relative to the repo (an absolute path would leak this machine's layout into git).
+    // The source file, from the repo root (an absolute path would leak this machine's layout into git).
     const def = entryFile(c);
-    const file = def ? posix(isAbsolute(def) ? relative(process.cwd(), def) : def) : undefined;
+    const file = def ? posix(relative(top, isAbsolute(def) ? def : resolve(def))) : undefined;
     const local = file && !file.startsWith('..') ? file : undefined;
     // Storybook lists a file's other exports only when a story declares them as subcomponents, so read them from
     // the file: a Server Component part (CardFooter) has no source location in the browser and is known by name only.
-    const subs = new Set([...Object.keys(c.subcomponents ?? {}), ...(local && existsSync(local) ? exportedComponents(readFileSync(local, 'utf8'), local) : [])]);
+    const subs = new Set([...Object.keys(c.subcomponents ?? {}), ...(local && existsSync(join(top, local)) ? exportedComponents(readFileSync(join(top, local), 'utf8'), local) : [])]);
     subs.delete(c.name);
     components[c.id ?? c.name] = { id: c.id, name: c.name, file: local, stories: c.stories?.[0] ? [{ id: c.stories[0].id }] : [], subcomponents: subs.size ? Object.fromEntries([...subs].map((k) => [k, {}])) : undefined };
   }
@@ -162,8 +169,8 @@ async function main() {
   const url = opt('url');
   const from = opt('from') ?? (url || existsSync('.storybook') ? 'storybook' : existsSync('tdpxl-lock.json') ? 'tdpxl' : existsSync('components.json') ? 'shadcn' : null);
   if (!from) { console.error('ds-lens: no Storybook, tdpxl-lock.json or shadcn components.json here; run from the repo root or pass --from <folder>'); process.exit(2); }
-  const out = from === 'storybook' ? await fromStorybook(url) : fromLibrary(from);
-  const file = join(dirname(fileURLToPath(import.meta.url)), 'components.json');
+  const out = from === 'storybook' ? await fromStorybook(url, { staticDir: opt('static'), links: opt('links') }) : fromLibrary(from);
+  const file = opt('out') ?? join(dirname(fileURLToPath(import.meta.url)), 'components.json');
   // Sorted, so the live Storybook and a static build write the same bytes.
   out.components = Object.fromEntries(Object.entries(out.components).sort(([a], [b]) => a.localeCompare(b)));
   writeFileSync(file, JSON.stringify(out, null, 2) + '\n');

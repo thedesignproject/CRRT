@@ -4,7 +4,7 @@
     "components-button": {
       "id": "components-button",
       "name": "Button",
-      "file": "src/components/button.tsx",
+      "file": "packages/ui/src/components/button.tsx",
       "stories": [
         {
           "id": "components-button--default"
@@ -14,7 +14,7 @@
     "components-command": {
       "id": "components-command",
       "name": "Command",
-      "file": "src/components/command.tsx",
+      "file": "packages/ui/src/components/command.tsx",
       "stories": [
         {
           "id": "components-command--default"
@@ -34,7 +34,7 @@
     "components-dialog": {
       "id": "components-dialog",
       "name": "Dialog",
-      "file": "src/components/dialog.tsx",
+      "file": "packages/ui/src/components/dialog.tsx",
       "stories": [
         {
           "id": "components-dialog--default"
@@ -55,7 +55,7 @@
     "components-dropdownmenu": {
       "id": "components-dropdownmenu",
       "name": "DropdownMenu",
-      "file": "src/components/dropdown-menu.tsx",
+      "file": "packages/ui/src/components/dropdown-menu.tsx",
       "stories": [
         {
           "id": "components-dropdownmenu--default"
@@ -81,7 +81,7 @@
     "components-input": {
       "id": "components-input",
       "name": "Input",
-      "file": "src/components/input.tsx",
+      "file": "packages/ui/src/components/input.tsx",
       "stories": [
         {
           "id": "components-input--default"
@@ -91,7 +91,7 @@
     "components-kbd": {
       "id": "components-kbd",
       "name": "Kbd",
-      "file": "src/components/kbd.tsx",
+      "file": "packages/ui/src/components/kbd.tsx",
       "stories": [
         {
           "id": "components-kbd--default"
@@ -104,7 +104,7 @@
     "components-popover": {
       "id": "components-popover",
       "name": "Popover",
-      "file": "src/components/popover.tsx",
+      "file": "packages/ui/src/components/popover.tsx",
       "stories": [
         {
           "id": "components-popover--default"
@@ -119,7 +119,7 @@
     "components-select": {
       "id": "components-select",
       "name": "Select",
-      "file": "src/components/select.tsx",
+      "file": "packages/ui/src/components/select.tsx",
       "stories": [
         {
           "id": "components-select--default"
@@ -140,7 +140,7 @@
     "components-sheet": {
       "id": "components-sheet",
       "name": "Sheet",
-      "file": "src/components/sheet.tsx",
+      "file": "packages/ui/src/components/sheet.tsx",
       "stories": [
         {
           "id": "components-sheet--default"
@@ -159,7 +159,7 @@
     "components-spinner": {
       "id": "components-spinner",
       "name": "Spinner",
-      "file": "src/components/spinner.tsx",
+      "file": "packages/ui/src/components/spinner.tsx",
       "stories": [
         {
           "id": "components-spinner--default"
@@ -169,7 +169,7 @@
     "components-tabs": {
       "id": "components-tabs",
       "name": "Tabs",
-      "file": "src/components/tabs.tsx",
+      "file": "packages/ui/src/components/tabs.tsx",
       "stories": [
         {
           "id": "components-tabs--default"
@@ -184,7 +184,7 @@
     "components-tooltip": {
       "id": "components-tooltip",
       "name": "Tooltip",
-      "file": "src/components/tooltip.tsx",
+      "file": "packages/ui/src/components/tooltip.tsx",
       "stories": [
         {
           "id": "components-tooltip--default"
@@ -199,7 +199,7 @@
     "crrt-patterns-agentruncard": {
       "id": "crrt-patterns-agentruncard",
       "name": "AgentRunCard",
-      "file": "src/crrt/agent-run-card.tsx",
+      "file": "packages/ui/src/crrt/agent-run-card.tsx",
       "stories": [
         {
           "id": "crrt-patterns-agentruncard--default"
@@ -209,7 +209,7 @@
     "crrt-patterns-appshell": {
       "id": "crrt-patterns-appshell",
       "name": "AppShell",
-      "file": "src/crrt/app-shell.tsx",
+      "file": "packages/ui/src/crrt/app-shell.tsx",
       "stories": [
         {
           "id": "crrt-patterns-appshell--default"
@@ -223,7 +223,7 @@
     "crrt-patterns-carrotmark": {
       "id": "crrt-patterns-carrotmark",
       "name": "CarrotMark",
-      "file": "src/crrt/carrot-mark.tsx",
+      "file": "packages/ui/src/crrt/carrot-mark.tsx",
       "stories": [
         {
           "id": "crrt-patterns-carrotmark--default"
@@ -233,7 +233,7 @@
     "crrt-patterns-commandblock": {
       "id": "crrt-patterns-commandblock",
       "name": "CommandBlock",
-      "file": "src/crrt/command-block.tsx",
+      "file": "packages/ui/src/crrt/command-block.tsx",
       "stories": [
         {
           "id": "crrt-patterns-commandblock--default"
@@ -247,7 +247,7 @@
     "crrt-patterns-commentrow": {
       "id": "crrt-patterns-commentrow",
       "name": "CommentRow",
-      "file": "src/crrt/comment-row.tsx",
+      "file": "packages/ui/src/crrt/comment-row.tsx",
       "stories": [
         {
           "id": "crrt-patterns-commentrow--default"
@@ -257,7 +257,7 @@
     "crrt-patterns-connectionstatus": {
       "id": "crrt-patterns-connectionstatus",
       "name": "ConnectionStatus",
-      "file": "src/crrt/connection-status.tsx",
+      "file": "packages/ui/src/crrt/connection-status.tsx",
       "stories": [
         {
           "id": "crrt-patterns-connectionstatus--default"
@@ -267,7 +267,7 @@
     "crrt-patterns-emptystate": {
       "id": "crrt-patterns-emptystate",
       "name": "EmptyState",
-      "file": "src/crrt/empty-state.tsx",
+      "file": "packages/ui/src/crrt/empty-state.tsx",
       "stories": [
         {
           "id": "crrt-patterns-emptystate--default"
@@ -277,7 +277,7 @@
     "crrt-patterns-filtertabs": {
       "id": "crrt-patterns-filtertabs",
       "name": "FilterTabs",
-      "file": "src/crrt/filter-tabs.tsx",
+      "file": "packages/ui/src/crrt/filter-tabs.tsx",
       "stories": [
         {
           "id": "crrt-patterns-filtertabs--default"
@@ -287,7 +287,7 @@
     "crrt-patterns-initials": {
       "id": "crrt-patterns-initials",
       "name": "Initials",
-      "file": "src/crrt/initials.tsx",
+      "file": "packages/ui/src/crrt/initials.tsx",
       "stories": [
         {
           "id": "crrt-patterns-initials--default"
@@ -297,7 +297,7 @@
     "crrt-patterns-nextsteprow": {
       "id": "crrt-patterns-nextsteprow",
       "name": "NextStepRow",
-      "file": "src/crrt/next-step-row.tsx",
+      "file": "packages/ui/src/crrt/next-step-row.tsx",
       "stories": [
         {
           "id": "crrt-patterns-nextsteprow--default"
@@ -307,7 +307,7 @@
     "crrt-patterns-pin": {
       "id": "crrt-patterns-pin",
       "name": "Pin",
-      "file": "src/crrt/pin.tsx",
+      "file": "packages/ui/src/crrt/pin.tsx",
       "stories": [
         {
           "id": "crrt-patterns-pin--default"
@@ -317,7 +317,7 @@
     "crrt-patterns-pinnedpreview": {
       "id": "crrt-patterns-pinnedpreview",
       "name": "PinnedPreview",
-      "file": "src/crrt/pinned-preview.tsx",
+      "file": "packages/ui/src/crrt/pinned-preview.tsx",
       "stories": [
         {
           "id": "crrt-patterns-pinnedpreview--default"
@@ -330,7 +330,7 @@
     "crrt-patterns-promptblock": {
       "id": "crrt-patterns-promptblock",
       "name": "PromptBlock",
-      "file": "src/crrt/prompt-block.tsx",
+      "file": "packages/ui/src/crrt/prompt-block.tsx",
       "stories": [
         {
           "id": "crrt-patterns-promptblock--default"
@@ -340,7 +340,7 @@
     "crrt-patterns-quotameter": {
       "id": "crrt-patterns-quotameter",
       "name": "QuotaMeter",
-      "file": "src/crrt/quota-meter.tsx",
+      "file": "packages/ui/src/crrt/quota-meter.tsx",
       "stories": [
         {
           "id": "crrt-patterns-quotameter--default"
@@ -350,7 +350,7 @@
     "crrt-patterns-segmentedtabs": {
       "id": "crrt-patterns-segmentedtabs",
       "name": "SegmentedTabs",
-      "file": "src/crrt/segmented-tabs.tsx",
+      "file": "packages/ui/src/crrt/segmented-tabs.tsx",
       "stories": [
         {
           "id": "crrt-patterns-segmentedtabs--default"
@@ -360,7 +360,7 @@
     "crrt-patterns-setupchecklist": {
       "id": "crrt-patterns-setupchecklist",
       "name": "SetupChecklist",
-      "file": "src/crrt/setup-checklist.tsx",
+      "file": "packages/ui/src/crrt/setup-checklist.tsx",
       "stories": [
         {
           "id": "crrt-patterns-setupchecklist--default"
@@ -370,7 +370,7 @@
     "crrt-patterns-shortcutbar": {
       "id": "crrt-patterns-shortcutbar",
       "name": "ShortcutBar",
-      "file": "src/crrt/shortcut-bar.tsx",
+      "file": "packages/ui/src/crrt/shortcut-bar.tsx",
       "stories": [
         {
           "id": "crrt-patterns-shortcutbar--default"
@@ -380,7 +380,7 @@
     "crrt-patterns-statuschip": {
       "id": "crrt-patterns-statuschip",
       "name": "StatusChip",
-      "file": "src/crrt/status-chip.tsx",
+      "file": "packages/ui/src/crrt/status-chip.tsx",
       "stories": [
         {
           "id": "crrt-patterns-statuschip--default"
@@ -393,7 +393,7 @@
     "crrt-patterns-thread": {
       "id": "crrt-patterns-thread",
       "name": "Thread",
-      "file": "src/crrt/thread.tsx",
+      "file": "packages/ui/src/crrt/thread.tsx",
       "stories": [
         {
           "id": "crrt-patterns-thread--default"
@@ -403,7 +403,7 @@
     "crrt-patterns-uploaddropzone": {
       "id": "crrt-patterns-uploaddropzone",
       "name": "UploadDropzone",
-      "file": "src/crrt/upload-dropzone.tsx",
+      "file": "packages/ui/src/crrt/upload-dropzone.tsx",
       "stories": [
         {
           "id": "crrt-patterns-uploaddropzone--default"

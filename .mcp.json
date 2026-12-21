@@ -10,6 +10,10 @@
     "storybook": {
       "type": "http",
       "url": "http://localhost:6007/mcp"
+    },
+    "storybook-landing": {
+      "type": "http",
+      "url": "http://localhost:6008/mcp"
     }
   }
 }
