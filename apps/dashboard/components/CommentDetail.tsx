@@ -28,7 +28,7 @@ import {
   DropdownMenuTrigger,
 } from '@crrt/ui/components/dropdown-menu'
 import { Ellipsis, ExternalLink, MousePointer2 } from 'lucide-react'
-import { buttonVariants } from '@crrt/ui/components/button'
+import { Button } from '@crrt/ui/components/button'
 import { ExternalWorkDialog } from './ExternalWorkDialog'
 import { mocksEnabled } from '../lib/mocks'
 import { CHROME_WEB_STORE_URL } from '../lib/chrome-extension'
@@ -617,9 +617,12 @@ export function CommentDetail({
             <p className="text-sm text-muted-foreground max-w-sm mb-6">
               Comments you leave with the CRRT browser extension will appear here.
             </p>
-            <a href={CHROME_WEB_STORE_URL} target="_blank" rel="noopener noreferrer" className={buttonVariants({ intent: 'neutral', emphasis: 'stroke', size: 'sm' })}>
-              Add to Chrome <ExternalLink aria-hidden="true" />
-            </a>
+            {/* Same look as ProjectEmptyState's Add to Chrome, which neutral stroke alone doesn't give. */}
+            <Button asChild intent="neutral" emphasis="stroke" size="sm" className="rounded-10 border-transparent bg-background bg-clip-padding text-foreground shadow-none hover:bg-muted hover:text-foreground dark:border-input dark:bg-input/30 dark:hover:bg-input/50">
+              <a href={CHROME_WEB_STORE_URL} target="_blank" rel="noopener noreferrer">
+                Add to Chrome <ExternalLink aria-hidden="true" className="size-4" />
+              </a>
+            </Button>
           </div>
         </div>
       ) : selectedProject && !commentsLoading && !commentsError && projectComments.length === 0 ? (
