@@ -326,6 +326,86 @@ export const resourceCatalog: ResourceSummary[] = [
     "minutes": 2
   },
   {
+    "slug": "how-to-make-an-agent-reuse-components-instead-of-inventing-them",
+    "track": "agentic-workflows",
+    "title": "How to make an agent reuse components instead of inventing them",
+    "description": "Help an agent reuse components by naming the actual implementation, showing a supported usage, and defining when new patterns require approval.",
+    "takeaway": "Agent instructions that point to the components you already have.",
+    "minutes": 2
+  },
+  {
+    "slug": "which-design-rules-belong-in-linters-versus-human-review",
+    "track": "agentic-workflows",
+    "title": "Which design rules belong in linters versus human review?",
+    "description": "Put mechanically checkable design rules in automation when the project can express them reliably.",
+    "takeaway": "A split between rules a linter enforces and judgments people make.",
+    "minutes": 2
+  },
+  {
+    "slug": "how-to-evaluate-whether-design-system-context-improves-agent-output",
+    "track": "agentic-workflows",
+    "title": "How to evaluate whether design-system context improves agent output",
+    "description": "Evaluate design-system context by comparing similar bounded tasks under recorded conditions and reviewing reuse, correctness, and verification effort.",
+    "takeaway": "A fair before-and-after test of the context you give an agent.",
+    "minutes": 2
+  },
+  {
+    "slug": "how-to-break-a-large-design-change-into-reviewable-tasks",
+    "track": "agentic-workflows",
+    "title": "How to break a large design change into reviewable tasks",
+    "description": "Break a large design change into tasks with independently observable outcomes, explicit dependencies, and useful review boundaries.",
+    "takeaway": "A large change broken into slices that can each be reviewed.",
+    "minutes": 2
+  },
+  {
+    "slug": "how-to-pass-screenshots-and-element-context-to-an-agent",
+    "track": "agentic-workflows",
+    "title": "How to pass screenshots and element context to an agent",
+    "description": "Pass screenshots to an agent with a discoverable element reference, build, viewport, theme, state, and written outcome.",
+    "takeaway": "A handoff that gives the agent the state, the element, and the request.",
+    "minutes": 2
+  },
+  {
+    "slug": "how-to-handle-ambiguous-feedback-before-an-agent-starts",
+    "track": "agentic-workflows",
+    "title": "How to handle ambiguous feedback before an agent starts",
+    "description": "Handle ambiguous feedback by identifying the unresolved choice and obtaining a decision before implementing dependent work.",
+    "takeaway": "Ambiguous feedback resolved by its owner before work starts.",
+    "minutes": 2
+  },
+  {
+    "slug": "how-to-report-an-unsuccessful-agent-fix",
+    "track": "agentic-workflows",
+    "title": "How to report an unsuccessful agent fix",
+    "description": "Report an unsuccessful agent fix by linking the accepted request, describing the attempted result, and showing the remaining failure under reproducible conditions.",
+    "takeaway": "A bounded follow-up for a fix that did not work.",
+    "minutes": 2
+  },
+  {
+    "slug": "how-to-distinguish-a-convincing-mockup-from-a-working-flow",
+    "track": "ai-prototyping",
+    "title": "How to distinguish a convincing mockup from a working flow",
+    "description": "Distinguish a convincing mockup from a working flow by attempting a complete task with realistic data, failure, recovery, navigation, and observable results.",
+    "takeaway": "A check that the prototype works end to end, not just on screen.",
+    "minutes": 2
+  },
+  {
+    "slug": "how-to-review-generated-tables-with-realistic-data",
+    "track": "ai-prototyping",
+    "title": "How to review generated tables with realistic data",
+    "description": "Review generated tables with realistic row counts, long labels, empty values, sorting, selection, and narrow layouts.",
+    "takeaway": "A table review using realistic data and real table actions.",
+    "minutes": 2
+  },
+  {
+    "slug": "how-to-check-navigation-and-back-button-behavior-in-a-prototype",
+    "track": "ai-prototyping",
+    "title": "How to check navigation and back-button behavior in a prototype",
+    "description": "Review prototype navigation by checking direct links, in-app transitions, Back and Forward, reload, and state restoration.",
+    "takeaway": "A route-by-route check of navigation and the Back button.",
+    "minutes": 2
+  },
+  {
     "slug": "how-to-define-review-rounds-without-endless-revisions",
     "track": "ai-prototyping",
     "title": "How to define review rounds without endless revisions",
@@ -339,6 +419,14 @@ export const resourceCatalog: ResourceSummary[] = [
     "title": "How to distinguish product feedback from new project scope",
     "description": "Distinguish product feedback from new project scope by comparing the request with the accepted task, behavior, and review criteria.",
     "takeaway": "A clear line between feedback and new scope, with an owner.",
+    "minutes": 2
+  },
+  {
+    "slug": "manual-prompts-versus-mcp-feedback-handoff",
+    "track": "agentic-workflows",
+    "title": "Manual prompts versus MCP feedback handoff",
+    "description": "Manual prompts and MCP retrieval differ in how context reaches an agent.",
+    "takeaway": "How to choose between a copied prompt and a CRRT MCP connection.",
     "minutes": 2
   },
   {
