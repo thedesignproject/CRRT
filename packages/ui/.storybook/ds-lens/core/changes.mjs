@@ -12,7 +12,10 @@ export function parseDiff(diff) {
   for (const line of String(diff || '').split('\n')) {
     if (line.startsWith('diff --git ')) { cur = null; continue; }
     if (line.startsWith('+++ ')) {
-      const path = line.slice(4).replace(/^b\//, '');
+      // git quotes a path with special characters ("b/a \"b\".tsx"), C-style; JSON reads the escapes it uses.
+      let path = line.slice(4).replace(/\t$/, '');
+      if (path.startsWith('"')) { try { path = JSON.parse(path); } catch {} }
+      path = path.replace(/^b\//, '');
       cur = path === '/dev/null' ? null : (files[path] = { status: 'modified', ranges: [], added: [] });
       continue;
     }

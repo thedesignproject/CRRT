@@ -18,7 +18,7 @@
     "storybook:landing": "storybook dev -p 6008 -c .storybook-landing",
     "build-storybook:landing": "storybook build -c .storybook-landing -o storybook-static-landing",
     "postbuild-storybook:landing": "node .storybook/ds-lens/components.mjs --static storybook-static-landing --links http://localhost:6008 --out .storybook/ds-lens/components.landing.json",
-    "dev:landing:mock": "cd ../.. && SUPABASE_URL=http://127.0.0.1:54321 SUPABASE_KEY=local-preview-only VITE_API_BASE=http://127.0.0.1:54321/api node_modules/.bin/vite --config packages/ui/scripts/landing-mock.vite.config.mjs --host 127.0.0.1 --strictPort",
+    "dev:landing:mock": "cd ../.. && node_modules/.bin/vite --config packages/ui/scripts/landing-mock.vite.config.mjs --host 127.0.0.1 --strictPort",
     "typecheck": "tsc --noEmit",
     "lint": "node scripts/lint.mjs",
     "tdpxl:check": "tdpxl check",

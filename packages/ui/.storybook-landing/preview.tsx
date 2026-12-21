@@ -41,7 +41,8 @@ const preview: Preview = {
     },
   },
   initialGlobals: { theme: "light" },
-  parameters: { backgrounds: { disable: true }, docs: { codePanel: true } },
+  // The lens's quick component list is the landing library's, not the dashboard's components.json.
+  parameters: { backgrounds: { disable: true }, docs: { codePanel: true }, dsLens: { quick: "components.landing.json" } },
   decorators: [withDsLens, themeDecorator],
 };
 

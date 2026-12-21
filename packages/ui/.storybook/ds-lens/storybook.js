@@ -3,6 +3,7 @@
 //   // .storybook/preview.tsx
 //   import { withDsLens, dsLensGlobalTypes } from './ds-lens/storybook.js';
 //   const preview = { decorators: [withDsLens], globalTypes: dsLensGlobalTypes, … };
+//   // A second library's Storybook: parameters: { dsLens: { quick: 'components.landing.json' } } (its list, next to this file)
 //
 // Storybook's preview hooks are imported under other names: they aren't React hooks, and
 // the React rules-of-hooks lint rule would otherwise reject them inside a decorator.
@@ -67,7 +68,7 @@ export function withDsLens(Story, context) {
       lens = null;
       return;
     }
-    if (!lens || !document.getElementById('ds-lens')) lens = mountLens({ root: '#storybook-root', onClose: turnOff, quickManifestUrl: new URL(QUICK, import.meta.url).href, subject: () => subject, entryId: () => entryId });
+    if (!lens || !document.getElementById('ds-lens')) lens = mountLens({ root: '#storybook-root', onClose: turnOff, quickManifestUrl: new URL(context.parameters?.dsLens?.quick ?? QUICK, import.meta.url).href, subject: () => subject, entryId: () => entryId });
     else lens.refresh();
   }, [on, context.id]);
 

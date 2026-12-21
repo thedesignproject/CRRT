@@ -1,8 +1,12 @@
 // @vitest-environment node
+import { execFileSync } from 'node:child_process';
+import { mkdtempSync, mkdirSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { auditSource } from './ds-audit.mjs';
 import { appRoutes, byApp, loadApps } from '../.storybook/ds-lens/gate.mjs';
-import { rebase } from '../.storybook/ds-lens/git-changes.mjs';
+import { readChanges, rebase } from '../.storybook/ds-lens/git-changes.mjs';
 
 describe('ds-audit --forbid-import', () => {
   const imports = (src, file, forbid) => auditSource(src, file, new Set(), { forbid, root: '/repo' }).restrictedImports.map((f) => [f.line, f.value]);
@@ -11,6 +15,10 @@ describe('ds-audit --forbid-import', () => {
     const src = "import { Button } from '@crrt/ui/components/button'\nimport tokens from '../../../packages/ui/src/tokens/tokens.css?raw'\nimport '../../packages/ui/.storybook/ds-lens/app.js'\nconst m = import('@crrt/ui')\nimport { Badge } from '@crrt/uikit'";
     expect(imports(src, '/repo/apps/landing/legal/Page.tsx', ['packages/ui/src', '@crrt/ui'])).toEqual([[1, '@crrt/ui/components/button'], [2, '../../../packages/ui/src/tokens/tokens.css?raw'], [4, '@crrt/ui']]);
     expect(imports("export { Surface } from '../../src/design-system'\nimport { x } from '@widget/design-system/theme'", '/repo/apps/dashboard/App.tsx', ['src/design-system', '@widget/design-system'])).toEqual([[1, '../../src/design-system'], [2, '@widget/design-system/theme']]);
+  });
+
+  it('reads static backtick specifiers and skips templates', () => {
+    expect(imports("const a = import(`@crrt/ui/components/button`)\nconst b = import(`@crrt/ui/${name}`)", '/repo/apps/landing/App.tsx', ['@crrt/ui'])).toEqual([[1, '@crrt/ui/components/button']]);
   });
 
   it('is off without --forbid-import', () => {
@@ -39,5 +47,30 @@ describe('ds-gate apps', () => {
     const changes = { since: 'HEAD', files: { 'apps/landing/App.tsx': { status: 'added' }, 'src/design-system/theme.tsx': { status: 'added' } } };
     expect(Object.keys(rebase(changes, 'apps/landing').files)).toEqual(['App.tsx', 'src/design-system/theme.tsx']);
     expect(rebase(changes, '')).toBe(changes);
+  });
+});
+
+describe('readChanges', () => {
+  it('counts a move into another app as new there, reads quoted and untracked names, and filters before reading', () => {
+    const repo = mkdtempSync(join(tmpdir(), 'ds-changes-'));
+    const git = (...a) => execFileSync('git', ['-C', repo, '-c', 'user.name=t', '-c', 'user.email=t@t', ...a]);
+    git('init', '-q');
+    mkdirSync(join(repo, 'apps/dashboard'), { recursive: true });
+    mkdirSync(join(repo, 'apps/landing'), { recursive: true });
+    writeFileSync(join(repo, 'apps/dashboard/Card.tsx'), 'export const Card = () => <div />\n');
+    writeFileSync(join(repo, 'apps/landing/a "b".tsx'), 'export const A = 1\n');
+    git('add', '.'); git('commit', '-qm', 'init');
+    git('mv', 'apps/dashboard/Card.tsx', 'apps/landing/Card.tsx');
+    writeFileSync(join(repo, 'apps/landing/a "b".tsx'), 'export const A = 2\n');
+    writeFileSync(join(repo, 'apps/landing/new file.tsx'), 'export const B = 1\n');
+    const cwd = process.cwd();
+    process.chdir(repo);
+    try {
+      const all = readChanges('HEAD');
+      expect(Object.keys(all.files).sort()).toEqual(['apps/landing/Card.tsx', 'apps/landing/a "b".tsx', 'apps/landing/new file.tsx']);
+      expect(all.files['apps/landing/Card.tsx'].ranges).toEqual([[1, 1]]);
+      expect(all.files['apps/landing/a "b".tsx'].text).toBe('export const A = 2\n');
+      expect(Object.keys(readChanges('HEAD', (f) => f.startsWith('apps/dashboard/')) ?? {})).toEqual([]);
+    } finally { process.chdir(cwd); }
   });
 });

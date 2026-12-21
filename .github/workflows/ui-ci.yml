@@ -8,6 +8,9 @@ on:
       - 'apps/**'
       - 'src/design-system/**'
       - 'branding/**'
+      - 'bun.lock'
+      - 'package.json'
+      - '.nvmrc'
       - '.github/workflows/ui-ci.yml'
   push:
     branches: [trunk]
@@ -17,6 +20,9 @@ on:
       - 'apps/**'
       - 'src/design-system/**'
       - 'branding/**'
+      - 'bun.lock'
+      - 'package.json'
+      - '.nvmrc'
       - '.github/workflows/ui-ci.yml'
 
 concurrency:

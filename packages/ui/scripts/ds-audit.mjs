@@ -178,8 +178,10 @@ export function auditSource(src, file, components, { forbid = [], root = process
   const result = { dsComponents: {}, handRolled: [], unknownComponents: [], tokenViolations: [], placeholders: [], restrictedImports: [], dsUses: 0, intrinsic: 0 };
 
   // Static, side-effect and dynamic imports, and re-exports. The specifier stays the finding's value, so a baseline matches it.
-  if (forbid.length) for (const m of code.matchAll(/(?:\bfrom\s*|\bimport\s*\(?\s*)(['"])([^'"]+)\1/g)) {
+  // A backtick specifier counts when it's static (no ${…}).
+  if (forbid.length) for (const m of code.matchAll(/(?:\bfrom\s*|\bimport\s*\(?\s*)(['"`])([^'"`]+)\1/g)) {
     const spec = m[2];
+    if (spec.includes('${')) continue;
     const target = spec.startsWith('.') ? relative(root, resolve(dirname(file), spec.split('?')[0])).split(sep).join('/') : spec;
     if (forbid.some((p) => under(spec, p) || under(target, p))) result.restrictedImports.push({ rule: 'restricted-import', file, line: lineOf(code, m.index), value: spec });
   }

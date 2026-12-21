@@ -78,11 +78,16 @@ const win = process.platform === 'win32';
 const pathKey = Object.keys(process.env).find((k) => k.toUpperCase() === 'PATH') || 'PATH';
 const env = { ...process.env, [pathKey]: `${join(root, 'node_modules', '.bin')}${delimiter}${process.env[pathKey]}` };
 const quote = (a) => (/^[\w./:@=-]+$/.test(a) ? a : `"${a.replace(/"/g, '\\"')}"`);
-const script = (name, extra) => [pkg.scripts[name], ...extra.map(quote)].join(' ');
+// The script's own text runs in sh with the arguments as "$@", so a changed file's name is never shell syntax.
+// shortcut: Windows (cmd has no "$@") still quotes them into one string; use a Node runner there if names misbehave.
+const runScript = (name, args, opts) => (win ? execSync([pkg.scripts[name], ...args.map(quote)].join(' '), opts) : execFileSync('sh', ['-c', `${pkg.scripts[name]} "$@"`, name, ...args], opts));
+// Source files the checks read (types-only files aren't UI).
+const CODE = /\.(tsx|jsx|ts|mts|js|mjs|css)$/;
+const isCode = (f) => CODE.test(f) && !/\.d\.m?ts$/.test(f);
 
 async function main() {
-  const changes = readChanges(process.env.DS_GATE_SINCE || 'HEAD');
-  const apps = byApp(Object.keys(changes?.files || {}).filter((f) => /\.(tsx|jsx|css)$/.test(f) && !f.startsWith(`${lensDir}/`)), loadApps());
+  const changes = readChanges(process.env.DS_GATE_SINCE || 'HEAD', (f) => isCode(f) && !f.startsWith(`${lensDir}/`));
+  const apps = byApp(Object.keys(changes?.files || {}), loadApps());
   const ui = apps.flatMap(([, files]) => files);
   if (!ui.length) return pass();
 
@@ -131,11 +136,12 @@ async function main() {
 function auditChange(app, ui, changes, notes) {
   // The library's own files (folders of the app's component list) keep their code: ds-audit is for screens and stories.
   const lib = (() => { try { return new Set(Object.values(JSON.parse(readFileSync(join(here, app.components), 'utf8')).components || {}).map((c) => c.file && dirname(c.file)).filter(Boolean)); } catch { return new Set(); } })();
-  const files = ui.filter((f) => /\.[jt]sx$/.test(f) && existsSync(fromTop(f)) && (/\.stories\.[jt]sx$/.test(f) || !lib.has(dirname(f))));
+  // .ts files too: a re-export can import the other app's library.
+  const files = ui.filter((f) => !f.endsWith('.css') && existsSync(fromTop(f)) && (/\.stories\.[jt]sx$/.test(f) || !lib.has(dirname(f))));
   if (!files.length) return [];
   if (!pkg.scripts?.[app.audit]) { notes.push(`No ${app.audit} script in package.json, so the static check was skipped.`); return []; }
   let out;
-  try { out = execSync(script(app.audit, ['--report-only', ...files.map(fromRoot)]), { encoding: 'utf8', env, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true }); }
+  try { out = runScript(app.audit, ['--report-only', ...files.map(fromRoot)], { encoding: 'utf8', env, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true }); }
   catch (e) { notes.push(`${app.audit} failed (${(e.stderr || e.message || '').toString().trim().split('\n')[0]}).`); return []; }
   const report = JSON.parse(out.trim().split('\n').filter((l) => l.startsWith('{')).pop() || '{}');
   const what = { handRolled: (f) => `<${f.tag}> by hand: use ${f.use}`, unknownComponents: (f) => `<${f.name}> isn't a library component`, tokenViolations: (f) => `raw value ${f.value}: use a theme token (add one to the theme if none fits)`, placeholders: (f) => `placeholder text "${f.text}"`, restrictedImports: (f) => `imports ${f.value}: the ${app.name} uses its own library (AGENTS.md says which)`, ignoreWithoutReason: () => 'ds-audit-ignore without a reason' };
@@ -257,7 +263,7 @@ async function lensChange(app, ui, notes, setup, many) {
       ({ url, stop } = own);
       if (!await answers(own)) { notes.push(`The dev server didn't come up within 2 minutes (${own.log}), so the lens check was skipped.`); return []; }
     }
-    const shot = await run(['--json', '--app', url, '--app-root', app.root, '--since', process.env.DS_GATE_SINCE || 'HEAD', ...routes]);
+    const shot = await run(['--json', '--app', url, '--app-root', app.root, '--only', app.files.join(','), '--since', process.env.DS_GATE_SINCE || 'HEAD', ...routes]);
     if (shot.code === 2) return setupProblem(shot.err);
     if (shot.err.trim()) notes.push(shot.err.trim().split('\n').join(' '));
     return shot.out.split('\n').filter((l) => l.startsWith('{')).map((l) => JSON.parse(l)).filter((r) => r.toFix > 0 && r.prompt).map((r) => `## Lens${many ? ` (${app.name})` : ''}: ${r.page} (${r.toFix} to fix)\n\n${r.prompt}`);
