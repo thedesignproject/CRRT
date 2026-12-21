@@ -3,6 +3,7 @@ import { useState } from "react";
 import {
   CommandBlock,
   ConnectionStatus,
+  PromptBlock,
   QuotaMeter,
   SegmentedTabs,
   SetupChecklist,
@@ -24,6 +25,27 @@ export const Command: Story = {
         command="claude mcp add --scope user --transport http crrt https://crrt.ai/mcp"
         steps={["Run it once per machine.", "Restart your agent."]}
       />
+    </Frame>
+  ),
+};
+
+/** `copyLabel` names the button for text that isn't a prompt, such as a script tag. */
+export const Prompt: Story = {
+  render: () => (
+    <Frame>
+      <div className="flex flex-col gap-4">
+        <PromptBlock
+          header={<span className="px-1.5 font-medium text-text-body">Paste this into your coding agent</span>}
+          prompt="Set up CRRT visual feedback in this site for project proj_acme."
+          highlight={["proj_acme"]}
+        />
+        <PromptBlock
+          header={<span className="px-1.5 font-medium text-text-body">Paste this into your site’s &lt;head&gt;</span>}
+          prompt={'<script src="https://cdn.jsdelivr.net/npm/@thedesignproject/crrt@0/dist/crrt.js" data-project="proj_acme" defer></script>'}
+          highlight={["proj_acme"]}
+          copyLabel="Copy tag"
+        />
+      </div>
     </Frame>
   ),
 };

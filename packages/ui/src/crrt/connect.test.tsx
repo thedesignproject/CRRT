@@ -203,6 +203,12 @@ describe("CommandBlock", () => {
 });
 
 describe("PromptBlock", () => {
+  it("labels the copy button for text that isn't a prompt", () => {
+    render(<PromptBlock header="Paste into <head>" prompt="<script></script>" copyLabel="Copy tag" />);
+    expect(screen.getByRole("button", { name: "Copy tag" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Copy prompt" })).toBeNull();
+  });
+
   beforeEach(() => vi.useFakeTimers());
 
   it("highlights the project's values and copies the exact prompt", async () => {

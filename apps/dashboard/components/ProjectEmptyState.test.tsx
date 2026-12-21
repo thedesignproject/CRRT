@@ -1,8 +1,8 @@
-import { fireEvent, render, screen } from '@testing-library/react'
+import { fireEvent, render, screen, within } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
 import { ProjectEmptyState } from './ProjectEmptyState'
 import { landingRoute } from '../lib/routes'
-import { setupPrompt } from '../lib/setup-prompt'
+import { scriptTag, setupPrompt } from '../lib/setup-prompt'
 import { CHROME_WEB_STORE_URL } from '../lib/chrome-extension'
 
 describe('ProjectEmptyState', () => {
@@ -34,6 +34,9 @@ describe('ProjectEmptyState', () => {
     const onOpenSettings = vi.fn()
     render(<ProjectEmptyState projectId="project-1" onOpenSettings={onOpenSettings} />)
     const section = screen.getByRole('region', { name: 'Site not built with React?' })
+    expect(section.querySelector('pre')).toHaveTextContent(scriptTag('project-1'))
+    expect(within(section).getByRole('button', { name: 'Copy tag' })).toBeInTheDocument()
+    expect(section).toHaveTextContent('Can’t change the code? Use the Chrome extension')
     expect(section).toHaveTextContent('Add your site’s domain to this project so its feedback lands here. Once the project lists a domain, only listed domains can send feedback.')
     expect(screen.getByRole('link', { name: 'Add to Chrome' })).toHaveAttribute('href', CHROME_WEB_STORE_URL)
     fireEvent.click(screen.getByRole('button', { name: 'Add your domain' }))
