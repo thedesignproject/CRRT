@@ -19,3 +19,15 @@ export const Default: StoryObj = {
     />
   ),
 };
+
+/** `copyLabel` names the button for text that isn't a prompt, such as a script tag. */
+export const ScriptTag: StoryObj = {
+  render: () => (
+    <PromptBlock
+      header={<span className="px-1.5 font-medium text-text-body">Paste this into your site’s &lt;head&gt;</span>}
+      prompt={'<script src="https://cdn.jsdelivr.net/npm/@thedesignproject/crrt@0/dist/crrt.js" data-project="proj_acme" defer></script>'}
+      highlight={["proj_acme"]}
+      copyLabel="Copy tag"
+    />
+  ),
+};

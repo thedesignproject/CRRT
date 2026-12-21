@@ -32,7 +32,8 @@ describe('built public pages', () => {
     expect(markdown).toBe(pages[page.path].markdown)
     expect(markdown).toContain('# ')
     expect(markdown.length).toBeGreaterThan(500)
-    expect(markdown).not.toMatch(/<script|<style|<svg|localhost:5173/)
+    // Code samples may show tags (the script-tag install does); page markup must never leak outside them.
+    expect(markdown.replace(/```[\s\S]*?```/g, '')).not.toMatch(/<script|<style|<svg|localhost:5173/)
     window.happyDOM.abort()
   })
   it('keeps the app shell separate and makes Docs discoverable in homepage HTML', () => {

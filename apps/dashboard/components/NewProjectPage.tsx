@@ -2,10 +2,11 @@ import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { CommandBlock, ConnectionStatus, InlineCode, PromptBlock, SegmentedTabs } from '@crrt/ui/crrt'
 import type { ProjectKeyAvailability } from '../api'
 import { landingRoute, route } from '../lib/routes'
-import { setupPrompt } from '../lib/setup-prompt'
+import { CHROME_WEB_STORE_URL } from '../lib/chrome-extension'
+import { scriptTag, setupPrompt } from '../lib/setup-prompt'
 import { isValidProjectKey, slugify } from '../lib/utils'
 
-const METHODS = ['Prompt', 'MCP'] as const
+const METHODS = ['Prompt', 'Script tag', 'MCP'] as const
 // Studio input styling; Base UI's Input would pull a second React into the dashboard bundle.
 const inputClass = 'h-8 w-full min-w-0 rounded-lg border border-input bg-transparent px-2.5 py-1 text-sm outline-none transition-colors placeholder:text-muted-foreground focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 dark:bg-input/30'
 type Method = (typeof METHODS)[number]
@@ -134,7 +135,7 @@ export function NewProjectPage({ apiBase, first = false, checkAvailability, onCr
           <h1 className="text-2xl leading-tight font-semibold tracking-tight text-text-strong">{firstVisit ? 'Create your first project' : 'New project'}</h1>
           <p className="text-text-body">{planRequired
             ? 'First choose how to run CRRT. Then name your project, and your coding agent installs it.'
-            : 'Name it, then your coding agent installs CRRT with this project’s ID. Paste a prompt, or connect MCP once.'}</p>
+            : 'Name it, then install CRRT with this project’s ID: paste a prompt into your coding agent, or add one script tag to any site. Connecting MCP is optional.'}</p>
         </header>
 
         {planRequired ? (
@@ -182,6 +183,14 @@ export function NewProjectPage({ apiBase, first = false, checkAvailability, onCr
               <SegmentedTabs label="Setup method" options={METHODS} value={method} onChange={setMethod} />
               {method === 'Prompt' ? (
                 <PromptBlock highlight={[projectId]} prompt={setupPrompt(projectId)} disabled={!ready} beforeCopy={copyWith(setupPrompt)} header={promptHeader('Paste this into your coding agent')} />
+              ) : method === 'Script tag' ? (
+                <>
+                  <PromptBlock highlight={[projectId]} prompt={scriptTag(projectId)} disabled={!ready} beforeCopy={copyWith(scriptTag)} copyLabel="Copy tag" header={promptHeader('Paste this into your site’s <head>')} />
+                  <p className="text-sm text-text-body">
+                    Works on any site, with or without React: Astro, Webflow, Framer, WordPress or plain HTML.
+                    No access to the code? <a href={CHROME_WEB_STORE_URL} target="_blank" rel="noopener noreferrer" className="font-medium text-text-strong hover:underline">Use the Chrome extension</a>.
+                  </p>
+                </>
               ) : (
                 <>
                   <CommandBlock

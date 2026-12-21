@@ -1,6 +1,6 @@
 {
   "name": "@thedesignproject/crrt",
-  "version": "0.3.29",
+  "version": "0.3.30",
   "description": "CRRT 🥕 visual feedback capture for React apps",
   "license": "Apache-2.0",
   "repository": {
@@ -14,6 +14,8 @@
   "type": "module",
   "main": "dist/crrt.umd.js",
   "module": "dist/crrt.es.js",
+  "unpkg": "dist/crrt.js",
+  "jsdelivr": "dist/crrt.js",
   "types": "dist/index.d.ts",
   "exports": {
     ".": {
@@ -38,7 +40,7 @@
     "test": "vitest run",
     "test:coverage": "vitest run --coverage",
     "test:diff-coverage": "bash scripts/check-diff-coverage.sh",
-    "build": "tsc && vite build",
+    "build": "tsc && vite build && vite build --config vite.script.config.ts",
     "build:dashboard": "vite build --config apps/dashboard/vite.config.ts",
     "build:extension": "wxt build --config apps/extension/wxt.config.ts",
     "package:extension": "bun scripts/package-extension.ts",
