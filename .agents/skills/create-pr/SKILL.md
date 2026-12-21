@@ -25,6 +25,10 @@ Add only the parts that help this reviewer, in this order.
 
 For internal changes, describe who is affected and what gets easier or safer. Keep exact technical details when they matter to a decision. Avoid file inventories, unexplained acronyms, copied commit messages, empty headings and filler. Never claim the change is live just because a PR exists.
 
+## Include visuals when the interface changes
+
+Run `node .agents/skills/create-pr/review/plan.mjs origin/<target>` from the repo root after committing the intended changes and refreshing the target. Compare its output with the real diff. Skip media for non-UI work. If UI changed, follow the [capture guide](capture.md) before publishing: at most 6 screens and 2 recordings, and setup or tooling PRs show 1–3 representative screens with no video. If the UI changed but the plan is empty, check the detection rules before continuing. Use the project’s screenshots section when present. Otherwise add “See the change” before the checklist or after the opening explanation. If the body cannot contain media, use the author comment option in the guide. Keep the other pages collapsed. On updates preserve current evidence and replace outdated evidence.
+
 ## Publish and verify
 
 Use the requested target. Push only the intended feature branch. Never force push or push to the default branch. Open one draft PR, or update the existing PR in place. Preserve the author's edits, required template fields and relevant links. If a command fails, check for a partially created PR before retrying. Read back the result, then return the PR link and any unresolved checks. Leave merging, reviewer requests and marking ready to the user unless specifically requested.
