@@ -15,7 +15,8 @@ src/styles/tdpxl.css     Maps TDPXL's theme roles onto the Studio tokens (see TD
 src/lib/utils.ts         cn(), TDPXL's tailwind-merge setup.
 src/components/          TDPXL primitives (Radix), each with a .meta.json usage guide.
 src/crrt/                CRRT patterns (AppShell, PromptBlock, CommentRow…). Import from "src/crrt".
-scripts/lint.mjs         Anti-slop lint: no raw hex, no arbitrary spacing, labelled icon buttons.
+scripts/ds-audit.mjs     Design-system audit: raw values, hand-rolled components, unlabelled icon buttons.
+                         `bun run lint` runs it on src/ (after build-storybook) against .ds-audit-baseline.library.json.
 ```
 
 ## TDPXL
@@ -53,7 +54,7 @@ Run from `packages/ui`. The package has its own lockfile and CI job, like
 bun install
 bun run storybook   # http://localhost:6007
 bun run typecheck
-bun run lint
+bun run build-storybook && bun run lint
 bun run test:coverage
 ```
 

@@ -20,7 +20,7 @@
     "postbuild-storybook:landing": "node .storybook/ds-lens/components.mjs --static storybook-static-landing --links http://localhost:6008 --out .storybook/ds-lens/components.landing.json",
     "dev:landing:mock": "cd ../.. && node_modules/.bin/vite --config packages/ui/scripts/landing-mock.vite.config.mjs --host 127.0.0.1 --strictPort",
     "typecheck": "tsc --noEmit",
-    "lint": "node scripts/lint.mjs",
+    "lint": "bun run ds-audit --baseline .ds-audit-baseline.library.json src",
     "tdpxl:check": "tdpxl check",
     "ds-audit": "node scripts/ds-audit.mjs --forbid-import src/design-system,@widget/design-system",
     "ds-audit:ci": "bun run ds-audit --baseline .ds-audit-baseline.json ../../apps/dashboard",

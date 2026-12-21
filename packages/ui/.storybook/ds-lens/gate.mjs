@@ -152,7 +152,7 @@ function auditChange(app, ui, changes, notes) {
   try { out = runScript(app.audit, ['--report-only', ...files.map(fromRoot)], { encoding: 'utf8', env, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true }); }
   catch (e) { notes.push(`${app.audit} failed (${(e.stderr || e.message || '').toString().trim().split('\n')[0]}).`); return []; }
   const report = JSON.parse(out.trim().split('\n').filter((l) => l.startsWith('{')).pop() || '{}');
-  const what = { handRolled: (f) => `<${f.tag}> by hand: use ${f.use}`, unknownComponents: (f) => `<${f.name}> isn't a library component`, tokenViolations: (f) => `raw value ${f.value}: use a theme token (add one to the theme if none fits)`, placeholders: (f) => `placeholder text "${f.text}"`, restrictedImports: (f) => `imports ${f.value}: the ${app.name} uses its own library (AGENTS.md says which)`, ignoreWithoutReason: () => 'ds-audit-ignore without a reason' };
+  const what = { handRolled: (f) => `<${f.tag}> by hand: use ${f.use}`, unknownComponents: (f) => `<${f.name}> isn't a library component`, tokenViolations: (f) => `raw value ${f.value}: use a theme token (add one to the theme if none fits)`, placeholders: (f) => `placeholder text "${f.text}"`, restrictedImports: (f) => `imports ${f.value}: the ${app.name} uses its own library (AGENTS.md says which)`, unlabelledIcons: (f) => `icon-only <${f.tag}> without a name: add aria-label`, ignoreWithoutReason: () => 'ds-audit-ignore without a reason' };
   return Object.entries(what).flatMap(([key, text]) => (report[key] || [])
     .map((f) => ({ ...f, file: posix(relative(top, resolve(root, f.file))) }))
     // Evidence is a value the change may have written (a hex, an import): a tag or component name would match any added line that uses it.

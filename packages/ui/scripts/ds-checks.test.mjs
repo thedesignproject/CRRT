@@ -87,3 +87,15 @@ describe('readChanges', () => {
     } finally { process.chdir(cwd); }
   });
 });
+
+describe('ds-audit icon-button-label', () => {
+  const unlabelled = (src) => auditSource(src, 'x.tsx', new Set(['Button'])).unlabelledIcons.map((f) => [f.line, f.tag]);
+
+  it('flags an icon-only button without a name, with or without icon props', () => {
+    expect(unlabelled('<Button onClick={f}>\n  <XIcon className="size-4" />\n</Button>\n<button><Trash2Icon/></button>')).toEqual([[1, 'Button'], [4, 'button']]);
+  });
+
+  it('passes a named or labelled button', () => {
+    expect(unlabelled('<Button aria-label="Close"><XIcon /></Button><Button><XIcon /> Close</Button><Button><XIcon /><span className="sr-only">Close</span></Button>')).toEqual([]);
+  });
+});

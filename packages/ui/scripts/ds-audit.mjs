@@ -69,7 +69,7 @@ const ID_KEY = /\b\w*(?:id|order|ref|number|num|no|sku|code|invoice|ticket|issue
 const ID_WORD = /\b(?:order|invoice|ticket|issue|po|pr|no|ref|case|item)\.?\s*$/i;
 export const notAColour = (before) => ID_KEY.test(before) || ID_WORD.test(before);
 
-export const RULES = { handRolled: 'hand-rolled', unknownComponents: 'unknown-component', tokenViolations: 'raw-value', placeholders: 'placeholder', restrictedImports: 'restricted-import' };
+export const RULES = { handRolled: 'hand-rolled', unknownComponents: 'unknown-component', tokenViolations: 'raw-value', placeholders: 'placeholder', restrictedImports: 'restricted-import', unlabelledIcons: 'icon-button-label' };
 const valueOf = (f) => f.tag ?? f.name ?? f.value ?? f.text;
 
 export function parseArgs(argv) {
@@ -175,7 +175,7 @@ export function auditSource(src, file, components, { forbid = [], root = process
   const code = stripComments(src);
   const known = components ?? new Set();
   const lower = new Map([...known].map((n) => [n.toLowerCase(), n]));
-  const result = { dsComponents: {}, handRolled: [], unknownComponents: [], tokenViolations: [], placeholders: [], restrictedImports: [], dsUses: 0, intrinsic: 0 };
+  const result = { dsComponents: {}, handRolled: [], unknownComponents: [], tokenViolations: [], placeholders: [], restrictedImports: [], unlabelledIcons: [], dsUses: 0, intrinsic: 0 };
 
   // Static, side-effect and dynamic imports, and re-exports. The specifier stays the finding's value, so a baseline matches it.
   // A backtick specifier counts when it's static (no ${…}).
@@ -214,6 +214,12 @@ export function auditSource(src, file, components, { forbid = [], root = process
     } else if (!local.has(root) && !imported.has(root) && root !== 'React' && root !== 'Story') { // Story: a decorator's argument
       result.unknownComponents.push({ rule: 'unknown-component', file, line, name: tag });
     }
+  }
+
+  // An icon-only button has no visible name: it needs aria-label, aria-labelledby or sr-only text.
+  if (!/\.ts$/.test(file)) for (const m of code.matchAll(/<(Button|button)\b([^>]*)>([\s\S]*?)<\/\1>/g)) {
+    const [, tag, attrs, inner] = m;
+    if (/^<\w*Icon\b[^>]*\/>$/.test(inner.trim()) && !/aria-label|aria-labelledby|sr-only/.test(attrs + inner)) result.unlabelledIcons.push({ rule: 'icon-button-label', file, line: lineOf(code, m.index), tag });
   }
 
   const lines = code.split('\n');
@@ -287,7 +293,7 @@ export function pruneBaseline(baseline, findings) {
 }
 
 export function audit(files, components, { forbid = [], root = forbid.length ? repoRoot() : process.cwd() } = {}) {
-  const total = { files: files.length, dsComponents: {}, handRolled: [], unknownComponents: [], tokenViolations: [], placeholders: [], restrictedImports: [], ignoreWithoutReason: [], suppressed: [], dsShare: null };
+  const total = { files: files.length, dsComponents: {}, handRolled: [], unknownComponents: [], tokenViolations: [], placeholders: [], restrictedImports: [], unlabelledIcons: [], ignoreWithoutReason: [], suppressed: [], dsShare: null };
   let dsUses = 0;
   let intrinsic = 0;
   for (const file of files) {
