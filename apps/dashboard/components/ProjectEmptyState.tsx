@@ -53,7 +53,7 @@ export function ProjectEmptyState({ projectId, onConnectStorybook, storybookConn
             <p className="text-sm text-text-body">
               Use the Chrome extension to pin feedback on any page, with no code to install.{' '}
               {onOpenSettings
-                ? 'Add your site’s domain to this project so its feedback lands here.'
+                ? 'Add your site’s domain to this project so its feedback lands here. Once the project lists a domain, only listed domains can send feedback.'
                 : 'Ask a project manager to add your site’s domain so its feedback lands here.'}
             </p>
           </div>

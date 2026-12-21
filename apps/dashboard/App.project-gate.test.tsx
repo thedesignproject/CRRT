@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 
 const fixtures = vi.hoisted(() => ({
@@ -65,6 +65,23 @@ it('creates the first project when its prompt is copied', async () => {
   expect(fixtures.claim).toHaveBeenCalledWith('acme', 'Acme')
   expect(await screen.findByText(/Waiting for the first pin on/)).toBeInTheDocument()
   expect(assign).not.toHaveBeenCalled()
+})
+
+it.each([
+  [['project:manage'], true],
+  [['feedback:read', 'feedback:create'], false],
+])('offers Add your domain on an empty project only to people who manage it (%j)', async (capabilities, canManage) => {
+  fixtures.projects = [{ publicKey: 'project-1', slug: 'project-1', name: 'Project', allowedOrigins: [], createdAt: '', updatedAt: '', capabilities }]
+  render(<App />)
+  const section = await screen.findByRole('region', { name: 'Site not built with React?' })
+  const addDomain = within(section).queryByRole('button', { name: 'Add your domain' })
+  expect(addDomain !== null).toBe(canManage)
+  if (!addDomain) {
+    expect(section).toHaveTextContent('Ask a project manager to add your site’s domain')
+    return
+  }
+  fireEvent.click(addDomain)
+  expect(await screen.findByRole('button', { name: 'Confirm delete' })).toBeInTheDocument()
 })
 
 it('refreshes the list and opens onboarding after the last project is deleted', async () => {

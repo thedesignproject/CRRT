@@ -89,11 +89,11 @@ describe('ExtensionCommentsPage', () => {
   it('shows personal details, pages, edits, and deletes', async () => {
     render(<ExtensionCommentsPage apiBase="/api" accessToken="token" />)
     expect(screen.getByText('Loading comments…')).toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: 'Coming soon' })).toBeNull()
+    expect(screen.queryByRole('link', { name: 'Add to Chrome' })).toBeNull()
     await screen.findByText('First comment')
     expect(screen.getByText('Select an Inbox item')).toBeInTheDocument()
     expect(screen.getByText('Pick an Inbox item to see its page context and screenshot.')).toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: 'Coming soon' })).toBeNull()
+    expect(screen.queryByRole('link', { name: 'Add to Chrome' })).toBeNull()
     fireEvent.click(screen.getByRole('button', { name: /First comment/ }))
     expect(screen.getByAltText(`Screenshot of ${first.pageUrl}`)).toHaveAttribute('src', 'https://signed/image')
     expect(screen.getByText('Pin 12.34%, 56.78%')).toBeInTheDocument()

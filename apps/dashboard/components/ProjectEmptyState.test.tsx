@@ -34,7 +34,7 @@ describe('ProjectEmptyState', () => {
     const onOpenSettings = vi.fn()
     render(<ProjectEmptyState projectId="project-1" onOpenSettings={onOpenSettings} />)
     const section = screen.getByRole('region', { name: 'Site not built with React?' })
-    expect(section).toHaveTextContent('Add your site’s domain to this project so its feedback lands here.')
+    expect(section).toHaveTextContent('Add your site’s domain to this project so its feedback lands here. Once the project lists a domain, only listed domains can send feedback.')
     expect(screen.getByRole('link', { name: 'Add to Chrome' })).toHaveAttribute('href', CHROME_WEB_STORE_URL)
     fireEvent.click(screen.getByRole('button', { name: 'Add your domain' }))
     expect(onOpenSettings).toHaveBeenCalledOnce()
