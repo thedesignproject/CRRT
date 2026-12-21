@@ -27,9 +27,11 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '@crrt/ui/components/dropdown-menu'
-import { Ellipsis, MousePointer2 } from 'lucide-react'
+import { Ellipsis, ExternalLink, MousePointer2 } from 'lucide-react'
+import { buttonVariants } from '@crrt/ui/components/button'
 import { ExternalWorkDialog } from './ExternalWorkDialog'
 import { mocksEnabled } from '../lib/mocks'
+import { CHROME_WEB_STORE_URL } from '../lib/chrome-extension'
 
 const providerLabel = (provider: ExternalWorkProvider) =>
   provider === 'github' ? 'GitHub' : provider === 'linear' ? 'Linear' : 'Jira'
@@ -615,11 +617,13 @@ export function CommentDetail({
             <p className="text-sm text-muted-foreground max-w-sm mb-6">
               Comments you leave with the CRRT browser extension will appear here.
             </p>
-            <ActionBtn variant="neutral" disabled>Coming soon</ActionBtn>
+            <a href={CHROME_WEB_STORE_URL} target="_blank" rel="noopener noreferrer" className={buttonVariants({ variant: 'outline', size: 'sm' })}>
+              Add to Chrome <ExternalLink aria-hidden="true" />
+            </a>
           </div>
         </div>
       ) : selectedProject && !commentsLoading && !commentsError && projectComments.length === 0 ? (
-        <ProjectEmptyState projectId={selectedProject} onConnectStorybook={onConnectStorybook} storybookConnected={storybookConnected} />
+        <ProjectEmptyState projectId={selectedProject} onConnectStorybook={onConnectStorybook} storybookConnected={storybookConnected} onOpenSettings={onOpenIntegrations} />
       ) : (
         <EmptyState
           className="flex-1 justify-center"

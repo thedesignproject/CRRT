@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { ProjectEmptyState } from './ProjectEmptyState'
 import { landingRoute } from '../lib/routes'
 import { setupPrompt } from '../lib/setup-prompt'
+import { CHROME_WEB_STORE_URL } from '../lib/chrome-extension'
 
 describe('ProjectEmptyState', () => {
   it('gives one setup prompt and keeps Storybook an optional step', () => {
@@ -27,5 +28,22 @@ describe('ProjectEmptyState', () => {
     render(<ProjectEmptyState projectId="project-1" />)
     expect(screen.queryByText('Connect Storybook')).toBeNull()
     expect(screen.getByRole('link', { name: 'Read the install guide →' })).toHaveAttribute('href', landingRoute('/docs/install'))
+  })
+
+  it('offers the Chrome extension to sites not built with React', () => {
+    const onOpenSettings = vi.fn()
+    render(<ProjectEmptyState projectId="project-1" onOpenSettings={onOpenSettings} />)
+    const section = screen.getByRole('region', { name: 'Site not built with React?' })
+    expect(section).toHaveTextContent('Add your site’s domain to this project so its feedback lands here. Once the project lists a domain, only listed domains can send feedback.')
+    expect(screen.getByRole('link', { name: 'Add to Chrome' })).toHaveAttribute('href', CHROME_WEB_STORE_URL)
+    fireEvent.click(screen.getByRole('button', { name: 'Add your domain' }))
+    expect(onOpenSettings).toHaveBeenCalledOnce()
+  })
+
+  it('asks a project manager for the domain when the viewer cannot change settings', () => {
+    render(<ProjectEmptyState projectId="project-1" />)
+    expect(screen.getByRole('region', { name: 'Site not built with React?' })).toHaveTextContent('Ask a project manager to add your site’s domain')
+    expect(screen.getByRole('link', { name: 'Add to Chrome' })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Add your domain' })).toBeNull()
   })
 })
