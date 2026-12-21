@@ -38,6 +38,24 @@ jobs:
             exit 1
           fi
           echo "path=$(pwd)/$TARBALL" >> "$GITHUB_OUTPUT"
+      # Sites without React load dist/crrt.js from a CDN with a plain <script> tag.
+      # It must ship in the tarball, carry no imports or chunks of its own, and be
+      # ASCII-only so pages without a UTF-8 charset still decode it correctly.
+      - name: Check the script-tag bundle
+        env:
+          TARBALL: ${{ steps.pack.outputs.path }}
+        run: |
+          tar -xzf "$TARBALL" -C "$RUNNER_TEMP" package/dist/crrt.js
+          BUNDLE="$RUNNER_TEMP/package/dist/crrt.js"
+          if LC_ALL=C grep -q '[^ -~[:space:]]' "$BUNDLE"; then
+            echo "::error::dist/crrt.js contains non-ASCII bytes"
+            exit 1
+          fi
+          if grep -qE 'import\(|from"\./' "$BUNDLE"; then
+            echo "::error::dist/crrt.js still imports another file"
+            exit 1
+          fi
+          node -e "const s=require('fs').statSync(process.argv[1]).size; console.log('dist/crrt.js', Math.round(s/1024), 'KB')" "$BUNDLE"
       - name: Build consumer app against React ${{ matrix.react }}
         env:
           TARBALL: ${{ steps.pack.outputs.path }}
