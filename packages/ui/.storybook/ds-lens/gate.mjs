@@ -141,7 +141,8 @@ function auditChange(app, ui, changes, notes) {
   const what = { handRolled: (f) => `<${f.tag}> by hand: use ${f.use}`, unknownComponents: (f) => `<${f.name}> isn't a library component`, tokenViolations: (f) => `raw value ${f.value}: use a theme token (add one to the theme if none fits)`, placeholders: (f) => `placeholder text "${f.text}"`, restrictedImports: (f) => `imports ${f.value}: the ${app.name} uses its own library (AGENTS.md says which)`, ignoreWithoutReason: () => 'ds-audit-ignore without a reason' };
   return Object.entries(what).flatMap(([key, text]) => (report[key] || [])
     .map((f) => ({ ...f, file: posix(relative(top, resolve(root, f.file))) }))
-    .filter((f) => changeOf({ file: f.file, line: f.line, evidence: [f.value ?? f.tag ?? f.name ?? f.text].filter(Boolean) }, changes) === 'new')
+    // Evidence is a value the change may have written (a hex, an import): a tag or component name would match any added line that uses it.
+    .filter((f) => changeOf({ file: f.file, line: f.line, evidence: [f.value].filter(Boolean) }, changes) === 'new')
     .map((f) => `- ${f.file}:${f.line} ${text(f)}`));
 }
 
