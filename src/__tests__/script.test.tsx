@@ -9,7 +9,7 @@ vi.mock('../components/FeedbackWidget', () => ({
   },
 }))
 
-const { mount, mountFromScript, readScriptOptions, unmount } = await import('../script')
+const { mount, mountFromScript, readScriptOptions, unmount } = await import('../script-mount')
 
 function scriptTag(attributes: Record<string, string>) {
   const script = document.createElement('script')
@@ -56,13 +56,13 @@ describe('script-tag entry', () => {
     expect(document.querySelector('[data-crrt-root]')).toHaveTextContent('proj_now')
   })
 
-  it('waits for DOMContentLoaded when the script runs before the body', () => {
-    const listeners: Record<string, () => void> = {}
-    const doc = { body: null, addEventListener: vi.fn((type: string, listener: () => void) => { listeners[type] = listener }) } as unknown as Document
-    mountFromScript(scriptTag({ 'data-project': 'proj_later' }), doc)
+  it('waits for DOMContentLoaded when mounted before the body exists', () => {
+    const body = document.body
+    body.remove()
+    act(() => mount({ projectId: 'proj_later' }))
+    document.documentElement.appendChild(body)
     expect(document.querySelector('[data-crrt-root]')).toBeNull()
-    expect(doc.addEventListener).toHaveBeenCalledWith('DOMContentLoaded', expect.any(Function), { once: true })
-    act(() => listeners.DOMContentLoaded())
+    act(() => { document.dispatchEvent(new Event('DOMContentLoaded')) })
     expect(document.querySelector('[data-crrt-root]')).toHaveTextContent('proj_later')
   })
 
@@ -75,5 +75,38 @@ describe('script-tag entry', () => {
     expect(warn).not.toHaveBeenCalled()
     expect(document.querySelector('[data-crrt-root]')).toBeNull()
     warn.mockRestore()
+  })
+})
+
+describe('script-tag bundle', () => {
+  type Api = { mount: unknown; unmount: () => void }
+  const global = window as Window & { CRRT?: Api }
+
+  async function runBundle(attributes: Record<string, string>) {
+    Object.defineProperty(document, 'currentScript', { configurable: true, get: () => scriptTag(attributes) })
+    vi.resetModules()
+    let api!: Api
+    await act(async () => { api = await import('../script') })
+    return api
+  }
+
+  afterEach(() => {
+    act(() => global.CRRT?.unmount())
+    delete global.CRRT
+    delete (document as { currentScript?: unknown }).currentScript
+  })
+
+  it('mounts from its own tag and exposes only mount and unmount', async () => {
+    global.CRRT = await runBundle({ 'data-project': 'proj_tag' })
+    expect(document.querySelector('[data-crrt-root]')).toHaveTextContent('proj_tag')
+    expect(Object.keys(global.CRRT).sort()).toEqual(['mount', 'unmount'])
+  })
+
+  it('removes the earlier widget when the bundle runs again', async () => {
+    global.CRRT = await runBundle({ 'data-project': 'proj_first' })
+    global.CRRT = await runBundle({ 'data-project': 'proj_again' })
+    const roots = document.querySelectorAll('[data-crrt-root]')
+    expect(roots).toHaveLength(1)
+    expect(roots[0]).toHaveTextContent('proj_again')
   })
 })

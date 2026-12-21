@@ -17,8 +17,8 @@ function asciiOnly(): Plugin {
   }
 }
 
-// Self-contained `dist/crrt.js` for a plain <script> tag: React, Supabase and the
-// lazily loaded screenshot code are all bundled into one file.
+// Self-contained `dist/crrt.js` for a plain <script> tag: React and the lazily loaded
+// screenshot code are all bundled into one file.
 export default defineConfig({
   plugins: [react(), asciiOnly()],
   define: { 'process.env.NODE_ENV': JSON.stringify('production') },

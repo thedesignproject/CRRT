@@ -11,8 +11,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 - A script-tag install for sites not built with React, such as Astro, Webflow, Framer, WordPress or static HTML. `dist/crrt.js` bundles its own React and mounts from data attributes:
-  `<script src="https://cdn.jsdelivr.net/npm/@thedesignproject/crrt/dist/crrt.js" data-project="proj_…" defer></script>`.
+  `<script src="https://cdn.jsdelivr.net/npm/@thedesignproject/crrt@0/dist/crrt.js" data-project="proj_…" defer></script>`.
   Optional `data-api-base`, `data-theme` (`light`, `dark` or `system`) and `data-disabled` match the component props. `window.CRRT.mount()` and `window.CRRT.unmount()` handle pages that set the project at runtime. The React component install is unchanged.
+
+### Changed
+- The package's bare CDN URL (`cdn.jsdelivr.net/npm/@thedesignproject/crrt` or `unpkg.com/@thedesignproject/crrt`) now serves the self-contained `dist/crrt.js` instead of `dist/crrt.umd.js`. Link `dist/crrt.umd.js` directly to keep the build that expects React as a page global.
 
 ## [0.3.29] - 2026-12-14
 
