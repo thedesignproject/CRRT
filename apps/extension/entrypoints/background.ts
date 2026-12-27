@@ -1,6 +1,7 @@
 import { browser } from 'wxt/browser'
 import { defineBackground } from 'wxt/utils/define-background'
 import { createExtensionSupabase, handleAuthMessage, isAuthMessage } from '../lib/auth'
+import { watchExtensionAccount } from '../lib/auth-storage'
 import { relayFrameMessage } from '../lib/frame-channel'
 import { startHostedSignIn, type HostedAuthMessage } from '../lib/hosted-auth'
 import { hasAcceptedDisclosure } from '../lib/disclosure'
@@ -224,7 +225,7 @@ async function recordingSurfacePointer(message: any, sender: unknown) {
   await browser.tabs.sendMessage(current.tabId, { type: 'record:overlay-pointer', sessionId: current.sessionId, x: message.x, y: message.y }, { frameId: 0 })
 }
 
-async function recordingSurfaceCommand(message: any, sender: unknown) {
+async function recordingSurfaceCommand(message: any, sender: unknown, start: (current: RecordingSessionDescriptor) => Promise<void>) {
   const current = await recordingSession()
   /* v8 ignore next -- protocol validation is unit-tested; malformed field combinations share this rejection */
   if (!current || current.sessionId !== message.sessionId || !isRecordingSurface(current, sender) || !isRecordingSurfaceCommand(message.command)) throw new Error('Invalid recording command')
@@ -237,7 +238,7 @@ async function recordingSurfaceCommand(message: any, sender: unknown) {
     if (!['setup', 'failed'].includes(current.snapshot.status)) throw new Error('Transcription consent is locked after capture starts.')
     return updateSetupSnapshot(current, { hostedTranscription: !current.snapshot.hostedTranscription })
   }
-  if (command.kind === 'start') return startOffscreenRecording(current)
+  if (command.kind === 'start') return start(current)
   if (command.kind === 'cancel') return cancelIntegratedRecording(current)
   if (command.kind === 'mark.added') {
     const point = command.mark.points[command.mark.points.length - 1]!
@@ -267,9 +268,11 @@ async function ensureOffscreenDocument() {
   })
 }
 
-async function startOffscreenRecording(current: RecordingSessionDescriptor) {
+async function startOffscreenRecording(current: RecordingSessionDescriptor, signal: AbortSignal) {
   await ensureOffscreenDocument()
+  signal.throwIfAborted()
   const permissions = await browser.runtime.sendMessage({ type: 'record:permissions-check', target: 'offscreen', devices: current.snapshot })
+  signal.throwIfAborted()
   if (!permissions.granted) {
     const url = new URL('/record-permissions.html', browser.runtime.getURL('/private.html'))
     url.search = new URLSearchParams({ session: current.sessionId, camera: current.snapshot.cameraEnabled ? '1' : '0', microphone: current.snapshot.microphoneEnabled ? '1' : '0' }).toString()
@@ -277,12 +280,14 @@ async function startOffscreenRecording(current: RecordingSessionDescriptor) {
     return
   }
   const tab = await browser.tabs.get(current.tabId)
+  signal.throwIfAborted()
   /* v8 ignore next -- non-tab sources deliberately omit a tab stream id for getDisplayMedia */
   const tabStreamId = current.snapshot.source === 'tab'
     ? await browser.tabCapture.getMediaStreamId({ targetTabId: current.tabId })
     : undefined
+  signal.throwIfAborted()
   const started = await browser.runtime.sendMessage({
-    type: 'record:offscreen-start', target: 'offscreen', sessionId: current.sessionId,
+    type: 'record:offscreen-start', target: 'offscreen', sessionId: current.sessionId, ownerId: current.ownerId,
     snapshot: current.snapshot, tabStreamId, pageUrl: tab.url, pageTitle: tab.title,
   })
   if (!started.ok) throw new Error(started.error)
@@ -290,8 +295,12 @@ async function startOffscreenRecording(current: RecordingSessionDescriptor) {
 
 async function cancelIntegratedRecording(current: RecordingSessionDescriptor) {
   await browser.runtime.sendMessage({ type: 'record:offscreen-command', target: 'offscreen', sessionId: current.sessionId, command: { kind: 'cancel' } }).catch(() => undefined)
-  await browser.tabs.sendMessage(current.tabId, { type: 'record:overlay-remove', sessionId: current.sessionId }, { frameId: 0 }).catch(() => undefined)
+  await clearIntegratedRecording(current)
+}
+
+async function clearIntegratedRecording(current: RecordingSessionDescriptor) {
   await storeRecordingSession(null)
+  await browser.tabs.sendMessage(current.tabId, { type: 'record:overlay-remove', sessionId: current.sessionId }, { frameId: 0 }).catch(() => undefined)
   await closePermissionWindow(current)
 }
 
@@ -480,33 +489,57 @@ export default defineBackground(() => {
     if (!await hasAcceptedDisclosure()) throw new Error('Review the CRRT privacy summary before signing in')
     return client ??= createExtensionSupabase()
   }
+  let recordingAuth = new AbortController()
+  watchExtensionAccount(() => {
+    recordingAuth.abort()
+    recordingAuth = new AbortController()
+    void browser.runtime.sendMessage({ type: 'record:offscreen-account-invalidated', target: 'offscreen' }).catch(() => undefined)
+    void withTabOperation(-1, async () => {
+      const current = await recordingSession()
+      if (current) await clearIntegratedRecording(current)
+    }).catch(() => undefined)
+  })
+
+  async function startOwnedRecording(current: RecordingSessionDescriptor, signal: AbortSignal) {
+    const account = await handleAuthMessage(await authClient(), { type: 'auth:get' })
+    if (!account?.userId) throw new Error('Sign in to CRRT to record.')
+    if (current.ownerId && current.ownerId !== account.userId) throw new Error('Recording account changed. Start a new recording.')
+    const scoped = { ...current, ownerId: account.userId }
+    await withTabOperation(-1, async () => {
+      signal.throwIfAborted()
+      const latest = await recordingSession()
+      signal.throwIfAborted()
+      if (latest?.sessionId !== current.sessionId) throw new Error('Recording setup expired. Start a new recording.')
+      await storeRecordingSession(scoped)
+    })
+    await startOffscreenRecording(scoped, signal)
+  }
+
   async function handleMessage(message: unknown, sender: unknown): Promise<MessageResponse | undefined> {
+    const { signal } = recordingAuth
     try {
       if ((message as any)?.type === 'record:permissions-ready') {
         const current = await recordingSession()
         const windowId = (sender as { tab?: { windowId?: number } }).tab?.windowId
         if (!isExtensionPage(sender) || !current || current.sessionId !== (message as any).sessionId
-          || !['setup', 'failed'].includes(current.snapshot.status) || !Number.isInteger(windowId)) throw new Error('Recording setup expired. Start a new recording.')
+          || !current.ownerId || !['setup', 'failed'].includes(current.snapshot.status) || !Number.isInteger(windowId)) throw new Error('Recording setup expired. Start a new recording.')
         const next = { ...current, permissionWindowId: windowId }
-        await storeRecordingSession(next)
-        await startOffscreenRecording(next)
+        await startOwnedRecording(next, signal)
         await browser.windows.update(windowId!, { state: 'minimized' })
         return { ok: true }
       }
       if ((message as any)?.target === 'background' && (message as any)?.type === 'record:offscreen-state') { await withTabOperation(-1, () => handleOffscreenState(message)); return { ok: true } }
       if ((message as any)?.target === 'background' && (message as any)?.type === 'record:offscreen-finished') { await withTabOperation(-1, () => handleOffscreenFinished(message)); return { ok: true } }
-      if ((message as any)?.target === 'background' && (message as any)?.type === 'record:offscreen-account-changed') {
-        await withTabOperation(-1, async () => {
-          const current = await recordingSession()
-          if (isExtensionPage(sender) && current && current.sessionId === (message as any).sessionId) await cancelIntegratedRecording(current)
-        })
-        return { ok: true }
-      }
-      if ((message as any)?.target === 'background' && (message as any)?.type === 'record:offscreen-error') { await handleOffscreenError(message); return { ok: true } }
+      if ((message as any)?.target === 'background' && (message as any)?.type === 'record:offscreen-error') { await withTabOperation(-1, () => handleOffscreenError(message)); return { ok: true } }
       if ((message as any)?.target === 'background' && (message as any)?.type === 'record:offscreen-restart') {
         const current = await recordingSession()
-        /* v8 ignore next -- stale restart events are intentionally ignored after their session is cleared */
-        if (current && (message as any).sessionId === current.sessionId) await startOffscreenRecording({ ...current, snapshot: { ...initialRecorderState, source: current.snapshot.source, cameraEnabled: current.snapshot.cameraEnabled, microphoneEnabled: current.snapshot.microphoneEnabled, hostedTranscription: current.snapshot.hostedTranscription === true } })
+        const offscreen = browser.runtime.getURL('/offscreen.html' as any)
+        if ((sender as { url?: string }).url !== offscreen || !current?.ownerId
+          || (message as any).sessionId !== current.sessionId || (message as any).ownerId !== current.ownerId) return { ok: true }
+        const { source, cameraEnabled, microphoneEnabled, hostedTranscription } = current.snapshot
+        await startOwnedRecording({
+          ...current, snapshot: { ...initialRecorderState, source, cameraEnabled, microphoneEnabled, hostedTranscription: hostedTranscription === true },
+        }, signal)
         return { ok: true }
       }
       if ((message as { type?: string } | null)?.type === 'comment:capture') return { ok: true, data: await capture(sender) }
@@ -560,7 +593,7 @@ export default defineBackground(() => {
         return { ok: true }
       }
       if ((message as { type?: unknown } | null)?.type === 'record:surface-command') {
-        await recordingSurfaceCommand(message, sender)
+        await recordingSurfaceCommand(message, sender, current => startOwnedRecording(current, signal))
         return { ok: true }
       }
       if ((message as { type?: unknown } | null)?.type === 'comment:is-active') {

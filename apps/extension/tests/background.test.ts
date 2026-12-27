@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 const state = vi.hoisted(() => ({
+  changed: undefined as ((changes: Record<string, unknown>, area: string) => void) | undefined,
   listener: undefined as ((message: unknown, sender: unknown, respond: (response: unknown) => void) => boolean) | undefined,
   removed: undefined as ((tabId: number) => void) | undefined,
   activated: undefined as ((info: { windowId: number }) => void) | undefined,
@@ -23,7 +24,7 @@ const browser = vi.hoisted(() => ({
     onRemoved: { addListener: vi.fn((value) => { state.removed = value }) },
     onUpdated: { addListener: vi.fn((value) => { state.updated = value }) },
   },
-  storage: { session: {
+  storage: { onChanged: { addListener: vi.fn((listener) => { state.changed = listener }), removeListener: vi.fn() }, session: {
     get: vi.fn(async (key: string) => ({ [key]: state.session[key] })),
     set: vi.fn(async (values: Record<string, unknown>) => { Object.assign(state.session, values) }),
     remove: vi.fn(async (key: string) => { delete state.session[key] }),
@@ -59,6 +60,8 @@ beforeEach(() => {
   browser.windows.update.mockResolvedValue(undefined)
   browser.runtime.sendMessage.mockResolvedValue({ ok: true, granted: true })
   hasAcceptedDisclosure.mockResolvedValue(true)
+  vi.stubEnv('WXT_SUPABASE_URL', 'https://project.supabase.test')
+  vi.mocked(handleAuthMessage).mockResolvedValue({ userId: 'owner', email: 'owner@example.test', accessToken: 'owner-token' })
 })
 
 function send(message: unknown, sender: unknown = {}) {
@@ -175,12 +178,12 @@ describe('extension background', () => {
       type: 'record:offscreen-command',
       command: expect.objectContaining({ mark: expect.objectContaining({ target: { selector: '#pay', pageUrl: 'https://example.com/checkout', tagName: 'button' } }) }),
     }))
-    await send({ type: 'record:offscreen-restart', target: 'background', sessionId: descriptor.sessionId })
+    await send({ type: 'record:offscreen-restart', target: 'background', sessionId: descriptor.sessionId, ownerId: 'owner' }, { url: 'chrome-extension://extension-id/offscreen.html' })
     expect(browser.runtime.sendMessage).toHaveBeenLastCalledWith(expect.objectContaining({ type: 'record:offscreen-start', sessionId: descriptor.sessionId }))
     expect(browser.runtime.sendMessage).toHaveBeenLastCalledWith(expect.objectContaining({ snapshot: expect.objectContaining({ hostedTranscription: true, durationMs: 0, marks: [] }) }))
     const restart = state.session['crrt:recording-session'] as any
     await send({ type: 'record:offscreen-state', target: 'background', sessionId: descriptor.sessionId, snapshot: { ...restart.snapshot, hostedTranscription: false } })
-    await send({ type: 'record:offscreen-restart', target: 'background', sessionId: descriptor.sessionId })
+    await send({ type: 'record:offscreen-restart', target: 'background', sessionId: descriptor.sessionId, ownerId: 'owner' }, { url: 'chrome-extension://extension-id/offscreen.html' })
     expect(browser.runtime.sendMessage).toHaveBeenLastCalledWith(expect.objectContaining({ snapshot: expect.objectContaining({ hostedTranscription: false }) }))
     await send({ type: 'record:offscreen-finished', target: 'background', sessionId: descriptor.sessionId, recordingId: 'recording-1' })
     expect(browser.windows.create).toHaveBeenCalledWith(expect.objectContaining({ url: expect.stringContaining('recording=recording-1') }))
@@ -611,7 +614,8 @@ it('returns a failed capture acknowledgment to the visible permission window', a
   browser.tabs.query.mockResolvedValue([{ id: 7, url: 'https://example.com' }])
   browser.runtime.sendMessage.mockImplementation(async (message) => message.type === 'record:permissions-check' ? { granted: true } : { ok: false, error: 'Camera disconnected' })
   await send({ type: 'record:open' })
-  const descriptor = state.session['crrt:recording-session'] as { sessionId: string }
+  const descriptor = state.session['crrt:recording-session'] as { sessionId: string; ownerId?: string }
+  descriptor.ownerId = 'owner'
   await expect(send({ type: 'record:permissions-ready', sessionId: descriptor.sessionId }, { url: 'chrome-extension://extension-id/record-permissions.html', tab: { windowId: 99 } })).resolves.toEqual({ ok: false, error: 'Camera disconnected' })
 })
 
@@ -621,7 +625,8 @@ it.each(['finish', 'cancel', 'error', 'tab-close'])('closes the temporary permis
   browser.tabs.query.mockResolvedValue([{ id: 7, url: 'https://example.com' }])
   browser.runtime.sendMessage.mockResolvedValue({ ok: true, granted: true })
   await send({ type: 'record:open' })
-  const descriptor = state.session['crrt:recording-session'] as { sessionId: string }
+  const descriptor = state.session['crrt:recording-session'] as { sessionId: string; ownerId?: string }
+  descriptor.ownerId = 'owner'
   const sessionId = descriptor.sessionId
   const sender = { url: 'chrome-extension://extension-id/record-permissions.html', tab: { windowId: 99 } }
   await expect(send({ type: 'record:permissions-ready', sessionId }, { url: sender.url })).resolves.toMatchObject({ ok: false })
@@ -697,18 +702,96 @@ it('preserves surface authorization across worker restarts and rejects other tab
   }
 })
 
-it('clears the integrated overlay after an account change from the active offscreen page', async () => {
+function switchRecordingOwner() {
+  state.changed!({
+    'sb-project-auth-token': {
+      oldValue: JSON.stringify({ user: { id: 'owner' } }),
+      newValue: JSON.stringify({ user: { id: 'next' } }),
+    },
+  }, 'local')
+}
+
+it('relays auth invalidation and clears the integrated descriptor and overlay', async () => {
   ;(background as unknown as () => void)()
-  const active = { sessionId: 'active', tabId: 7, revision: 1, snapshot: {}, permissionWindowId: 9 }
+  const active = { sessionId: 'active', ownerId: 'owner', tabId: 7, revision: 1, snapshot: {}, permissionWindowId: 9 }
   state.session['crrt:recording-session'] = active
-  const changed = { type: 'record:offscreen-account-changed', target: 'background', sessionId: 'active' }
-  const offscreen = { url: 'chrome-extension://extension-id/offscreen.html' }
-  await send(changed, { url: 'https://example.com' })
-  await send({ ...changed, sessionId: 'old' }, offscreen)
-  expect(state.session['crrt:recording-session']).toEqual(active)
-  await send(changed, offscreen)
-  expect(browser.tabs.sendMessage).toHaveBeenCalledWith(7, { type: 'record:overlay-remove', sessionId: 'active' }, { frameId: 0 })
+  switchRecordingOwner()
+  expect(browser.runtime.sendMessage).toHaveBeenCalledWith({ type: 'record:offscreen-account-invalidated', target: 'offscreen' })
+  await vi.waitFor(() => expect(browser.tabs.sendMessage).toHaveBeenCalledWith(7, { type: 'record:overlay-remove', sessionId: 'active' }, { frameId: 0 }))
   expect(browser.windows.remove).toHaveBeenCalledWith(9)
   expect(state.session['crrt:recording-session']).toBeUndefined()
-  await send(changed, offscreen)
+})
+
+it('rejects an offscreen restart for an unrelated or changed account, or after the descriptor is cleared', async () => {
+  ;(background as unknown as () => void)()
+  const active = { sessionId: 'active', ownerId: 'owner', tabId: 7, revision: 1, snapshot: { source: 'tab' } }
+  state.session['crrt:recording-session'] = active
+  const restart = { type: 'record:offscreen-restart', target: 'background', sessionId: 'active', ownerId: 'owner' }
+  const offscreen = { url: 'chrome-extension://extension-id/offscreen.html' }
+  await send(restart, { url: 'https://example.test' })
+  await send({ ...restart, sessionId: 'other' }, offscreen)
+  await send({ ...restart, ownerId: 'other' }, offscreen)
+  vi.mocked(handleAuthMessage).mockResolvedValueOnce({ userId: 'next', email: 'next@example.test', accessToken: 'next-token' })
+  await expect(send(restart, offscreen)).resolves.toMatchObject({ ok: false, error: expect.stringContaining('account changed') })
+  expect(browser.offscreen.createDocument).not.toHaveBeenCalled()
+  switchRecordingOwner()
+  await vi.waitFor(() => expect(state.session['crrt:recording-session']).toBeUndefined())
+  await send(restart, offscreen)
+  expect(browser.offscreen.createDocument).not.toHaveBeenCalled()
+})
+
+it('does not acquire a new stream when auth changes while an offscreen restart is pending', async () => {
+  ;(background as unknown as () => void)()
+  state.session['crrt:recording-session'] = { sessionId: 'active', ownerId: 'owner', tabId: 7, revision: 1, snapshot: { source: 'tab' } }
+  let granted!: (value: unknown) => void
+  browser.runtime.sendMessage.mockReturnValueOnce(new Promise(resolve => { granted = resolve }))
+  const restart = send({ type: 'record:offscreen-restart', target: 'background', sessionId: 'active', ownerId: 'owner' },
+    { url: 'chrome-extension://extension-id/offscreen.html' })
+  await vi.waitFor(() => expect(browser.runtime.sendMessage).toHaveBeenCalledWith(expect.objectContaining({ type: 'record:permissions-check' })))
+  switchRecordingOwner()
+  await vi.waitFor(() => expect(state.session['crrt:recording-session']).toBeUndefined())
+  granted({ granted: true })
+  await expect(restart).resolves.toMatchObject({ ok: false })
+  expect(browser.tabCapture.getMediaStreamId).not.toHaveBeenCalled()
+  expect(browser.runtime.sendMessage).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'record:offscreen-start' }))
+})
+
+it('requires a signed-in owner before requesting integrated capture permissions', async () => {
+  ;(background as unknown as () => void)()
+  vi.mocked(handleAuthMessage).mockResolvedValueOnce(null)
+  vi.mocked(isAuthMessage).mockReturnValue(false)
+  browser.tabs.query.mockResolvedValue([{ id: 7, url: 'https://example.com' }])
+  await send({ type: 'record:open' })
+  const current = state.session['crrt:recording-session'] as { sessionId: string }
+  const surface = { url: 'https://example.com', tab: { id: 7 }, frameId: 0 }
+  await send({ type: 'record:surface-ready', sessionId: current.sessionId }, surface)
+  await expect(send({ type: 'record:surface-command', sessionId: current.sessionId, command: { kind: 'start' } }, surface))
+    .resolves.toEqual({ ok: false, error: 'Sign in to CRRT to record.' })
+  expect(browser.offscreen.createDocument).not.toHaveBeenCalled()
+})
+
+it('cannot recreate a cancelled descriptor when a restart was waiting for authentication', async () => {
+  ;(background as unknown as () => void)()
+  state.session['crrt:recording-session'] = { sessionId: 'active', ownerId: 'owner', tabId: 7, revision: 1, snapshot: { source: 'tab' } }
+  let authorized!: () => void
+  vi.mocked(handleAuthMessage).mockReturnValueOnce(new Promise(resolve => { authorized = () => resolve({ userId: 'owner', email: 'owner@example.test', accessToken: 'owner-token' }) }))
+  const restart = send({ type: 'record:offscreen-restart', target: 'background', sessionId: 'active', ownerId: 'owner' },
+    { url: 'chrome-extension://extension-id/offscreen.html' })
+  await vi.waitFor(() => expect(authorized).toBeTypeOf('function'))
+  delete state.session['crrt:recording-session']
+  authorized()
+  await expect(restart).resolves.toMatchObject({ ok: false, error: expect.stringContaining('setup expired') })
+  expect(state.session['crrt:recording-session']).toBeUndefined()
+  expect(browser.offscreen.createDocument).not.toHaveBeenCalled()
+})
+
+it('tolerates an account change when Chrome has already discarded the offscreen page', async () => {
+  ;(background as unknown as () => void)()
+  browser.runtime.sendMessage.mockRejectedValueOnce(new Error('No offscreen receiver'))
+  browser.storage.session.get.mockRejectedValueOnce(new Error('Extension storage closed'))
+  switchRecordingOwner()
+  await vi.waitFor(() => expect(browser.storage.session.get).toHaveBeenCalledWith('crrt:recording-session'))
+  switchRecordingOwner()
+  await vi.waitFor(() => expect(browser.storage.session.get).toHaveBeenCalledTimes(2))
+  expect(browser.tabs.sendMessage).not.toHaveBeenCalled()
 })

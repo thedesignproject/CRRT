@@ -11,16 +11,11 @@ const mocks = vi.hoisted(() => ({
 }))
 
 const authStorage = vi.hoisted(() => ({
-  listeners: new Set<(changes: Record<string, unknown>, area: string) => void>(),
   session: vi.fn(),
 }))
-vi.hoisted(() => vi.stubEnv('WXT_SUPABASE_URL', 'https://project.supabase.test'))
 vi.mock('../../lib/comments-api', () => ({ extensionSession: authStorage.session }))
 
-vi.mock('wxt/browser', () => ({ browser: { storage: { onChanged: {
-    addListener: (listener: (changes: Record<string, unknown>, area: string) => void) => authStorage.listeners.add(listener),
-    removeListener: (listener: (changes: Record<string, unknown>, area: string) => void) => authStorage.listeners.delete(listener),
-  } }, runtime: {
+vi.mock('wxt/browser', () => ({ browser: { runtime: {
   sendMessage: mocks.sendMessage,
   onMessage: { addListener: (listener: (message: any) => void) => { mocks.listener = (message, sender = {}, respond = vi.fn()) => (listener as any)(message, sender, respond) } },
 } } }))
@@ -41,9 +36,7 @@ function capture() {
 }
 
 beforeEach(() => {
-  authStorage.listeners.clear()
   authStorage.session.mockReset().mockResolvedValue({ userId: 'owner', accessToken: 'owner-token', email: 'owner@example.test' })
-  vi.stubEnv('WXT_SUPABASE_URL', 'https://project.supabase.test')
   vi.resetModules(); vi.clearAllMocks(); vi.useFakeTimers({ shouldAdvanceTime: true })
   mocks.startCapture.mockResolvedValue(capture())
   mocks.saveRecording.mockResolvedValue('saved')
@@ -58,7 +51,7 @@ afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks() })
 
 it('saves automatically when capture reaches the limit and reports a failed save', async () => {
   await import('./main')
-  mocks.listener!({ type: 'record:offscreen-start', target: 'offscreen', sessionId: 'limit', snapshot: { status: 'setup', source: 'tab' } })
+  mocks.listener!({ type: 'record:offscreen-start', ownerId: 'owner', target: 'offscreen', sessionId: 'limit', snapshot: { status: 'setup', source: 'tab' } })
   await act(async () => { await vi.advanceTimersByTimeAsync(3_200) })
   const { onLimitReached } = mocks.startCapture.mock.calls[0]![0]
   await act(async () => { onLimitReached() })
@@ -67,7 +60,7 @@ it('saves automatically when capture reaches the limit and reports a failed save
   onLimitReached()
   expect(mocks.saveRecording).toHaveBeenCalledOnce()
   mocks.saveRecording.mockRejectedValueOnce(new Error('Disk full'))
-  mocks.listener!({ type: 'record:offscreen-start', target: 'offscreen', sessionId: 'failed-limit', snapshot: { status: 'setup', source: 'tab' } })
+  mocks.listener!({ type: 'record:offscreen-start', ownerId: 'owner', target: 'offscreen', sessionId: 'failed-limit', snapshot: { status: 'setup', source: 'tab' } })
   await act(async () => { await vi.advanceTimersByTimeAsync(3_200) })
   await act(async () => { mocks.startCapture.mock.calls[1]![0].onLimitReached() })
   expect(mocks.sendMessage).toHaveBeenCalledWith(expect.objectContaining({ type: 'record:offscreen-error', error: 'Disk full' }))
@@ -75,7 +68,7 @@ it('saves automatically when capture reaches the limit and reports a failed save
 
 it('stages consented audio for authoritative backend processing without a demo provider call', async () => {
   await import('./main')
-  mocks.listener!({ type: 'record:offscreen-start', target: 'offscreen', sessionId: 'consented', snapshot: { status: 'setup', source: 'tab', hostedTranscription: true } })
+  mocks.listener!({ type: 'record:offscreen-start', ownerId: 'owner', target: 'offscreen', sessionId: 'consented', snapshot: { status: 'setup', source: 'tab', hostedTranscription: true } })
   await act(async () => { await vi.advanceTimersByTimeAsync(3_200) })
   mocks.listener!({ type: 'record:offscreen-command', target: 'offscreen', command: { kind: 'finish' } })
   await waitFor(() => expect(mocks.saveRecording).toHaveBeenCalledWith(expect.objectContaining({ hostedTranscription: true, transcriptionStatus: 'processing', transcript: [], authorName: 'You' })))
@@ -85,7 +78,7 @@ it('stages consented audio for authoritative backend processing without a demo p
 it('records offscreen, applies commands, and saves a finished capture', async () => {
   await import('./main')
   mocks.listener!({
-    type: 'record:offscreen-start', target: 'offscreen', sessionId: 'session-1', tabStreamId: 'stream-1',
+    type: 'record:offscreen-start', ownerId: 'owner', target: 'offscreen', sessionId: 'session-1', tabStreamId: 'stream-1',
     pageUrl: 'https://example.com', pageTitle: 'Checkout',
     snapshot: { status: 'setup', source: 'tab', cameraEnabled: true, microphoneEnabled: true, countdown: 3, durationMs: 0, tool: 'pointer', marks: [], error: null },
   })
@@ -124,7 +117,7 @@ it('records offscreen, applies commands, and saves a finished capture', async ()
 it('discards, restarts, and reports capture failures', async () => {
   await import('./main')
   const start = (sessionId: string) => mocks.listener!({
-    type: 'record:offscreen-start', target: 'offscreen', sessionId,
+    type: 'record:offscreen-start', ownerId: 'owner', target: 'offscreen', sessionId,
     snapshot: { status: 'setup', source: 'screen', cameraEnabled: false, microphoneEnabled: false, countdown: 3, durationMs: 0, tool: 'pointer', marks: [], error: null },
   })
   start('cancel'); await waitFor(() => expect(mocks.startCapture).toHaveBeenCalled())
@@ -133,7 +126,7 @@ it('discards, restarts, and reports capture failures', async () => {
   await waitFor(() => expect(cancelledCapture.stop).toHaveBeenCalled())
   start('restart'); await waitFor(() => expect(mocks.startCapture).toHaveBeenCalledTimes(2))
   mocks.listener!({ type: 'record:offscreen-command', target: 'offscreen', command: { kind: 'restart' } })
-  await waitFor(() => expect(mocks.sendMessage).toHaveBeenCalledWith(expect.objectContaining({ type: 'record:offscreen-restart', sessionId: 'restart' })))
+  await waitFor(() => expect(mocks.sendMessage).toHaveBeenCalledWith(expect.objectContaining({ type: 'record:offscreen-restart', sessionId: 'restart', ownerId: 'owner' })))
   mocks.startCapture.mockRejectedValueOnce(new Error('Permission denied'))
   start('failure')
   await waitFor(() => expect(mocks.sendMessage).toHaveBeenCalledWith(expect.objectContaining({ type: 'record:offscreen-error', error: 'Permission denied' })))
@@ -146,7 +139,7 @@ it('discards, restarts, and reports capture failures', async () => {
   expect(ignored).not.toHaveBeenCalled()
 })
 
-it('checks permissions without acquiring a capture stream and fails closed on query errors', async () => {
+it('registers permission checks in a runtime-only offscreen page and fails closed on query errors', async () => {
   await import('./main')
   const respond = vi.fn()
   mocks.permissions.mockResolvedValueOnce(false).mockResolvedValueOnce(true).mockRejectedValueOnce(new Error('Permission query failed'))
@@ -162,7 +155,7 @@ it('starts a fresh countdown after permission failure and surfaces an empty capt
   mocks.startCapture.mockResolvedValue(recording)
   await import('./main')
   mocks.listener!({
-    type: 'record:offscreen-start', target: 'offscreen', sessionId: 'retry', tabStreamId: 'tab-stream',
+    type: 'record:offscreen-start', ownerId: 'owner', target: 'offscreen', sessionId: 'retry', tabStreamId: 'tab-stream',
     snapshot: { status: 'failed', source: 'tab', cameraEnabled: false, microphoneEnabled: false, error: 'Permission dismissed' },
   })
   await waitFor(() => expect(mocks.sendMessage).toHaveBeenCalledWith(expect.objectContaining({
@@ -181,7 +174,7 @@ it('cleans up and leaves countdown when a deferred encoder cannot start', async 
   recording.resume.mockImplementationOnce(() => { throw new Error('Encoder could not start') })
   mocks.startCapture.mockResolvedValue(recording)
   await import('./main')
-  mocks.listener!({ type: 'record:offscreen-start', target: 'offscreen', sessionId: 'encoder-failure', snapshot: { status: 'setup', source: 'screen', cameraEnabled: false, microphoneEnabled: false } })
+  mocks.listener!({ type: 'record:offscreen-start', ownerId: 'owner', target: 'offscreen', sessionId: 'encoder-failure', snapshot: { status: 'setup', source: 'screen', cameraEnabled: false, microphoneEnabled: false } })
   await waitFor(() => expect(mocks.startCapture).toHaveBeenCalled())
   await act(async () => { await vi.advanceTimersByTimeAsync(3_100) })
   await waitFor(() => expect(recording.stop).toHaveBeenCalled())
@@ -193,7 +186,7 @@ it('finalizes Stop sharing exactly once even when Done arrives simultaneously', 
   const recording = capture()
   mocks.startCapture.mockResolvedValue(recording)
   await import('./main')
-  mocks.listener!({ type: 'record:offscreen-start', target: 'offscreen', sessionId: 'ended', snapshot: { status: 'setup', source: 'window', cameraEnabled: true, microphoneEnabled: true } })
+  mocks.listener!({ type: 'record:offscreen-start', ownerId: 'owner', target: 'offscreen', sessionId: 'ended', snapshot: { status: 'setup', source: 'window', cameraEnabled: true, microphoneEnabled: true } })
   await act(async () => { await vi.advanceTimersByTimeAsync(3_200) })
   recording.screenTrack.dispatchEvent(new Event('ended'))
   mocks.listener!({ type: 'record:offscreen-command', target: 'offscreen', sessionId: 'ended', command: { kind: 'finish' } })
@@ -208,7 +201,7 @@ it('releases a capture ended during countdown and ignores ended events after can
   const recording = capture()
   mocks.startCapture.mockResolvedValue(recording)
   await import('./main')
-  mocks.listener!({ type: 'record:offscreen-start', target: 'offscreen', sessionId: 'countdown-ended', snapshot: { status: 'setup', source: 'window' } })
+  mocks.listener!({ type: 'record:offscreen-start', ownerId: 'owner', target: 'offscreen', sessionId: 'countdown-ended', snapshot: { status: 'setup', source: 'window' } })
   await waitFor(() => expect(recording.pause).toHaveBeenCalled())
   recording.screenTrack.dispatchEvent(new Event('ended'))
   await waitFor(() => expect(recording.stop).toHaveBeenCalled())
@@ -217,7 +210,7 @@ it('releases a capture ended during countdown and ignores ended events after can
   expect(mocks.sendMessage).toHaveBeenCalledWith(expect.objectContaining({ type: 'record:offscreen-error', error: 'Screen sharing ended before recording started.' }))
   expect(mocks.saveRecording).not.toHaveBeenCalled()
   const next = capture(); mocks.startCapture.mockResolvedValue(next)
-  mocks.listener!({ type: 'record:offscreen-start', target: 'offscreen', sessionId: 'cancelled', snapshot: { status: 'setup', source: 'tab' } })
+  mocks.listener!({ type: 'record:offscreen-start', ownerId: 'owner', target: 'offscreen', sessionId: 'cancelled', snapshot: { status: 'setup', source: 'tab' } })
   await waitFor(() => expect(next.pause).toHaveBeenCalled())
   mocks.listener!({ type: 'record:offscreen-command', target: 'offscreen', sessionId: 'cancelled', command: { kind: 'cancel' } })
   await waitFor(() => expect(next.stop).toHaveBeenCalled())
@@ -230,7 +223,7 @@ it('does not leak pending captures after cancel and refuses duplicate starts ove
   const pending = new Promise<ReturnType<typeof capture>>((done) => { resolve = done })
   mocks.startCapture.mockReturnValueOnce(pending)
   await import('./main')
-  const start = { type: 'record:offscreen-start', target: 'offscreen', sessionId: 'pending', snapshot: { status: 'setup', source: 'window' } }
+  const start = { type: 'record:offscreen-start', ownerId: 'owner', target: 'offscreen', sessionId: 'pending', snapshot: { status: 'setup', source: 'window' } }
   const respond = vi.fn()
   mocks.listener!(start, {}, respond)
   await waitFor(() => expect(mocks.startCapture).toHaveBeenCalled())
@@ -252,7 +245,7 @@ it('keeps the new capture active when an older durable save completes after canc
     complete = () => resolve('saved')
   }))
   await import('./main')
-  const start = (sessionId: string) => mocks.listener!({ type: 'record:offscreen-start', target: 'offscreen', sessionId, snapshot: { status: 'setup', source: 'tab' } })
+  const start = (sessionId: string) => mocks.listener!({ type: 'record:offscreen-start', ownerId: 'owner', target: 'offscreen', sessionId, snapshot: { status: 'setup', source: 'tab' } })
   start('older')
   await act(async () => { await vi.advanceTimersByTimeAsync(3_200) })
   mocks.listener!({ type: 'record:offscreen-command', target: 'offscreen', command: { kind: 'finish' } })
@@ -271,22 +264,17 @@ it('keeps the new capture active when an older durable save completes after canc
 })
 
 function changeOwner() {
-  for (const listener of authStorage.listeners) {
-    listener({ 'sb-project-auth-token': {
-      oldValue: JSON.stringify({ user: { id: 'owner' } }),
-      newValue: JSON.stringify({ user: { id: 'next' } }),
-    } }, 'local')
-  }
+  mocks.listener!({ type: 'record:offscreen-account-invalidated', target: 'offscreen' })
 }
 
-const ownerStart = { type: 'record:offscreen-start', target: 'offscreen', sessionId: 'private-session', snapshot: { status: 'setup', source: 'tab' } }
+const ownerStart = { type: 'record:offscreen-start', ownerId: 'owner', target: 'offscreen', sessionId: 'private-session', snapshot: { status: 'setup', source: 'tab' } }
 
 it('requires sign-in before starting offscreen capture', async () => {
   authStorage.session.mockResolvedValue(null)
   await import('./main')
   const respond = vi.fn()
   mocks.listener!(ownerStart, {}, respond)
-  await waitFor(() => expect(respond).toHaveBeenCalledWith({ ok: false, error: 'Sign in to CRRT to record.' }))
+  await waitFor(() => expect(respond).toHaveBeenCalledWith({ ok: false, error: 'Sign in to the account that started this recording.' }))
   expect(mocks.startCapture).not.toHaveBeenCalled()
 })
 
@@ -302,7 +290,7 @@ it('does not start capture if the account changed while resolving its owner', as
   expect(mocks.startCapture).not.toHaveBeenCalled()
 })
 
-it('clears the offscreen overlay when the account changes during startup', async () => {
+it('ends an offscreen capture when the account changes during startup', async () => {
   let complete!: () => void
   mocks.sendMessage.mockReturnValueOnce(new Promise(resolve => { complete = () => resolve({ ok: true }) }))
   const active = capture()
@@ -315,7 +303,6 @@ it('clears the offscreen overlay when the account changes during startup', async
   await act(async () => complete())
   expect(active.stop).toHaveBeenCalled()
   expect(respond).toHaveBeenCalledWith(expect.objectContaining({ ok: false }))
-  expect(mocks.sendMessage).toHaveBeenCalledWith({ type: 'record:offscreen-account-changed', target: 'background', sessionId: 'private-session' })
 })
 
 it('discards a finishing offscreen capture when the account changes before media is saved', async () => {
@@ -335,4 +322,30 @@ it('discards a finishing offscreen capture when the account changes before media
   await act(async () => finish())
   expect(respond).toHaveBeenCalledWith({ ok: true })
   expect(mocks.saveRecording).not.toHaveBeenCalled()
+})
+
+it('does not request a restart if the owner changes while the original recorder stops', async () => {
+  let release!: () => void
+  const original = capture()
+  original.stop.mockReturnValue(new Promise(resolve => { release = () => resolve({ screenBlob: new Blob(['old']) }) }))
+  mocks.startCapture.mockResolvedValue(original)
+  await import('./main')
+  mocks.listener!(ownerStart)
+  await act(async () => { await vi.advanceTimersByTimeAsync(3_200) })
+  const reply = vi.fn()
+  mocks.listener!({ type: 'record:offscreen-command', target: 'offscreen', command: { kind: 'restart' } }, {}, reply)
+  await waitFor(() => expect(original.stop).toHaveBeenCalled())
+  changeOwner()
+  await act(async () => release())
+  expect(reply).toHaveBeenCalledWith({ ok: true })
+  expect(mocks.sendMessage).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'record:offscreen-restart' }))
+})
+
+it('does not capture when the live user differs from the owner supplied by the worker', async () => {
+  authStorage.session.mockResolvedValue({ userId: 'next' })
+  await import('./main')
+  const reply = vi.fn()
+  mocks.listener!(ownerStart, {}, reply)
+  await waitFor(() => expect(reply).toHaveBeenCalledWith(expect.objectContaining({ ok: false })))
+  expect(mocks.startCapture).not.toHaveBeenCalled()
 })

@@ -2,7 +2,7 @@ import { browser } from 'wxt/browser'
 import { startRecordingCapture, type RecordingCapture } from '../../lib/recording-capture'
 import { captureRecordingTitle, initialRecorderState, recorderReducer, type LocalRecording, type RecorderState } from '../../lib/recording'
 import { saveLocalRecording } from '../../lib/recording-store'
-import { requireRecordingAccount, watchRecordingAccount } from '../../lib/recording-account'
+import { extensionSession } from '../../lib/comments-api'
 import { sessionSnapshot, type RecordingSessionSnapshot, type RecordingSurfaceCommand } from '../../lib/recording-session'
 import { hasRecordingPermissions } from '../../lib/recording-permissions'
 
@@ -38,8 +38,10 @@ function clearTimer(session: Active) {
 async function begin(message: any) {
   if (active) return false
   const startingGeneration = ++generation
-  const { userId: ownerId } = await requireRecordingAccount()
+  const account = await extensionSession()
   if (generation !== startingGeneration) return false
+  if (!account?.userId || account.userId !== message.ownerId) throw new Error('Sign in to the account that started this recording.')
+  const ownerId = account.userId
   const initial = { ...initialRecorderState, ...message.snapshot } as RecorderState
   const capture = await startRecordingCapture({
     source: initial.source,
@@ -145,9 +147,10 @@ async function applyCommand(command: RecordingSurfaceCommand) {
   if (command.kind === 'cancel') { await discard(session); return }
   if (command.kind === 'finish') { await finish(session); return }
   if (command.kind === 'restart') {
-    const restart = { ...session, state: recorderReducer(session.state, { type: 'recording.restarted' }) }
+    const restartingGeneration = generation
     await discard(session)
-    await browser.runtime.sendMessage({ type: 'record:offscreen-restart', target: 'background', sessionId: restart.sessionId })
+    if (generation !== restartingGeneration) return
+    await browser.runtime.sendMessage({ type: 'record:offscreen-restart', target: 'background', sessionId: session.sessionId, ownerId: session.ownerId })
     return
   }
   if (command.kind === 'pause.toggle') {
@@ -166,16 +169,12 @@ async function applyCommand(command: RecordingSurfaceCommand) {
   await emit(session.sessionId, sessionSnapshot(session.state))
 }
 
-watchRecordingAccount(() => {
-  generation++
-  const session = active
-  if (!session) return
-  void discard(session)
-  void browser.runtime.sendMessage({ type: 'record:offscreen-account-changed', target: 'background', sessionId: session.sessionId })
-})
-
 browser.runtime.onMessage.addListener((message: any, _sender, respond) => {
   if (message?.target !== 'offscreen') return
+  if (message.type === 'record:offscreen-account-invalidated') {
+    void applyCommand({ kind: 'cancel' })
+    return
+  }
   if (message.type === 'record:permissions-check') {
     void hasRecordingPermissions(message.devices).then((granted) => respond({ granted }), () => respond({ granted: false }))
     return true

@@ -1,5 +1,6 @@
 import { createClient, type Session, type SupabaseClient, type SupportedStorage } from '@supabase/supabase-js'
 import { browser } from 'wxt/browser'
+import { extensionAuthStorageKey } from './auth-storage'
 
 export type AuthMessage =
   | { type: 'auth:get' }
@@ -37,11 +38,6 @@ const extensionStorage: SupportedStorage = {
 function summarize(session: Session | null): SessionSummary | null {
   if (!session?.user.email) return null
   return { accessToken: session.access_token, email: session.user.email, userId: session.user.id }
-}
-
-export function extensionAuthStorageKey(url: string) {
-  // Keep the existing Supabase namespace so upgrades keep the current session.
-  return `sb-${new URL(url).hostname.split('.')[0]}-auth-token`
 }
 
 export function createExtensionSupabase() {
