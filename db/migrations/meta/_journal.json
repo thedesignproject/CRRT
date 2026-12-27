@@ -407,6 +407,13 @@
       "when": 1798401441422,
       "tag": "0057_restrict_widget_project_claim_grants",
       "breakpoints": true
+    },
+    {
+      "idx": 58,
+      "version": "7",
+      "when": 1798401925806,
+      "tag": "0058_invite_acceptance_guard",
+      "breakpoints": true
     }
   ]
 }

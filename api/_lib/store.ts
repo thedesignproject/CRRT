@@ -3079,8 +3079,8 @@ async function claimInvite(email: string, projectKey: string) {
 
 /**
  * Convert a pending invitation into membership in one database transaction.
- * The RPC holds the invitation row and the owner's seat lock through deletion
- * and insertion, so reserved capacity cannot be stolen between those writes.
+ * The RPC checks the recipient's confirmed email and the inviter's current
+ * admin role before moving the reservation into membership.
  */
 export async function acceptInvite(userId: string, email: string, projectKey: string): Promise<string | null> {
   const { data, error } = await getSupabase().rpc('accept_project_invite_with_seat', {
