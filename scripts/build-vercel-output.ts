@@ -55,6 +55,7 @@ function routerSource(routes: ReturnType<typeof routeDefinition>[]) {
   const definitions = routes.map(({ names, pattern }, index) =>
     `{ handler: route${index}, pattern: new RegExp(${JSON.stringify(pattern)}), names: ${JSON.stringify(names)} }`).join(',\n')
   return `${imports}
+import { allowRequest } from './_lib/rate-limit.js'
 const routes = [${definitions}]
 export default async function handler(req: any, res: any) {
   const routed = Array.isArray(req.query.__audit_path) ? req.query.__audit_path[0] : req.query.__audit_path
@@ -62,6 +63,7 @@ export default async function handler(req: any, res: any) {
   delete req.query.__audit_path
   const route = routes.find((candidate) => candidate.pattern.test(path))
   if (!route) return res.status(404).json({ error: 'Not found' })
+  if (!await allowRequest(req, res, path)) return
   const match = route.pattern.exec(path)
   route.names.forEach((name, index) => { req.query[name] = decodeURIComponent(match?.[index + 1] || '') })
   return route.handler(req, res)

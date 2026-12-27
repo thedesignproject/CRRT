@@ -6,6 +6,7 @@ import { cancelAuditExecution, startAuditExecution } from '../../_lib/audits/exe
 import { createAuditRun, markAuditFailed, setAuditWorkflowRunId } from '../../_lib/audits/store.js'
 import { createAuditCapability, createOrVerifyAuditSession, hashAuditIp } from '../../_lib/audits/tokens.js'
 import { isAuditDemoHostname, UnsafeAuditUrlError, validateAuditUrl } from '../../_lib/audits/url-safety.js'
+import { ipNetwork } from '../../_lib/rate-limit.js'
 import { firstHeaderValue, handleOptions, jsonError, methodNotAllowed, setCors } from '../../_lib/http.js'
 
 const METHODS = ['POST', 'OPTIONS']
@@ -48,7 +49,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       session = createOrVerifyAuditSession(presented)
       capability = createAuditCapability(`${session.hash}:${key}`)
       const ip = firstHeaderValue(req.headers['x-forwarded-for']) || firstHeaderValue(req.headers['x-real-ip']) || 'unknown'
-      ipHash = hashAuditIp(ip)
+      ipHash = hashAuditIp(ipNetwork(ip))
       expiresAt = new Date(Date.now() + 24 * 60 * 60 * 1_000).toISOString()
     }
 
