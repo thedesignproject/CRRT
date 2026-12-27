@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 vi.mock('../../_lib/auth.js', () => ({ requireProjectCapability: vi.fn(), requireUser: vi.fn() }))
 vi.mock('../../_lib/audits/config.js', () => ({
@@ -58,9 +58,18 @@ async function call(handler: unknown, req: Record<string, unknown>) {
   return res
 }
 
-const createReq = (body: unknown = { url: 'https://example.com' }, headers: Record<string, string> = { 'idempotency-key': 'request-1', 'x-forwarded-for': '203.0.113.1' }) => ({ method: 'POST', query: {}, body, headers })
+const createReq = (
+  body: unknown = { url: 'https://example.com' },
+  headers: Record<string, string | string[] | undefined> = { 'idempotency-key': 'request-1' },
+  remoteAddress: string | null = '203.0.113.1',
+) => ({
+  method: 'POST', query: {}, body, headers,
+  ...(remoteAddress === null ? {} : { socket: { remoteAddress } }),
+})
 
 beforeEach(() => {
+  vi.stubEnv('VERCEL', '')
+  vi.stubEnv('VERCEL_ENV', '')
   vi.clearAllMocks()
   vi.mocked(auditCapabilities).mockReturnValue({ enabled: true, anonymousEnabled: true, authenticatedEnabled: true })
   vi.mocked(auditBudgets).mockReturnValue({ maxRoutes: 5, maxActions: 20, wallClockMs: 300_000, modelTokens: 8000, maxArtifacts: 10 })
@@ -81,6 +90,8 @@ beforeEach(() => {
   vi.mocked(cancelAudit).mockResolvedValue({ status: 'cancelled' })
   vi.mocked(cancelAuditExecution).mockResolvedValue(undefined)
 })
+
+afterEach(() => vi.unstubAllEnvs())
 
 describe('Product Audit API', () => {
   it('serves server-controlled capabilities and standard method handling', async () => {
@@ -113,8 +124,9 @@ describe('Product Audit API', () => {
 
   it('creates authenticated project runs only after membership and supports idempotent replay', async () => {
     vi.mocked(createAuditRun).mockResolvedValue({ status: 'existing', auditId, runStatus: 'running', expiresAt: null })
-    const response = await call(createHandler, createReq({ url: 'https://example.com', projectKey: 'project' }, { 'idempotency-key': 'key', authorization: 'Bearer token' }))
+    const response = await call(createHandler, createReq({ url: 'https://example.com', projectKey: 'project' }, { 'idempotency-key': 'key', authorization: 'Bearer token' }, null))
     expect(response.statusCode).toBe(200)
+    expect(hashAuditIp).not.toHaveBeenCalled()
     expect(requireProjectCapability).toHaveBeenCalledWith(expect.anything(), expect.anything(), expect.anything(), 'project', 'feedback:manage')
     expect(response.body).not.toHaveProperty('auditToken')
     expect(response.body).toMatchObject({ status: 'running' })
@@ -143,11 +155,67 @@ describe('Product Audit API', () => {
     expect(validateAuditUrl).not.toHaveBeenCalled()
   })
 
-  it('uses each privacy-preserving client IP fallback and handles quota responses without retry metadata', async () => {
-    await call(createHandler, createReq(undefined, { 'idempotency-key': 'real-ip', 'x-real-ip': '203.0.113.2' }))
-    await call(createHandler, createReq(undefined, { 'idempotency-key': 'unknown-ip' }))
-    expect(hashAuditIp).toHaveBeenNthCalledWith(1, '203.0.113.2')
-    expect(hashAuditIp).toHaveBeenNthCalledWith(2, 'unknown')
+  it.each(['production', 'preview'])('hashes the canonical IP from hosted Vercel %s ingress', async environment => {
+    vi.stubEnv('VERCEL', '1')
+    vi.stubEnv('VERCEL_ENV', environment)
+    const response = await call(createHandler, createReq(undefined, {
+      'idempotency-key': 'vercel',
+      'x-forwarded-for': '  ::ffff:203.0.113.9  ',
+      'x-real-ip': '203.0.113.99',
+    }, '192.0.2.1'))
+    expect(response.statusCode).toBe(202)
+    expect(hashAuditIp).toHaveBeenCalledExactlyOnceWith('203.0.113.9')
+    expect(createAuditRun).toHaveBeenCalledWith(expect.objectContaining({ ipHash: 'ip-hash' }))
+  })
+
+  it.each([
+    { vercel: '', environment: 'production' },
+    { vercel: '1', environment: 'development' },
+    { vercel: '1', environment: '' },
+  ])('uses only the canonical socket peer outside a hosted deployment (%j)', async ({ vercel, environment }) => {
+    vi.stubEnv('VERCEL', vercel)
+    vi.stubEnv('VERCEL_ENV', environment)
+    const response = await call(createHandler, createReq(undefined, {
+      'idempotency-key': 'local',
+      'x-forwarded-for': '198.51.100.9',
+      'x-vercel-forwarded-for': '198.51.100.10',
+      'x-real-ip': '198.51.100.11',
+    }, '2001:DB8::c'))
+    expect(response.statusCode).toBe(202)
+    expect(hashAuditIp).toHaveBeenCalledExactlyOnceWith('2001:db8:0:0:0:0:0:c')
+    expect(createAuditRun).toHaveBeenCalledWith(expect.objectContaining({ ipHash: 'ip-hash' }))
+  })
+
+  it.each([undefined, ['192.0.2.1'], ['192.0.2.1', '192.0.2.2'], '192.0.2.1, 192.0.2.2', 'bad', 'fe80::1%en0', ''])(
+    'rejects missing or malformed Vercel ingress identity without falling back (%j)', async value => {
+      vi.stubEnv('VERCEL', '1')
+      vi.stubEnv('VERCEL_ENV', 'production')
+      const response = await call(createHandler, createReq(undefined, {
+        'idempotency-key': 'vercel',
+        'x-forwarded-for': value,
+        'x-real-ip': '203.0.113.6',
+      }))
+      expect(response).toMatchObject({ statusCode: 503, body: { error: 'Anonymous audit quota is unavailable' } })
+      expect(createOrVerifyAuditSession).not.toHaveBeenCalled()
+      expect(hashAuditIp).not.toHaveBeenCalled()
+      expect(validateAuditUrl).not.toHaveBeenCalled()
+      expect(createAuditRun).not.toHaveBeenCalled()
+      expect(startAuditExecution).not.toHaveBeenCalled()
+    },
+  )
+
+  it('rejects anonymous creation without a trusted socket even when forwarding headers are present', async () => {
+    const response = await call(createHandler, createReq(undefined, {
+      'idempotency-key': 'local',
+      'x-forwarded-for': '203.0.113.6',
+      'x-real-ip': '203.0.113.6',
+    }, null))
+    expect(response.statusCode).toBe(503)
+    expect(createAuditRun).not.toHaveBeenCalled()
+    expect(startAuditExecution).not.toHaveBeenCalled()
+  })
+
+  it('handles quota responses without retry metadata', async () => {
     vi.mocked(createAuditRun).mockResolvedValueOnce({ status: 'rate_limited' })
     const response = await call(createHandler, createReq())
     expect(response.statusCode).toBe(429)
