@@ -119,7 +119,7 @@ export interface PersonalComments {
   }
   /** Return false when the extension opens sign-in instead of the launcher. */
   beforeOpen?(): Promise<boolean>
-  list(pageUrl: string): Promise<WireComment[]>
+  list(pageUrl: string, signal?: AbortSignal): Promise<WireComment[]>
   create(payload: Record<string, unknown>): Promise<WireComment>
   update(id: string, body: string): Promise<unknown>
   remove(id: string): Promise<void>

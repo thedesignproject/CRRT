@@ -621,16 +621,45 @@ function FeedbackWidgetInner({
     return { ...fromPagePercentFixed(x, y), measured: false }
   }
 
-  const feedbackContextGeneration = useRef(0)
-  useEffect(() => {
-    feedbackContextGeneration.current++
-    return () => { feedbackContextGeneration.current++ }
-  }, [apiBase, projectId, currentUrl, widgetLogin.session])
+  const inConversation = Boolean(conversation)
+  const feedbackContext = useMemo(() => ({}),
+    [apiBase, projectId, currentUrl, widgetLogin.session, personalComments, suppliedViewerEmail, inConversation])
+  const feedbackRequests = useRef<{ context: typeof feedbackContext; signal: AbortSignal } | null>(null)
+  const accessToken = widgetLogin.session?.accessToken
+  const previousAccessToken = useRef(accessToken)
+  // Clear the old account's rendered feedback before the browser paints.
+  useLayoutEffect(() => {
+    setComments([])
+    setSelectedPin(null)
+    setHoveredPin(null)
+    setEditingId(null)
+    setEditText('')
+    setMenuOpenId(null)
+    setApiError('')
+    const previous = previousAccessToken.current
+    previousAccessToken.current = accessToken
+    if (sendingRef.current || (previous && previous !== accessToken)) {
+      pendingSendAfterName.current = false
+      setComment('')
+      setNameInput('')
+      clearImage()
+    }
+  }, [apiBase, projectId, widgetLogin.session, personalComments, suppliedViewerEmail, inConversation, accessToken])
+  useLayoutEffect(() => {
+    const controller = new AbortController()
+    feedbackRequests.current = { context: feedbackContext, signal: controller.signal }
+    sendingRef.current = false
+    setSending(false)
+    externalWorkRequestRef.current = false
+    setExternalWork(null)
+    setExternalProviderCommentId(null)
+    return () => controller.abort()
+  }, [feedbackContext])
 
   useEffect(() => {
     if (!conversation) return
     setComments(conversationComments(conversation, projectId))
-  }, [conversation?.feedback, projectId])
+  }, [conversation?.feedback, projectId, apiBase, widgetLogin.session, personalComments, suppliedViewerEmail])
   useEffect(() => {
     if (!conversation?.selection || conversation.readOnly || conversation.draftLocked || sending || mode === 'selecting') return
     setTarget(conversationTarget(conversation.selection, conversation.containerSelector, conversation.selectionTarget)); setReply(null); setSidebarOpen(false); setMode('commenting')
@@ -654,40 +683,38 @@ function FeedbackWidgetInner({
     return () => window.removeEventListener('beforeunload', warn)
   }, [Boolean(conversation), Boolean(comment)])
 
-  // --- Fetch comments on mount ---
+  const refreshFeedback = useRef<(() => void) | null>(null)
   useEffect(() => {
-    if (conversation) return
-    let cancelled = false
+    if (inConversation) return
+    const { signal } = feedbackRequests.current!
     let refreshVersion = 0
-    const request = personalComments ? personalComments.list(currentUrl) : fetchProjectComments(apiBase, projectId, (required) => { if (!cancelled) setPrivateProject(required) })
-    request.then((nextComments) => {
-      if (!cancelled) setComments(nextComments.map(normalizeCommentAnchor))
-    }).catch((error) => { if (!cancelled) setApiError(String(error.message)) })
     const refresh = async () => {
       const version = ++refreshVersion
+      const isCurrent = () => !signal.aborted && version === refreshVersion
       try {
-        const fresh = await (personalComments ? personalComments.list(currentUrl) : fetchProjectComments(apiBase, projectId, (required) => { if (!cancelled) setPrivateProject(required) }))
-        if (!cancelled && version === refreshVersion) setComments(fresh.map(normalizeCommentAnchor))
-      } catch { /* Preserve drafts and loaded comments while offline. */ }
+        const fresh = await (personalComments
+          ? personalComments.list(currentUrl, signal)
+          : fetchProjectComments(apiBase, projectId, (required) => { if (isCurrent()) setPrivateProject(required) }, signal))
+        if (isCurrent()) setComments(fresh.map(normalizeCommentAnchor))
+      } catch (error) {
+        if (version === 1 && isCurrent()) setApiError((error as Error).message)
+      }
     }
+    refreshFeedback.current = refresh
+    void refresh()
     const timer = window.setInterval(refresh, 240_000)
     window.addEventListener('focus', refresh)
     return () => {
-      cancelled = true
+      refreshFeedback.current = null
       window.clearInterval(timer); window.removeEventListener('focus', refresh)
     }
-  }, [projectId, apiBase, personalComments, currentUrl])
+  }, [projectId, apiBase, personalComments, currentUrl, widgetLogin.session, suppliedViewerEmail, inConversation])
 
   useEffect(() => {
-    if (conversation || !personalComments || !sidebarOpen) return
-    let cancelled = false
-    const timer = window.setInterval(() => {
-      void personalComments.list(currentUrl).then((fresh) => {
-        if (!cancelled) setComments(fresh.map(normalizeCommentAnchor))
-      }).catch(() => { /* Keep the last synchronized project state while offline. */ })
-    }, 15_000)
-    return () => { cancelled = true; window.clearInterval(timer) }
-  }, [currentUrl, personalComments, sidebarOpen])
+    if (inConversation || !personalComments || !sidebarOpen) return
+    const timer = window.setInterval(() => refreshFeedback.current?.(), 15_000)
+    return () => window.clearInterval(timer)
+  }, [inConversation, personalComments, sidebarOpen])
 
   // --- Set crosshair cursor when selecting; switch to text over real glyphs ---
   const [textHover, setTextHover] = useState(false)
@@ -851,12 +878,14 @@ function FeedbackWidgetInner({
     setSending(true)
     setApiError('')
 
+    const { signal } = feedbackRequests.current!
     const commentText = comment.trim()
     const targetData = { ...target }
 
     try {
       if (conversation) {
         await conversation.onComment({ body: commentText, author: authorNameRef.current!, ...(reply ? { parentId: reply.id, version: reply.version } : { target: savedPosition(targetData) }) })
+        signal.throwIfAborted()
         setComment(''); setReply(null); setTarget(null); setMode('idle'); setSidebarOpen(true); conversation.onClearSelection()
         return
       }
@@ -887,12 +916,17 @@ function FeedbackWidgetInner({
       }
 
       const encoded = await encodeImage()
+      signal.throwIfAborted()
       if (encoded) {
         payload.imageBase64 = encoded.base64
         payload.imageMimeType = encoded.mimeType
       }
 
-      const data = await (personalComments ? personalComments.create(payload) : postComment(apiBase, payload, () => { setPrivateProject(true); setShowNameModal(true); pendingSendAfterName.current = true }))
+      const data = await (personalComments ? personalComments.create(payload) : postComment(apiBase, payload, () => {
+        signal.throwIfAborted()
+        setPrivateProject(true); setShowNameModal(true); pendingSendAfterName.current = true
+      }))
+      signal.throwIfAborted()
       if (!data) return
 
       const newComment: Comment = {
@@ -931,11 +965,14 @@ function FeedbackWidgetInner({
       setMode('selecting')
       setSidebarOpen(false)
     } catch (err) {
+      if (signal.aborted) return
       setApiError(conversation ? conversation.errorMessage(err) : err instanceof Error ? err.message : 'Could not save comment')
       console.warn('[FeedbackWidget] API error:', err)
     } finally {
-      sendingRef.current = false
-      setSending(false)
+      if (!signal.aborted) {
+        sendingRef.current = false
+        setSending(false)
+      }
     }
   }, [comment, target, projectId, apiBase, encodeImage, clearImage, screenshotCapturing, personalComments, privateProject, conversation, reply])
 
@@ -1107,9 +1144,16 @@ function FeedbackWidgetInner({
   async function saveEdit(commentId: string) {
     if (!editText.trim()) return
     const text = editText.trim()
+    const { signal } = feedbackRequests.current!
     if (personalComments) {
-      try { await personalComments.update(commentId, text); setApiError('') }
-      catch (error) { setApiError(String((error as Error).message)); return }
+      try {
+        await personalComments.update(commentId, text)
+        signal.throwIfAborted()
+        setApiError('')
+      } catch (error) {
+        if (!signal.aborted) setApiError((error as Error).message)
+        return
+      }
     }
     setComments((prev) => prev.map((c) => c.id === commentId ? { ...c, body: text } : c))
     setEditingId(null)
@@ -1117,9 +1161,11 @@ function FeedbackWidgetInner({
 
   async function prepareExternalWork(commentId: string, provider: 'github' | 'linear' | 'jira') {
     if (!personalComments?.externalWork || externalWorkRequestRef.current) return
+    const { signal } = feedbackRequests.current!
     externalWorkRequestRef.current = true
     try {
       const prepared = await personalComments.externalWork.prepare(provider, commentId)
+      signal.throwIfAborted()
       if (prepared.existingUrl) {
         const opened = window.open(prepared.existingUrl, '_blank', 'noopener,noreferrer')
         if (opened) opened.opener = null
@@ -1127,30 +1173,33 @@ function FeedbackWidgetInner({
       }
       setExternalWork({ provider, commentId, destination: prepared.destination, title: prepared.title, body: prepared.body, busy: false, error: '' })
     } catch (error) {
-      setApiError(error instanceof Error ? error.message : 'Could not prepare external work')
+      if (!signal.aborted) setApiError(error instanceof Error ? error.message : 'Could not prepare external work')
     } finally {
-      externalWorkRequestRef.current = false
+      if (!signal.aborted) externalWorkRequestRef.current = false
     }
   }
 
   async function sendExternalWorkDraft() {
     if (!externalWork || !personalComments?.externalWork || externalWork.busy || externalWorkRequestRef.current) return
     const request = externalWork
+    const { signal } = feedbackRequests.current!
     externalWorkRequestRef.current = true
     setExternalWork({ ...request, busy: true, error: '' })
     try {
       const result = await personalComments.externalWork.send(request.provider, request.commentId, { title: request.title.trim(), body: request.body.trim() })
+      signal.throwIfAborted()
       setExternalWork(null)
       const opened = window.open(result.issueUrl, '_blank', 'noopener,noreferrer')
       if (opened) opened.opener = null
     } catch (error) {
+      if (signal.aborted) return
       setExternalWork({
         ...request,
         busy: false,
         error: error instanceof Error ? error.message : 'Could not create external work',
       })
     } finally {
-      externalWorkRequestRef.current = false
+      if (!signal.aborted) externalWorkRequestRef.current = false
     }
   }
 
@@ -2554,10 +2603,7 @@ function FeedbackWidgetInner({
             // Agent can only reach this callback after the widget session has
             // passed server-side eligibility. Never fall back to the anonymous
             // project feed while reconciling private lifecycle changes.
-            const context = feedbackContextGeneration.current
-            void widgetLogin.comments!.list(currentUrl).then((fresh) => {
-              if (context === feedbackContextGeneration.current) setComments(fresh.map(normalizeCommentAnchor))
-            }).catch(() => {})
+            if (feedbackRequests.current!.context === feedbackContext) refreshFeedback.current?.()
           }}
         />
       )}

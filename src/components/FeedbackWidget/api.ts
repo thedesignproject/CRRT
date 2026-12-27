@@ -95,8 +95,8 @@ export function normalizeCommentAnchor({ anchor, ...comment }: WireComment): Com
   return { ...comment, ...point, anchor: null }
 }
 
-export async function fetchProjectComments(apiBase: string, projectId: string, onPrivacy?: (required: boolean) => void): Promise<WireComment[]> {
-  const res = await fetch(`${apiBase}/v1/public/comments?projectKey=${encodeURIComponent(projectId)}&elementPointAnchors=1`)
+export async function fetchProjectComments(apiBase: string, projectId: string, onPrivacy?: (required: boolean) => void, signal?: AbortSignal): Promise<WireComment[]> {
+  const res = await fetch(`${apiBase}/v1/public/comments?projectKey=${encodeURIComponent(projectId)}&elementPointAnchors=1`, { signal })
   if (!res.ok && res.status !== 401) throw new Error('Could not refresh feedback')
   onPrivacy?.(res.status === 401)
   if (res.status === 401) return []

@@ -51,7 +51,7 @@ describe('fetchProjectComments', () => {
   it('GETs the comments endpoint with URL-encoded projectId', async () => {
     const spy = mockFetch(() => jsonResponse([]))
     await fetchProjectComments(API, 'acme/internal')
-    expect(spy).toHaveBeenCalledWith(`${API}/v1/public/comments?projectKey=acme%2Finternal&elementPointAnchors=1`)
+    expect(spy).toHaveBeenCalledWith(`${API}/v1/public/comments?projectKey=acme%2Finternal&elementPointAnchors=1`, { signal: undefined })
   })
 
   it('normalizes reviewStatus on each comment', async () => {

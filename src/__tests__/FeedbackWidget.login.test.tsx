@@ -4,10 +4,12 @@ vi.mock('../lib/widgetLogin', async (original) => ({ ...await original<any>(), s
 vi.mock('../lib/screenshotCapture', () => ({ useScreenshotCapture: () => ({ image: null, previewUrl: null, status: 'idle', capture: vi.fn(), clear: vi.fn(), toBase64: async () => null }) }))
 import { startWidgetLogin } from '../lib/widgetLogin'
 import { FeedbackWidget } from '../components/FeedbackWidget'
+import type { WireComment } from '../components/FeedbackWidget/types'
+import { widgetSessionKey, writeWidgetSession } from '../lib/widgetSessionStorage'
 const session = { accessToken: `crrt_widget_${'a'.repeat(43)}`, displayName: 'Ada', expiresAt: '2099-01-01' }
 beforeEach(() => {
   const storage = new Map<string, string>()
-  vi.stubGlobal('localStorage', { getItem: (key: string) => storage.get(key) ?? null, setItem: (key: string, value: string) => storage.set(key, value), clear: () => storage.clear() })
+  vi.stubGlobal('localStorage', { getItem: (key: string) => storage.get(key) ?? null, setItem: (key: string, value: string) => storage.set(key, value), removeItem: (key: string) => storage.delete(key), clear: () => storage.clear() })
   vi.mocked(startWidgetLogin).mockResolvedValue(session)
   vi.stubGlobal('fetch', vi.fn(async (_url, init) => new Response(JSON.stringify(init?.method === 'POST' ? { id: 'c', authorName: 'Ada' } : []))))
 })
@@ -172,4 +174,150 @@ it('closes private login and posts a pending draft exactly once after a delayed 
   await act(async () => fireEvent.focus(window))
   expect(posted()).toHaveLength(1)
   expect(screen.queryByText('Log in to leave feedback')).toBeNull()
+})
+
+function deferred<T>() {
+  let resolve!: (value: T) => void
+  let reject!: (error: Error) => void
+  const promise = new Promise<T>((done, fail) => { resolve = done; reject = fail })
+  return { promise, resolve, reject }
+}
+
+function savedFeedback(body: string): WireComment {
+  return {
+    id: 'feedback', projectId: 'p', pageUrl: window.location.href, selector: 'body',
+    x: 20, y: 20, body, authorName: 'Private author', imageUrl: 'https://assets.example.test/screenshot',
+    reviewStatus: 'open', createdAt: '2026-12-27T00:00:00Z',
+  }
+}
+
+it('clears private feedback on sign-out even while the guest feed is unavailable', async () => {
+  writeWidgetSession(widgetSessionKey('https://crrt.ai/api', 'p'), session)
+  const latePrivate = deferred<Response>()
+  const guest = deferred<Response>()
+  let privateRead = 0
+  let pendingSignal: AbortSignal | undefined
+  vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
+    if (init?.method === 'DELETE') return new Response(null, { status: 204 })
+    if (url.includes('/widget/comments?')) {
+      if (++privateRead === 1) return Response.json([savedFeedback('Private feedback')])
+      pendingSignal = init?.signal ?? undefined
+      return latePrivate.promise
+    }
+    return privateRead === 0 ? new Response('[]', { status: 401 }) : guest.promise
+  }))
+
+  render(<FeedbackWidget projectId="p" />)
+  await act(async () => { fireEvent.keyDown(window, { key: 'f' }) })
+  expect(await screen.findByText('Private feedback')).toBeInTheDocument()
+  expect(screen.getByText('Private author')).toBeInTheDocument()
+  await act(async () => { fireEvent.focus(window) })
+  expect(pendingSignal?.aborted).toBe(false)
+
+  await selectTarget()
+  await act(async () => { fireEvent.click(screen.getByTitle('Signed in as Ada')) })
+  await act(async () => { fireEvent.click(screen.getByText('Sign out of this widget')) })
+  expect(screen.queryByText('Private feedback')).toBeNull()
+  expect(screen.queryByText('Private author')).toBeNull()
+  expect(pendingSignal?.aborted).toBe(true)
+
+  await act(async () => {
+    latePrivate.resolve(Response.json([savedFeedback('Late private feedback')]))
+    guest.resolve(new Response('[]', { status: 503 }))
+  })
+  expect(screen.queryByText('Private feedback')).toBeNull()
+  expect(screen.queryByText('Late private feedback')).toBeNull()
+  expect(screen.getByText('Could not refresh feedback')).toBeInTheDocument()
+})
+
+it('ignores a previous viewer’s pending list and create after the supplied identity changes', async () => {
+  const lateList = deferred<WireComment[]>()
+  const lateCreate = deferred<WireComment>()
+  const newFeed = deferred<WireComment[]>()
+  const adapter = {
+    list: vi.fn().mockResolvedValueOnce([savedFeedback('Previous account')])
+      .mockImplementationOnce(() => lateList.promise)
+      .mockImplementation(() => newFeed.promise),
+    create: vi.fn(() => lateCreate.promise), update: vi.fn(), remove: vi.fn(),
+  }
+  const { rerender } = render(<FeedbackWidget projectId="p" personalComments={adapter} viewerEmail="ada@example.test" />)
+  await act(async () => { fireEvent.keyDown(window, { key: 'f' }) })
+  expect(await screen.findByText('Previous account')).toBeInTheDocument()
+  await act(async () => { fireEvent.focus(window) })
+  await selectTarget()
+  fireEvent.change(document.querySelector('textarea')!, { target: { value: 'Old account response' } })
+  await act(async () => { fireEvent.click(screen.getByLabelText('Send')) })
+  expect(adapter.create).toHaveBeenCalledTimes(1)
+
+  rerender(<FeedbackWidget projectId="p" personalComments={adapter} viewerEmail="bea@example.test" />)
+  expect(adapter.list.mock.calls[1][1].aborted).toBe(true)
+  await act(async () => {
+    newFeed.resolve([savedFeedback('New account')])
+    lateList.resolve([savedFeedback('Outdated list')])
+    lateCreate.resolve({ ...savedFeedback('Unused response body'), id: 'old-create' })
+  })
+  await act(async () => { fireEvent.keyDown(window, { key: 'f' }) })
+  expect(screen.getByText('New account')).toBeInTheDocument()
+  expect(screen.queryByText('Old account response')).toBeNull()
+  expect(screen.queryByText('Outdated list')).toBeNull()
+})
+
+it('ignores pending edits from the previous viewer, including edits to an ID shown to the next viewer', async () => {
+  const lateEdit = deferred<void>()
+  const adapter = {
+    list: vi.fn().mockResolvedValueOnce([savedFeedback('Original feedback')])
+      .mockResolvedValue([savedFeedback('Current feedback')]),
+    create: vi.fn(), update: vi.fn().mockRejectedValueOnce(new Error('Edit unavailable'))
+      .mockReturnValueOnce(lateEdit.promise), remove: vi.fn(),
+  }
+  const { rerender } = render(<FeedbackWidget projectId="p" personalComments={adapter} viewerEmail="ada@example.test" />)
+  await act(async () => { fireEvent.keyDown(window, { key: 'f' }) })
+  await screen.findByText('Original feedback')
+  fireEvent.click(screen.getByRole('button', { name: 'More' }))
+  fireEvent.click(screen.getByRole('button', { name: 'Edit' }))
+  const field = screen.getByRole('textbox')
+  fireEvent.change(field, { target: { value: 'Private edit' } })
+  await act(async () => { fireEvent.keyDown(field, { key: 'Enter', ctrlKey: true }) })
+  expect(screen.getByText('Edit unavailable')).toBeInTheDocument()
+  await act(async () => { fireEvent.keyDown(field, { key: 'Enter', ctrlKey: true }) })
+  expect(adapter.update).toHaveBeenCalledTimes(2)
+
+  rerender(<FeedbackWidget projectId="p" personalComments={adapter} viewerEmail="bea@example.test" />)
+  await act(async () => { lateEdit.resolve() })
+  expect(screen.getByText('Current feedback')).toBeInTheDocument()
+  expect(screen.queryByText('Private edit')).toBeNull()
+  expect(screen.queryByText('Edit unavailable')).toBeNull()
+})
+
+it.each(['prepare', 'send'] as const)('does not reopen a private handoff after switching accounts during %s', async (pending) => {
+  const draft = { destination: 'project', title: 'Private title', body: 'Private context' }
+  const prepare = deferred<typeof draft>()
+  const send = deferred<{ issueUrl: string }>()
+  const adapter = {
+    list: vi.fn().mockResolvedValue([savedFeedback('Available feedback')]),
+    create: vi.fn(), update: vi.fn(), remove: vi.fn(),
+    externalWork: {
+      providers: ['github' as const],
+      prepare: vi.fn().mockReturnValue(pending === 'prepare' ? prepare.promise : Promise.resolve(draft)),
+      send: vi.fn(() => send.promise),
+    },
+  }
+  const { rerender } = render(<FeedbackWidget projectId="p" personalComments={adapter} viewerEmail="ada@example.test" />)
+  await act(async () => { fireEvent.keyDown(window, { key: 'f' }) })
+  await screen.findByText('Available feedback')
+  fireEvent.click(screen.getByRole('button', { name: 'More' }))
+  fireEvent.click(screen.getByRole('button', { name: 'Send to…' }))
+  await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'GitHub' })) })
+  if (pending === 'send') {
+    expect(screen.getByRole('textbox', { name: 'External work description' })).toHaveValue('Private context')
+    fireEvent.click(screen.getByRole('button', { name: 'Create issue' }))
+  }
+  rerender(<FeedbackWidget projectId="p" personalComments={adapter} viewerEmail="bea@example.test" />)
+  expect(screen.queryByRole('dialog')).toBeNull()
+  await act(async () => {
+    prepare.resolve(draft)
+    if (pending === 'send') send.reject(new Error('Previous account’s error'))
+  })
+  expect(screen.queryByRole('dialog')).toBeNull()
+  expect(screen.queryByText('Previous account’s error')).toBeNull()
 })

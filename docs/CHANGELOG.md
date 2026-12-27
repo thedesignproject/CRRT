@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Security
+- Clear private feedback when the widget account changes or signs out, and discard responses from the previous account.
+
 ## [0.3.30] - 2026-12-20
 
 ### Added
