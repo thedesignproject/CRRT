@@ -43,19 +43,19 @@ describe('built public pages', () => {
     window.document.write(read('index.html'))
     const schema = JSON.parse(window.document.querySelector('script[type="application/ld+json"]')!.textContent!)
     expect(schema).toMatchObject({ '@context': 'https://schema.org', '@type': 'SoftwareApplication', name: 'CRRT', url: 'https://crrt.ai/' })
-    const scripts = [...window.document.querySelectorAll('script[src]')]
-    const analyticsUrl = 'https://www.googletagmanager.com/gtag/js?id=G-JQN2RFQPL3'
-    expect(scripts.filter(script => script.getAttribute('src') === analyticsUrl)).toHaveLength(1)
-    for (const script of scripts) {
+    for (const script of window.document.querySelectorAll('script[src]')) {
       const src = script.getAttribute('src')!
-      if (src === analyticsUrl) {
-        expect(script.hasAttribute('async')).toBe(true)
-      } else {
-        expect(src).toMatch(/^\/assets\//)
-        expect(existsSync(resolve(dist, src.slice(1)))).toBe(true)
-      }
+      expect(src).toMatch(/^\/assets\//)
+      expect(existsSync(resolve(dist, src.slice(1)))).toBe(true)
     }
     window.happyDOM.abort()
+  })
+
+  it.each([
+    'app-shell.html',
+    ...publicPages.map(({ path }) => path === '/' ? 'index.html' : `${path.slice(1)}/index.html`),
+  ])('excludes Google Analytics from the landing HTML at %s', path => {
+    expect(read(path)).not.toMatch(/googletagmanager\.com|google-analytics\.com|\bgtag\s*\(/)
   })
 
   it('keeps lazy decorative figures out of the static server renderer', () => {
@@ -172,6 +172,11 @@ describe('routing boundaries', () => {
     expect(staticAssetRoutes.find(route => new RegExp(route.src).test('/dashboard/assets/app-123.js'))?.headers['Cache-Control']).toContain('immutable')
     expect(staticAssetRoutes.some(route => new RegExp(route.src).test('/resources'))).toBe(false)
   })
+})
+
+it('excludes Google Analytics from the dashboard app shell', () => {
+  const shell = readFileSync(resolve(root, 'apps/dashboard/index.html'), 'utf8')
+  expect(shell).not.toMatch(/googletagmanager\.com|google-analytics\.com|\bgtag\s*\(/)
 })
 
 it('validates OpenAPI 3.1 and maps every documented operation to an existing authenticated handler', async () => {
