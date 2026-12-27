@@ -13,10 +13,18 @@ This has been configured for publisher `ca1d74b5-f59b-4c6a-8a37-af60ce24d29f` an
 extension `kckiejblkmbmdappaofepmbnpbejomon`.
 
 1. Enable the Chrome Web Store API in Google Cloud project `crrt-512315`.
-2. Create a JSON key for the linked service account. Save the entire unchanged
-   JSON as repository Actions secret `CWS_SERVICE_ACCOUNT_KEY`. Never commit it.
-   Rotate the key in Google Cloud and replace this secret when needed.
-3. Configure these repository Actions variables:
+2. Create the `chrome-web-store` Actions environment before merging the workflows.
+   Select deployment branches and tags individually. Allow the branch `trunk`
+   and tags matching `extension-v*`. Require a trusted Store release reviewer,
+   prevent self-review, and disable administrator bypass. Protect creation,
+   updates, and deletion of `extension-v*` tags with a tag ruleset that permits
+   only trusted release managers to bypass it.
+3. Create a JSON key for the linked service account or rotate the existing key.
+   Store the entire JSON as `CWS_SERVICE_ACCOUNT_KEY` in the environment. Remove
+   any repository or organization copy available to this repository before
+   merging. Pause Store operations during the move, and revoke the superseded
+   key in Google Cloud.
+4. Configure these repository Actions variables:
 
    | Variable | Value |
    | --- | --- |
@@ -25,39 +33,33 @@ extension `kckiejblkmbmdappaofepmbnpbejomon`.
    | `CWS_SERVICE_ACCOUNT` | `crrt-service@crrt-512315.iam.gserviceaccount.com` |
    | `CRRT_SUPABASE_URL` | Production Supabase project origin |
 
-4. Set Actions secret `CRRT_SUPABASE_ANON_KEY` to the production Supabase
+5. Set Actions secret `CRRT_SUPABASE_ANON_KEY` to the production Supabase
    **publishable or anon key**. It is bundled into the extension; never use a
    service-role or secret key. These Supabase settings are required by the
    existing package builder, independently of publishing authentication.
-5. Merge the workflow into `trunk`, then run **Extension package → Run workflow**
+6. Merge the workflow into `trunk`, then run **Extension package → Run workflow**
    on `trunk` with **check_store_access** selected (the default). This checks
    authentication and reports store status without building, uploading, or
    submitting anything. Uncheck it to build an artifact without publishing.
 
-The key is available only in the store jobs, which run on extension tag pushes,
-manually dispatched checks on `trunk` or `feat/chrome-store-publishing`, or manual cancellations on `trunk`.
-Pull request builds cannot use those jobs. Authentication signs an RS256 JWT in memory using Node's built-in crypto library,
-exchanges it directly with Google's OAuth endpoint for a temporary token with
-the Chrome Web Store scope, and masks that token in Actions logs. It does not
-write the JSON key to disk. No federation or service account impersonation IAM
-roles are needed. Store operations are serialized across versions.
+The publishing job uses the protected environment on validated release tag pushes
+and on authentication checks dispatched from `trunk`. Cancellation uses the same
+environment and runs only from `trunk`. An authorized reviewer should verify the
+ref and commit before approving access to the key. The package job is independent
+of Store authentication and can still build PR and manual artifacts.
 
-Before merging, the existing packaging workflow can be dispatched from the
-publishing feature branch for a read-only authentication check:
+Run the read-only authentication check after the workflows and environment are ready:
 
 ```bash
 gh workflow run extension-package.yml \
   --repo thedesignproject/CRRT \
-  --ref feat/chrome-store-publishing \
+  --ref trunk \
   --field check_store_access=true
 ```
 
-This skips the package job and executes only authentication and `fetchStatus`.
-Find and watch its run with `gh run list --repo thedesignproject/CRRT --workflow
-extension-package.yml --branch feat/chrome-store-publishing --event
-workflow_dispatch`, then `gh run watch RUN_ID --repo thedesignproject/CRRT
---exit-status`. The feature branch exception does not enable cancellation or
-publishing from branch pushes.
+The check skips packaging and reports Store status. Watch the run from the
+Actions page after a separate reviewer approves it. Store operations are
+serialized across versions.
 
 ## Release
 
@@ -118,8 +120,8 @@ will be refused on rerun; prepare a newer version for the next release.
 
 After `.github/workflows/extension-cancel-review.yml` is merged into `trunk`,
 an authenticated GitHub user or agent with repository write access can dispatch
-the **Chrome Web Store cancel review** workflow. It uses the existing service
-account secret; no Chrome Web Store dashboard access is needed.
+the **Chrome Web Store cancel review** workflow. A separate Store release reviewer must approve environment access. It uses the
+service account secret; no Chrome Web Store dashboard access is needed.
 
 To cancel version `1.0.1` currently under review:
 

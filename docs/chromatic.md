@@ -56,68 +56,26 @@ ignored `.env.docker.local` to upload to the existing CRRT project. Capture/buil
 steps do not load that environment file. Never commit the token. Chromatic's
 baseline approval remains manual; visual differences do not automatically pass.
 
-## Pull request automation
+## GitHub Actions
 
-`.github/workflows/chromatic.yml` runs on PR creation (including drafts), new PR
-commits, pushes to `trunk`, and manual dispatch. One `blacksmith-4vcpu-ubuntu-2404` visual job
-runs the same capture/replay checks and uploads with the existing repository
-`CHROMATIC_PROJECT_TOKEN` secret. The GitHub-hosted baseline took 3m 35s, above
-the 90-second threshold. The visual job now uses the same Blacksmith runner as
-React CI so its next run can measure the difference. Capture/replay workers and
-test coverage are unchanged; the report-only comment job remains GitHub-hosted.
+Every PR runs local capture and replay in **Visual screens**. For same-repository
+PRs, **PR result** reports the current head and records the existing **UI Tests**
+and **UI Review** contexts after local checks pass. GitHub cloud snapshot
+approval belongs to the Chromatic project and runs on `trunk`. Use the artifact
+from **Visual screens** to inspect PR captures.
 
-A separate job reads the reports without checking out PR code and updates one
-bot comment with the commit, snapshot/error/review counts, Chromatic link, and
-workflow logs. It skips stale PR heads. Fork and Dependabot PRs run local checks
-without the upload secret or comment-writing permission.
+A successful local run on a `trunk` push or a manual dispatch from `trunk`
+passes captures to **Chromatic cloud** in the same run. The cloud job checks
+out that run's commit and publishes the captures. A cloud failure or unavailable
+comparison leaves diagnostics in the run and does not replace the local check.
 
-The upload step uses `--exit-zero-on-changes`: Actions finishes successfully when
-only visual approval is outstanding. Build errors, rendering failures, failed
-local comparisons, and incomplete reports still fail. The separate native
-Chromatic **UI Tests** check stays yellow/pending until the changes are accepted;
-it passes automatically when there are no changes. Baselines never auto-accept.
-No runner polls or waits for a reviewer. Local uploads retain their nonzero exit
-code for unapproved differences.
-
-CI also uses `--force-rebuild` so rerunning a commit that already passed locally
-still emits a fresh JUnit report and native status. Chromatic's default shortcut
-for passed same-commit rebuilds exits before writing the report that the comment
-job requires. New commits already build normally; baseline approval stays manual.
-
-The existing project is linked to `thedesignproject/CRRT` using its existing valid
-GitHub access, with visual tests enabled. Native PR comments remain disabled;
-the workflow supplies one comment. That comment records the workflow result;
-Chromatic updates its native check after approval without rerunning Actions.
-Reports and failure diagnostics are retained for seven days.
-
-### Activate the required approval gate when publishing
-
-The yellow check blocks merging only when required by GitHub branch protection.
-Enable the exact native **UI Tests** context after the first published workflow
-has reported it on the PR head. Preserve existing required checks and protection
-settings; do not replace the live rule with the legacy bootstrap script (which
-targets `main`, while this repository uses `trunk`). Require the Actions
-**Visual screens** and **PR result** checks too, so capture/upload/report failures
-cannot be bypassed by an older successful native result.
-These three contexts are recorded in `scripts/branch-protection.json`; apply only
-the additional check requirements to the live rule, preserving its other values.
-
-Do not activate these requirements on `trunk` before the workflow is available
-there: open parent CI PRs (#408/#409/#411) cannot emit the new checks and would
-wait indefinitely. For the first stacked PR, protect its immediate base with
-the new checks; carry them to `trunk` when the workflow lands there. Fork and
-Dependabot uploads are deliberately skipped, so their native check will remain
-pending until an authorized maintainer runs the head on a same-repository branch.
-Do not bypass visual approval with an automatic skipped/passed status.
-
-Live Actions execution and comment delivery still require publishing the branch
-and opening its PR. These local changes do not push code or alter branch rules.
-
-Before publishing, recheck the CI stack (#408 → #409 → #411). While it remains
-open, base the Chromatic PR on `ci/blacksmith-prebuilt-deploy` (#411); after it
-merges, use the updated `trunk`. Preserve its Vercel build hook and runner setup.
-The local branch is aligned with #411, and all 69 captures/replays pass on that
-base. Build 9 below verifies the archive on this base with the GitHub integration.
+Before merging, create the `chromatic-cloud` Actions environment with a selected
+deployment branch rule for `trunk` and no tag rules. Add
+`CHROMATIC_PROJECT_TOKEN` as an environment secret and remove the repository
+copy and any organization copy available to this repository. Rotate the token
+in Chromatic if replacing a credential previously available to branch workflows.
+After the merge, watch a `trunk` run and verify the upload from the existing CRRT
+Chromatic project. Baselines still require explicit approval in Chromatic.
 
 ## Verified cloud run
 
