@@ -393,6 +393,13 @@
       "when": 1795699630750,
       "tag": "0055_studio_backend",
       "breakpoints": true
+    },
+    {
+      "idx": 56,
+      "version": "7",
+      "when": 1798401109423,
+      "tag": "0056_widget_project_claim_guard",
+      "breakpoints": true
     }
   ]
 }
