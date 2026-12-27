@@ -54,8 +54,11 @@ describe('built public pages', () => {
   it.each([
     'app-shell.html',
     ...publicPages.map(({ path }) => path === '/' ? 'index.html' : `${path.slice(1)}/index.html`),
-  ])('excludes Google Analytics from the landing HTML at %s', path => {
+  ])('loads Google Analytics only through the entry that cleans its hits at %s', path => {
+    const entry = JSON.parse(read('.vite/manifest.json'))['index.html'].file
+    expect(read(path)).toContain(`src="/${entry}"`)
     expect(read(path)).not.toMatch(/googletagmanager\.com|google-analytics\.com|\bgtag\s*\(/)
+    expect(read(entry)).toContain('https://www.googletagmanager.com/gtag/js?id=')
   })
 
   it('keeps lazy decorative figures out of the static server renderer', () => {
@@ -174,9 +177,9 @@ describe('routing boundaries', () => {
   })
 })
 
-it('excludes Google Analytics from the dashboard app shell', () => {
-  const shell = readFileSync(resolve(root, 'apps/dashboard/index.html'), 'utf8')
-  expect(shell).not.toMatch(/googletagmanager\.com|google-analytics\.com|\bgtag\s*\(/)
+it('loads Google Analytics in the dashboard only through the entry that cleans its hits', () => {
+  expect(readFileSync(resolve(root, 'apps/dashboard/index.html'), 'utf8')).not.toMatch(/googletagmanager\.com|google-analytics\.com|\bgtag\s*\(/)
+  expect(readFileSync(resolve(root, 'apps/dashboard/main.tsx'), 'utf8')).toContain("import '../google-analytics'")
 })
 
 it('validates OpenAPI 3.1 and maps every documented operation to an existing authenticated handler', async () => {

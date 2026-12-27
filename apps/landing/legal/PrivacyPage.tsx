@@ -92,8 +92,11 @@ export function PrivacyPage() {
           The crrt.ai website and dashboard use PostHog for product analytics: page views and specific product
           actions, such as creating a project or changing a feedback status. When you are signed in, these events are
           linked to your account ID and email address. CRRT removes query strings and fragments from recorded URLs,
-          and does not collect page content, feedback text, or form input. Vercel Speed Insights measures page
-          performance on crrt.ai without query strings or fragments. The extension does not send analytics.
+          and does not collect page content, feedback text, or form input. Google Analytics measures visits and
+          interactions such as page views, scrolling, link clicks, and form starts. Before anything reaches Google,
+          CRRT removes fragments and query strings from page addresses, except campaign and ad click tags, and
+          shortens links to other sites to the site address. Vercel Speed Insights measures page performance on
+          crrt.ai without query strings or fragments. The extension does not send analytics.
         </P>
 
         <H3>Projects and visibility</H3>
@@ -144,6 +147,7 @@ export function PrivacyPage() {
           <li><Strong>Deepgram</Strong> for recording transcripts.</li>
           <li><Strong>OpenAI</Strong> for editable tracker drafts and project audits when an authorized collaborator requests them.</li>
           <li><Strong>PostHog</Strong> for website and dashboard product analytics.</li>
+          <li><Strong>Google Analytics</Strong> for website and dashboard traffic measurement.</li>
           <li><Strong>GitHub, Linear, and Atlassian Jira</Strong> only when a project connects that provider and an authorized collaborator confirms a send.</li>
           <li><Strong>The AI assistant you connect</Strong>, such as OpenAI ChatGPT or Anthropic Claude, which receives the tool results described above only after you connect it.</li>
         </Ul>
