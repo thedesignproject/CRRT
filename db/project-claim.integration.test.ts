@@ -59,6 +59,18 @@ describe.skipIf(!local)('project ownership admission on local Supabase', () => {
     }
   })
 
+  it.each([
+    'public.claim_project(uuid,text,text)',
+    'public.import_cloud_feedback(uuid,text,text,jsonb)',
+  ])('restricts effective EXECUTE for %s to the service role', async (signature) => {
+    const [privileges] = await sql`
+      select has_function_privilege('anon', ${signature}, 'EXECUTE') as anon,
+             has_function_privilege('authenticated', ${signature}, 'EXECUTE') as authenticated,
+             has_function_privilege('service_role', ${signature}, 'EXECUTE') as service_role
+    `
+    expect(privileges).toEqual({ anon: false, authenticated: false, service_role: true })
+  })
+
   it('declines a widget claim with or without a name and retains the project data', async () => {
     for (const body of [{ projectKey: widgetKey }, { projectKey: widgetKey, name: 'Proposed name' }]) {
       const response = await call(claimProject, actor, body)
