@@ -1,5 +1,5 @@
 import { responseError } from './lib/response-error'
-import { formatStorybookPairingCommand } from './lib/storybook-command'
+import { formatStorybookPairingCommand, INVALID_STORYBOOK_PAIRING } from './lib/storybook-command'
 export interface Project {
   publicKey: string
   slug: string
@@ -405,7 +405,7 @@ function normalizeBillingSummary(value: BillingSummary | LegacyBillingSummary): 
   }
 }
 
-async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {
+async function requestJson<T>(url: string, init?: RequestInit, invalidJsonMessage?: string): Promise<T> {
   const response = await fetch(url, init)
   const text = await response.text()
 
@@ -416,6 +416,7 @@ async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {
   try {
     return JSON.parse(text) as T
   } catch {
+    if (invalidJsonMessage) throw new Error(invalidJsonMessage)
     const preview = text.slice(0, 80).replace(/\s+/g, ' ').trim()
     throw new Error(`Expected JSON from ${url} but got: ${preview || '(empty body)'}. Is the API server running?`)
   }
@@ -1114,6 +1115,7 @@ export async function createStorybookPairing(apiBase: string, accessToken: strin
       headers: { 'Content-Type': 'application/json', ...authHeaders(accessToken) },
       body: JSON.stringify({ projectKey }),
     },
+    INVALID_STORYBOOK_PAIRING,
   )
   const { code, expiresAt, connectionId } = pairing ?? {}
   return {

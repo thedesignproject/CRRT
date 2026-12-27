@@ -49,18 +49,20 @@ describe('Storybook pairing status with the real API adapter', () => {
     expect(screen.queryByText(command)).toBeNull()
   })
 
-  it('withholds the command and clipboard action for an invalid pairing response', async () => {
+  it.each(['invalid code', 'truncated response'])('withholds the copy action and redacts an %s', async (kind) => {
     const server = backend()
     const badCode = `${code.slice(1)};`
     render(<StorybookIntegrationSettings {...props} />)
     const connect = await screen.findByRole('button', { name: 'Connect Storybook' })
-    server.fetchMock.mockResolvedValueOnce(response({
-      code: badCode, expiresAt: pending.expires_at, connectionId: pending.id,
-    }))
+    const unusableResponse = kind === 'invalid code'
+      ? response({ code: badCode, expiresAt: pending.expires_at, connectionId: pending.id })
+      : new Response(`{"code":"${badCode}`, { status: 201 })
+    server.fetchMock.mockResolvedValueOnce(unusableResponse)
     fireEvent.click(connect)
 
-    expect(await screen.findByRole('alert')).toHaveTextContent('CRRT returned an unusable Storybook pairing code.')
-    expect(screen.queryByText(badCode)).toBeNull()
+    const alert = await screen.findByRole('alert')
+    expect(alert).toHaveTextContent('CRRT returned an unusable Storybook pairing code.')
+    expect(alert).not.toHaveTextContent(badCode)
     expect(screen.queryByText('Run this in your Storybook project')).toBeNull()
     expect(screen.queryByRole('button', { name: 'Copy command' })).toBeNull()
 
