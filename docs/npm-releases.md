@@ -9,14 +9,23 @@ workflow needs an npm token.
 | `@thedesignproject/crrt` | `v<version>` | `publish.yml` |
 | `@thedesignproject/crrt-storybook` | `crrt-storybook-v<version>` | `publish-storybook-addon.yml` |
 
-In each package's npm settings, select GitHub Actions, use `thedesignproject/CRRT`
-with the exact filename above, leave the environment empty and allow `npm publish`.
-A new connection expires unless its first publish succeeds within 48 hours.
+## Trusted publishing setup
+
+1. In GitHub, create the `npm-release` environment. Under **Deployment branches
+   and tags**, choose **Selected branches and tags** and add only a branch rule
+   for `trunk`. Keep branch protection enabled for `trunk`.
+2. In each package's npm settings, configure the trusted publisher for
+   `thedesignproject/CRRT` with the exact workflow filename above, set the
+   environment to `npm-release` and allow `npm publish`. Replace any
+   environment-less configuration. A new connection expires unless its first
+   publish succeeds within 48 hours.
+3. Verify both npm bindings before considering the release security change
+   active. GitHub enforces which ref can enter the environment, and npm enforces
+   that the job uses it.
 
 Both packages can share one release PR. For the addon, update the version in
-`packages/crrt-storybook/package.json` and its lockfile. Push each tag separately
-on the same merge commit and verify the matching workflow and npm version
-before pushing the next tag.
+`packages/crrt-storybook/package.json` and its lockfile. Push both release tags
+on the same merge commit and manually run the matching workflows from `trunk`.
 
 ## Widget release
 
@@ -25,28 +34,35 @@ Merging to `trunk` deploys crrt.ai. Publishing `@thedesignproject/crrt` is a sep
 1. Include the intended widget changes in a release PR. Update the root
    `package.json` version and `docs/CHANGELOG.md`; related changes can ship together.
 2. Merge that PR after review and required checks pass.
-3. When publishing is authorized, create and push the tag on that exact merge commit.
-   Replace both values below. The version must match that commit's `package.json`.
+3. When publishing is authorized, create and push the tag on that exact merge commit
+   while it is the tip of `trunk`. Use the version in that commit's `package.json`.
 
-```bash
-release_version='0.3.23' # Example: replace with the release version.
-release_commit='REPLACE_WITH_RELEASE_MERGE_COMMIT_SHA'
-git fetch origin trunk --tags
-git show "${release_commit}:package.json"
-git merge-base --is-ancestor "$release_commit" origin/trunk &&
-  git tag "v${release_version}" "$release_commit" &&
-  git push origin "refs/tags/v${release_version}"
-```
+   ```bash
+   release_version='0.3.23' # Example: replace with the release version.
+   release_commit='REPLACE_WITH_RELEASE_MERGE_COMMIT_SHA'
+   git fetch origin trunk --tags
+   git show "${release_commit}:package.json"
+   test "$release_commit" = "$(git rev-parse origin/trunk)" &&
+     git tag "v${release_version}" "$release_commit" &&
+     git push origin "refs/tags/v${release_version}"
+   ```
 
-Do not overwrite an existing tag. Pushing the tag triggers `.github/workflows/publish.yml`.
-A local tag alone does not publish anything.
+4. Dispatch the widget publish workflow on `trunk`. For Storybook, use
+   `publish-storybook-addon.yml` with the same `--ref trunk`. Each workflow
+   checks that the tag for its package version points to the commit it builds.
+   If `trunk` advanced before dispatch, prepare a new release commit with a new
+   version and tag. Keep the original tag in place.
 
-4. Confirm that the matching publish run succeeds and npm shows the new version:
+   ```bash
+   gh workflow run publish.yml --ref trunk
+   ```
 
-```bash
-gh run list --workflow=publish.yml --commit "$release_commit" --limit 3
-npm view "@thedesignproject/crrt@${release_version}" version
-npm view @thedesignproject/crrt dist-tags.latest
-```
+5. Confirm that the matching publish run succeeds and npm shows the new version.
+
+   ```bash
+   gh run list --workflow=publish.yml --commit "$release_commit" --limit 3
+   npm view "@thedesignproject/crrt@${release_version}" version
+   npm view @thedesignproject/crrt dist-tags.latest
+   ```
 
 Only then report it as released. Customers still need to update the dependency and redeploy.
