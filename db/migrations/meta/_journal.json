@@ -414,6 +414,13 @@
       "when": 1798401925806,
       "tag": "0058_invite_acceptance_guard",
       "breakpoints": true
+    },
+    {
+      "idx": 59,
+      "version": "7",
+      "when": 1798402463204,
+      "tag": "0059_widget_session_account_guard",
+      "breakpoints": true
     }
   ]
 }
