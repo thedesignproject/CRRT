@@ -10,23 +10,45 @@ type Session = { accessToken: string; expiresAt: string; displayName: string };
 const sessions = new Map<string, Session>();
 const listeners = new Set<() => void>();
 const proof = /^[A-Za-z0-9_-]{43}$/;
-const key = (input: { connectionId: string; apiBase?: string }) =>
+type SessionScope = Pick<AuthConnection, "connectionId" | "apiBase">;
+const key = (input: SessionScope) =>
   `${(input.apiBase ?? DEFAULT_API_BASE).replace(/\/+$/, "")}|${input.connectionId}`;
 function changed() { for (const listener of listeners) listener(); }
 export function subscribeScopedSessions(listener: () => void) {
   listeners.add(listener);
   return () => { listeners.delete(listener); };
 }
-export function clearScopedSession(input: { connectionId: string; apiBase?: string }, expectedToken?: string) {
+export function clearScopedSession(input: SessionScope, expectedToken?: string) {
   if (expectedToken !== undefined && sessions.get(key(input))?.accessToken !== expectedToken) return;
   if (sessions.delete(key(input))) changed();
 }
-export function getScopedToken(input: { connectionId: string; apiBase?: string }): string | undefined {
+export function getScopedToken(input: SessionScope): string | undefined {
   const session = sessions.get(key(input));
   if (!session) return undefined;
   if (Date.parse(session.expiresAt) <= Date.now()) { clearScopedSession(input); return undefined; }
   return session.accessToken;
 }
+export function hasScopedSession(input: SessionScope): boolean {
+  return sessions.has(key(input));
+}
+
+export async function signOutStorybook(input: SessionScope): Promise<void> {
+  const session = sessions.get(key(input));
+  if (!session) return;
+  const { accessToken } = session;
+  const apiBase = safeUrl(input.apiBase ?? DEFAULT_API_BASE).href.replace(/\/+$/, "");
+  const query = new URLSearchParams({ connectionId: input.connectionId });
+  const response = await fetch(`${apiBase}/v1/storybook/auth/exchange?${query}`, {
+    method: "DELETE",
+    credentials: "omit",
+    redirect: "error",
+    signal: AbortSignal.timeout(15000),
+    headers: { Authorization: `Bearer ${accessToken}` },
+  });
+  if (response.status !== 204 && response.status !== 401) throw new Error("Could not sign out of CRRT.");
+  clearScopedSession(input, accessToken);
+}
+
 function safeUrl(value: string) {
   const url = new URL(value);
   if (url.username || url.password || url.search || url.hash ||

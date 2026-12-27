@@ -81,6 +81,8 @@ describe('widget handoff and session boundary', () => {
     const q = database([{ data: session, error: null }, { error: null }])
     await revokeWidgetSession(req)
     expect(q.delete).toHaveBeenCalledOnce()
+    expect(q.eq.mock.calls.slice(-2)).toEqual([['token_hash', hashProof(`crrt_widget_${proof}`)], ['origin', origin]])
+    expect(q.is).toHaveBeenLastCalledWith('storybook_connection_id', null)
     database([{ data: session, error: null }, { error: {} }])
     await expect(revokeWidgetSession(req)).rejects.toThrow('sign-out failed')
   })

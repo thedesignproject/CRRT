@@ -1,5 +1,5 @@
-import { connectStorybook, clearScopedSession, subscribeScopedSessions } from "../auth";
-import React, { useCallback, useEffect, useState, useRef } from "react";
+import { connectStorybook, hasScopedSession, signOutStorybook, subscribeScopedSessions } from "../auth";
+import React, { useCallback, useEffect, useState, useRef, useSyncExternalStore } from "react";
 import {
   useParameter,
   useStorybookApi,
@@ -38,6 +38,13 @@ export const Panel = () => {
     crrt.connectionId ? { kind: "connecting" } : { kind: "ready" },
   );
 
+  const [signingOut, setSigningOut] = useState(false);
+  const [signOutError, setSignOutError] = useState<{ connectionId: string; apiBase?: string } | null>(null);
+  const { connectionId, apiBase } = crrt;
+  const hasSession = useSyncExternalStore(subscribeScopedSessions, () =>
+    Boolean(connectionId && hasScopedSession({ connectionId, apiBase })),
+  );
+
   const revision = useRef(0);
   const signingIn = useRef(false);
   const refreshConnection = useCallback(async () => {
@@ -64,6 +71,7 @@ export const Panel = () => {
 
   const signIn = async () => {
     if (!crrt.connectionId || !crrt.projectId || signingIn.current) return;
+    if (signingOut) return;
     signingIn.current = true;
     revision.current++;
     setConnection({ kind: "connecting", message: "Finish signing in in the CRRT window…" });
@@ -73,6 +81,18 @@ export const Panel = () => {
     } catch (error) {
       setConnection({ kind: "authentication_required", message: error instanceof Error ? error.message : "Sign in again." });
     } finally { signingIn.current = false; }
+  };
+  const signOut = async (scope: { connectionId: string; apiBase?: string }) => {
+    if (signingIn.current) return;
+    setSigningOut(true);
+    setSignOutError(null);
+    try {
+      await signOutStorybook(scope);
+    } catch {
+      setSignOutError(scope);
+    } finally {
+      setSigningOut(false);
+    }
   };
   const feedbackReady = canSendFeedback(connection);
 
@@ -120,8 +140,18 @@ export const Panel = () => {
         <ConnectionNotice state={connection} onRetry={refreshConnection} onSignIn={signIn} />
       )}
 
-      {crrt.connectionId && feedbackReady && (
-        <button type="button" onClick={() => clearScopedSession({ connectionId: crrt.connectionId!, apiBase: crrt.apiBase })} style={{ marginBottom: 12, cursor: "pointer" }}>Sign out of this Storybook</button>
+      {connectionId && hasSession && (
+        <button
+          type="button"
+          disabled={signingOut}
+          onClick={() => signOut({ connectionId, apiBase })}
+          style={{ marginBottom: 12, cursor: "pointer" }}
+        >
+          {signingOut ? "Signing out…" : "Sign out of this Storybook"}
+        </button>
+      )}
+      {hasSession && signOutError && signOutError.connectionId === connectionId && signOutError.apiBase === apiBase && (
+        <p role="alert">Could not sign out of CRRT. Try again.</p>
       )}
 
       <ComplianceSection
