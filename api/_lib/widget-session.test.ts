@@ -16,6 +16,7 @@ function database(results: unknown[] = [{ data: session, error: null }]) {
   const q: any = {}
   for (const key of ['delete', 'lt', 'insert', 'update', 'eq', 'is', 'gt', 'select']) q[key] = vi.fn(() => q)
   q.maybeSingle = vi.fn(async () => queue.shift())
+  q.is ??= vi.fn(() => q)
   q.then = (resolve: any, reject: any) => Promise.resolve(queue.shift()).then(resolve, reject)
   vi.mocked(getServiceSupabase).mockReturnValue({ from: vi.fn(() => q) } as never)
   return q
