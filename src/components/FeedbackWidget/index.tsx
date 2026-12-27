@@ -34,7 +34,8 @@ function openHttpUrl(value: string) {
     return
   }
   if (url.protocol !== 'https:' && url.protocol !== 'http:') return
-  window.open(url.href, '_blank', 'noopener,noreferrer')
+  const opened = window.open(url.href, '_blank', 'noopener,noreferrer')
+  if (opened) opened.opener = null
 }
 
 function clearNativeSelection() {
