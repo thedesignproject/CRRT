@@ -132,12 +132,24 @@ describe('StorybookIntegrationSettings', () => {
   it('routes Pro upgrades through the existing billing checkout', async () => {
     const navigate = vi.fn()
     vi.mocked(getStorybookIntegration).mockRejectedValue(requestError('Payment required', 402))
-    vi.mocked(beginBillingCheckout).mockResolvedValue({ url: 'https://checkout.example.com' })
+    vi.mocked(beginBillingCheckout).mockResolvedValue({ url: 'https://billing.stripe.com/p/session' })
     render(<StorybookIntegrationSettings {...props} navigateToCheckout={navigate} />)
 
     fireEvent.click(await screen.findByRole('button', { name: 'Upgrade to Pro' }))
     await waitFor(() => expect(beginBillingCheckout).toHaveBeenCalledWith('/api', 'session'))
-    expect(navigate).toHaveBeenCalledWith('https://checkout.example.com')
+    expect(navigate).toHaveBeenCalledWith('https://billing.stripe.com/p/session')
+  })
+
+  it('shows an error without navigating to a non-Stripe checkout destination', async () => {
+    const navigate = vi.fn()
+    vi.mocked(getStorybookIntegration).mockResolvedValue({ state: 'upgrade_required' })
+    vi.mocked(beginBillingCheckout).mockResolvedValue({ url: 'https://checkout.example.test/session' })
+    render(<StorybookIntegrationSettings {...props} navigateToCheckout={navigate} />)
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Upgrade to Pro' }))
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('Billing returned an invalid destination')
+    expect(navigate).not.toHaveBeenCalled()
   })
 
   it('recovers when billing checkout fails', async () => {
@@ -152,11 +164,11 @@ describe('StorybookIntegrationSettings', () => {
   it('uses the default checkout navigation', async () => {
     const assign = vi.spyOn(window.location, 'assign').mockImplementation(() => undefined as never)
     vi.mocked(getStorybookIntegration).mockResolvedValue({ state: 'upgrade_required' })
-    vi.mocked(beginBillingCheckout).mockResolvedValue({ url: 'https://checkout.example.com/default' })
+    vi.mocked(beginBillingCheckout).mockResolvedValue({ url: 'https://checkout.stripe.com/c/default' })
     render(<StorybookIntegrationSettings {...props} />)
 
     fireEvent.click(await screen.findByRole('button', { name: 'Upgrade to Pro' }))
-    await waitFor(() => expect(assign).toHaveBeenCalledWith('https://checkout.example.com/default'))
+    await waitFor(() => expect(assign).toHaveBeenCalledWith('https://checkout.stripe.com/c/default'))
   })
 
   it('falls back to a useful message for empty request errors', async () => {

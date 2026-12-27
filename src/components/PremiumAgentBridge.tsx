@@ -1,3 +1,4 @@
+import { requireStripeBillingUrl } from '../lib/stripeBillingUrl'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { CSSProperties } from 'react'
 import { Bot, Check, Copy, RefreshCw, X } from 'lucide-react'
@@ -255,12 +256,16 @@ export function PremiumAgentBridge({
     if (!widgetSession || busy) return
     const popup = window.open('about:blank', '_blank', 'popup,width=720,height=760')
     const context = contextGeneration.current
-    setBusy(true); setMessage('')
+    setBusy(true)
+    setMessage('')
+    setUpgradeUrl('')
     try {
+      if (popup) popup.opener = null
       const result = await startWidgetAgentUpgrade(apiBase, { projectKey: projectId, pageUrl }, widgetSession)
       if (context !== contextGeneration.current) { popup?.close(); return }
-      setUpgradeUrl(result.url)
-      if (popup) popup.location.href = result.url
+      const destination = requireStripeBillingUrl(result.url)
+      setUpgradeUrl(destination)
+      if (popup) popup.location.href = destination
       else setMessage('Your browser blocked the billing window. Use the link below to continue.')
     } catch (error) {
       popup?.close()
@@ -368,7 +373,7 @@ function StateCard({ title, body, busy: loading, actionLabel, action, disabled, 
     <div style={{ display: 'flex', gap: 8, alignItems: 'center', color: 'var(--fw-foreground)', fontSize: 15, fontWeight: 700 }}>{loading && <RefreshCw size={15} aria-hidden="true" />} {title}</div>
     <p style={{ margin: '7px 0 0', color: 'var(--fw-foreground-muted)', fontSize: 13, lineHeight: 1.5 }}>{body}</p>
     {actionLabel && action && <button type="button" onClick={action} disabled={disabled} style={{ ...primaryButtonStyle, marginTop: 14 }}>{actionLabel}</button>}
-    {link && <a href={link} target="_blank" rel="noreferrer" style={{ ...textButtonStyle, display: 'inline-flex', marginTop: 12 }}>Continue to billing</a>}
+    {link && <a href={link} target="_blank" rel="noopener noreferrer" style={{ ...textButtonStyle, display: 'inline-flex', marginTop: 12 }}>Continue to billing</a>}
     {error && <p role="alert" style={errorStyle}>{error}</p>}
   </div>
 }

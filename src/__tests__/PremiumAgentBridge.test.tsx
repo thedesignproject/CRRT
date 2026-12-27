@@ -61,7 +61,7 @@ beforeEach(() => {
   apiMocks.eligibility.mockReset().mockResolvedValue({ state: 'ready', comments })
   apiMocks.createSession.mockReset().mockResolvedValue({ shareId: 'share-id', slug: 'share-slug', token: 'share-token', tokenUrl: 'https://x', expiresAt: now, commentCount: 1 })
   apiMocks.mutate.mockReset().mockResolvedValue({ comments })
-  apiMocks.upgrade.mockReset().mockResolvedValue({ url: 'https://billing.example.com/checkout' })
+  apiMocks.upgrade.mockReset().mockResolvedValue({ url: 'https://checkout.stripe.com/c/session' })
   vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
     const target = new URL(String(input)).searchParams.get('target')
     return new Response(JSON.stringify({ prompt: `PROMPT ${target}` }), { status: 200 })
@@ -270,17 +270,36 @@ describe('<PremiumAgentBridge />', () => {
 
   it('opens owner billing in a popup and exposes a fallback link when popups are blocked', async () => {
     apiMocks.eligibility.mockResolvedValue({ state: 'upgrade_required' })
-    const popup = { location: { href: '' }, close: vi.fn() }
+    const popup = { opener: window as Window | null, location: { href: '' }, close: vi.fn() }
     vi.spyOn(window, 'open').mockReturnValueOnce(popup as never).mockReturnValueOnce(null)
     renderBridge()
     await waitFor(() => expect(document.body.textContent).toContain('Agent is a premium feature'))
 
     await act(async () => { fireEvent.click(button('Upgrade plan')) })
-    expect(popup.location.href).toBe('https://billing.example.com/checkout')
+    expect(popup.opener).toBeNull()
+    expect(popup.location.href).toBe('https://checkout.stripe.com/c/session')
     expect(apiMocks.upgrade).toHaveBeenCalledWith(API, { projectKey: 'proj', pageUrl: PAGE }, session)
     await act(async () => { fireEvent.click(button('Upgrade plan')) })
     expect(document.body.textContent).toContain('blocked the billing window')
-    expect(document.querySelector<HTMLAnchorElement>('a[href="https://billing.example.com/checkout"]')).not.toBeNull()
+    expect(document.querySelector<HTMLAnchorElement>('a[href="https://checkout.stripe.com/c/session"]'))
+      .toHaveAttribute('rel', 'noopener noreferrer')
+  })
+
+  it('closes the popup and offers no fallback when a checkout destination is rejected', async () => {
+    apiMocks.eligibility.mockResolvedValue({ state: 'upgrade_required' })
+    apiMocks.upgrade.mockResolvedValueOnce({ url: 'javascript:' })
+    const popup = { opener: window as Window | null, location: { href: 'about:blank' }, close: vi.fn() }
+    vi.spyOn(window, 'open').mockReturnValue(popup as never)
+    renderBridge()
+    await waitFor(() => expect(document.body.textContent).toContain('Agent is a premium feature'))
+
+    await act(async () => { fireEvent.click(button('Upgrade plan')) })
+
+    expect(popup.opener).toBeNull()
+    expect(popup.close).toHaveBeenCalledOnce()
+    expect(popup.location.href).toBe('about:blank')
+    expect(document.body.textContent).toContain('Billing returned an invalid destination')
+    expect(document.querySelector('a[target="_blank"]')).toBeNull()
   })
 
   it('closes a reserved billing popup and reports upgrade failures', async () => {
@@ -417,7 +436,7 @@ it.each(['resolve', 'reject'] as const)('closes a delayed billing popup on conte
   await waitFor(() => expect(document.body.textContent).toContain('Agent is a premium feature'))
   fireEvent.click(button('Upgrade plan'))
   view.rerender(<PremiumAgentBridge {...view.props} pageUrl={PAGE + '/new'} />)
-  await act(async () => { outcome === 'resolve' ? pending.resolve({ url: 'https://old-billing.test' }) : pending.reject(new Error('OLD ERROR')) })
+  await act(async () => { outcome === 'resolve' ? pending.resolve({ url: 'https://checkout.stripe.com/c/stale' }) : pending.reject(new Error('OLD ERROR')) })
   expect(popup.close).toHaveBeenCalledOnce()
   expect(popup.location.href).toBe('')
   expect(document.body.textContent).not.toContain('OLD ERROR')

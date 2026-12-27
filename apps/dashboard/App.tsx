@@ -1,3 +1,4 @@
+import { requireStripeBillingUrl } from '../../src/lib/stripeBillingUrl'
 import posthog from '../posthog'
 import { useKeyboardShortcuts } from '../../src/lib/useKeyboardShortcuts'
 import { useFeedbackMutationError } from './hooks/useFeedbackMutationError'
@@ -634,7 +635,7 @@ function AuthenticatedApp({ accessToken, user, onSignOut }: { accessToken: strin
     try {
       const checkout = await beginBillingCheckout(API_BASE, accessToken)
       if (generation !== bulkGeneration.current) return
-      window.location.assign(checkout.url)
+      window.location.assign(requireStripeBillingUrl(checkout.url))
     } catch (error) {
       if (generation !== bulkGeneration.current) return
       setBulkActionError(error instanceof Error ? error.message : 'Could not open plan upgrade.')

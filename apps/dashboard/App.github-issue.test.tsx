@@ -184,7 +184,7 @@ beforeEach(() => {
   fixtures.updateReview.mockReset().mockResolvedValue({ updatedAt: '2026-10-29T12:00:00.000Z' })
   fixtures.createShare.mockReset().mockResolvedValue({ shareId: 'share-1', commentCount: 1 })
   fixtures.getPrompt.mockReset().mockResolvedValue({ prompt: 'Fix selected feedback' })
-  fixtures.beginCheckout.mockReset().mockResolvedValue({ url: 'https://checkout.example/session' })
+  fixtures.beginCheckout.mockReset().mockResolvedValue({ url: 'https://checkout.stripe.com/c/session' })
   fixtures.capture.mockReset()
   fixtures.fn.mockReset()
   fixtures.directDelivery.mockReset().mockReturnValue({})
@@ -553,7 +553,7 @@ describe('<App /> GitHub issue wiring', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Copy as prompt' }))
 
     await waitFor(() => expect(fixtures.beginCheckout).toHaveBeenCalledWith('https://crrt.ai/api', 'session-token'))
-    expect(assign).toHaveBeenCalledWith('https://checkout.example/session')
+    expect(assign).toHaveBeenCalledWith('https://checkout.stripe.com/c/session')
     expect(screen.getByTestId('bulk-state')).toHaveTextContent('bulk:comment-1')
   })
 
@@ -1131,6 +1131,19 @@ it('selects a notification target when its feedback arrives later', async () => 
  view.rerender(<App />)
  await waitFor(() => expect(screen.getByTestId('detail')).toHaveTextContent(':shared'))
 })
+it('blocks a rejected Agent upgrade destination before navigating', async () => {
+ fixtures.comments = [readyFeedback('comment-1')]
+ fixtures.createShare.mockRejectedValueOnce(Object.assign(new Error('Upgrade'), { code: 'upgrade_required' }))
+ fixtures.beginCheckout.mockResolvedValueOnce({ url: 'javascript:' })
+ const assign = vi.spyOn(window.location, 'assign').mockImplementation(() => {})
+ render(<App />)
+ fireEvent.click(await screen.findByRole('button', { name: 'enter bulk' }))
+ fireEvent.click(screen.getByRole('button', { name: 'toggle test comment' }))
+ fireEvent.click(screen.getByRole('button', { name: 'Copy as prompt' }))
+
+ expect(await screen.findByRole('alert')).toHaveTextContent('Billing returned an invalid destination')
+ expect(assign).not.toHaveBeenCalled()
+})
 it('reports a non-Error checkout failure', async () => {
  fixtures.comments = [readyFeedback('comment-1')]
  fixtures.createShare.mockRejectedValueOnce(Object.assign(new Error('Upgrade'), {code:'upgrade_required'}))
@@ -1153,7 +1166,7 @@ it.each(['success','failure'])('discards a canceled checkout %s', async step => 
  fireEvent.click(screen.getByRole('button', { name: 'Copy as prompt' }))
  await waitFor(() => expect(fixtures.beginCheckout).toHaveBeenCalled())
  fireEvent.keyDown(window,{key:'Escape'})
- await act(async () => { if(step==='success') finish({url:'https://checkout.example'}); else fail(new Error('old checkout')) })
+ await act(async () => { if(step==='success') finish({url:'https://checkout.stripe.com/c/stale'}); else fail(new Error('old checkout')) })
  expect(assign).not.toHaveBeenCalled()
  expect(screen.queryByRole('alert')).toBeNull()
 })

@@ -1,3 +1,4 @@
+import { requireStripeBillingUrl } from '../../../src/lib/stripeBillingUrl'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import {
   beginBillingCheckout,
@@ -177,7 +178,7 @@ export function StorybookIntegrationSettings({
     setBusy(true)
     try {
       const checkout = await beginBillingCheckout(apiBase, accessToken)
-      navigateToCheckout(checkout.url)
+      navigateToCheckout(requireStripeBillingUrl(checkout.url))
     } catch (error) {
       setIntegration(errorState(error))
       setBusy(false)
