@@ -172,6 +172,7 @@ it('keeps sign-in and sign-out from overlapping in the panel', async () => {
     completeSignIn(Response.json({ accessToken: replacement, displayName: 'Ada', expiresAt: new Date(Date.now() + 60_000).toISOString() }));
   });
   expect(getScopedToken(scope)).toBe(replacement);
+  expect(screen.queryByText('Could not sign out of CRRT. Try again.')).toBeNull();
 });
 
 it('keeps a revocation error on its original connection and deployment', async () => {

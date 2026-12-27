@@ -70,18 +70,15 @@ function requestOrigin(req: VercelRequest): string | null {
   try { return widgetOrigin(new URL(req.headers.referer).origin) } catch { return null }
 }
 
-function widgetCredential(req: VercelRequest) {
-  const authorization = req.headers.authorization
-  const origin = requestOrigin(req)
-  if (typeof authorization !== 'string' || !/^Bearer crrt_widget_[A-Za-z0-9_-]{43}$/.test(authorization)
-    || !origin) throw new WidgetSessionError(401, 'Sign in to CRRT again')
-  return { tokenHash: hashProof(authorization.slice(7)), origin }
-}
+const WIDGET_BEARER = /^Bearer crrt_widget_[A-Za-z0-9_-]{43}$/
 
 export async function requireWidgetSession(req: VercelRequest, connectionId: string | null = null): Promise<WidgetSession> {
-  const { tokenHash, origin } = widgetCredential(req)
+  const authorization = req.headers.authorization
+  const origin = requestOrigin(req)
+  if (typeof authorization !== 'string' || !WIDGET_BEARER.test(authorization)
+    || !origin) throw new WidgetSessionError(401, 'Sign in to CRRT again')
   let query = getServiceSupabase().from('widget_auth_sessions')
-    .select(SESSION_COLUMNS).eq('token_hash', tokenHash)
+    .select(SESSION_COLUMNS).eq('token_hash', hashProof(authorization.slice(7)))
     .eq('origin', origin).gt('expires_at', new Date().toISOString())
   query = connectionId === null ? query.is('storybook_connection_id', null) : query.eq('storybook_connection_id', connectionId)
   const { data, error } = await query.maybeSingle()
@@ -92,12 +89,15 @@ export async function requireWidgetSession(req: VercelRequest, connectionId: str
 }
 
 export async function revokeWidgetSession(req: VercelRequest, connectionId: string | null = null) {
-  const { tokenHash, origin } = widgetCredential(req)
+  const authorization = req.headers.authorization
+  const origin = requestOrigin(req)
+  if (typeof authorization !== 'string' || !WIDGET_BEARER.test(authorization)
+    || !origin) throw new WidgetSessionError(401, 'Sign in to CRRT again')
   // Keep website logout's existing authorization checks. A Storybook session
   // can be surrendered even after the connection or project access changes.
   if (connectionId === null) await requireWidgetSession(req)
   const query = getServiceSupabase().from('widget_auth_sessions').delete()
-    .eq('token_hash', tokenHash).eq('origin', origin)
+    .eq('token_hash', hashProof(authorization.slice(7))).eq('origin', origin)
   const { error } = await (connectionId === null
     ? query.is('storybook_connection_id', null)
     : query.eq('storybook_connection_id', connectionId))

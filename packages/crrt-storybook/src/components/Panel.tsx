@@ -77,6 +77,7 @@ export const Panel = () => {
     setConnection({ kind: "connecting", message: "Finish signing in in the CRRT window…" });
     try {
       await connectStorybook({ connectionId: crrt.connectionId, projectId: crrt.projectId, apiBase: crrt.apiBase, dashboardUrl: crrt.dashboardUrl });
+      setSignOutError(null);
       await refreshConnection();
     } catch (error) {
       setConnection({ kind: "authentication_required", message: error instanceof Error ? error.message : "Sign in again." });
