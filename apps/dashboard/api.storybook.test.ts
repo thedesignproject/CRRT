@@ -1,6 +1,8 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createStorybookPairing, getStorybookIntegration } from './api'
 
+const code = 'AB_-'.repeat(10) + 'CD0'
+
 afterEach(() => vi.unstubAllGlobals())
 
 describe('Storybook integration API', () => {
@@ -62,7 +64,7 @@ describe('Storybook integration API', () => {
 
   it('creates a short-lived pairing with session authorization', async () => {
     const payload = {
-      code: 'once',
+      code,
       expiresAt: '2026-10-14T19:00:00.000Z',
       connectionId: 'connection-1',
     }
@@ -71,7 +73,7 @@ describe('Storybook integration API', () => {
 
     await expect(createStorybookPairing('/api', 'session', 'project/key')).resolves.toEqual({
       state: 'waiting',
-      command: 'npx @thedesignproject/crrt-storybook connect --code once',
+      command: `npx @thedesignproject/crrt-storybook connect --code ${code}`,
       expiresAt: payload.expiresAt,
       connectionId: payload.connectionId,
     })
@@ -80,5 +82,23 @@ describe('Storybook integration API', () => {
       headers: { 'Content-Type': 'application/json', Authorization: 'Bearer session' },
       body: JSON.stringify({ projectKey: 'project/key' }),
     })
+  })
+
+  it.each([
+    { label: 'empty response', payload: null },
+    { label: 'missing code', payload: {} },
+    { label: 'number', payload: { code: 123 } },
+    { label: 'array', payload: { code: [code] } },
+    { label: 'truncated code', payload: { code: code.slice(1) } },
+    { label: 'extra whitespace', payload: { code: `${code} ` } },
+    { label: 'trailing newline', payload: { code: `${code}\n` } },
+    { label: 'shell punctuation within 43 characters', payload: { code: `${code.slice(1)};` } },
+    { label: 'embedded whitespace within 43 characters', payload: { code: `${code.slice(1)} ` } },
+    { label: 'option-like prefix', payload: { code: `--${code.slice(2)}` } },
+  ])('rejects a pairing response with $label before constructing a command', async ({ payload }) => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(JSON.stringify(payload), { status: 201 })))
+
+    await expect(createStorybookPairing('/api', 'session', 'project'))
+      .rejects.toThrow('CRRT returned an unusable Storybook pairing code. Generate a new command.')
   })
 })

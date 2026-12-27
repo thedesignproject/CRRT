@@ -6,7 +6,8 @@ vi.mock('../lib/mocks', () => ({ mocksEnabled: false }))
 import { StorybookIntegrationSettings } from './StorybookIntegrationSettings'
 
 const props = { apiBase: '/api', accessToken: 'session', projectKey: 'demo' }
-const command = 'npx @thedesignproject/crrt-storybook connect --code once'
+const code = 'PAIR-123_'.repeat(4) + 'ABCDEF0'
+const command = `npx @thedesignproject/crrt-storybook connect --code ${code}`
 const pending = {
   id: 'new', project_key: 'demo', created_by: 'owner',
   expires_at: new Date(Date.now() + 60_000).toISOString(), claimed_at: null as string | null,
@@ -18,7 +19,7 @@ const response = (body: unknown) => new Response(JSON.stringify(body), { status:
 function backend(initial: typeof pending[] = []) {
   let connections = initial
   const fetchMock = vi.fn(async (_url: unknown, options?: RequestInit) => options?.method === 'POST'
-    ? response({ code: 'once', expiresAt: pending.expires_at, connectionId: pending.id })
+    ? response({ code, expiresAt: pending.expires_at, connectionId: pending.id })
     : response({ connections }))
   vi.stubGlobal('fetch', fetchMock)
   return { fetchMock, setConnections: (next: typeof pending[]) => { connections = next } }
@@ -48,6 +49,27 @@ describe('Storybook pairing status with the real API adapter', () => {
     expect(screen.queryByText(command)).toBeNull()
   })
 
+  it('withholds the command and clipboard action for an invalid pairing response', async () => {
+    const server = backend()
+    const badCode = `${code.slice(1)};`
+    render(<StorybookIntegrationSettings {...props} />)
+    const connect = await screen.findByRole('button', { name: 'Connect Storybook' })
+    server.fetchMock.mockResolvedValueOnce(response({
+      code: badCode, expiresAt: pending.expires_at, connectionId: pending.id,
+    }))
+    fireEvent.click(connect)
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('CRRT returned an unusable Storybook pairing code.')
+    expect(screen.queryByText(badCode)).toBeNull()
+    expect(screen.queryByText('Run this in your Storybook project')).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Copy command' })).toBeNull()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Connect Storybook' }))
+    expect(await screen.findByText(command)).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Copy command' })).toBeInTheDocument()
+  })
+
   it.each(['revoked', 'missing', 'expired'])('discards the command when its server record is %s', async (state) => {
     const server = backend([old])
     render(<StorybookIntegrationSettings {...props} />)
@@ -69,7 +91,7 @@ describe('Storybook pairing status with the real API adapter', () => {
     vi.useFakeTimers()
     const server = backend()
     server.fetchMock.mockResolvedValueOnce(response({ connections: [] }))
-      .mockResolvedValueOnce(response({ code: 'once', connectionId: 'new', expiresAt: new Date(Date.now() + 1_000).toISOString() }))
+      .mockResolvedValueOnce(response({ code, connectionId: 'new', expiresAt: new Date(Date.now() + 1_000).toISOString() }))
     render(<StorybookIntegrationSettings {...props} />)
     await act(async () => {})
     await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Connect Storybook' })))

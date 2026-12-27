@@ -1,4 +1,5 @@
 import { responseError } from './lib/response-error'
+import { formatStorybookPairingCommand } from './lib/storybook-command'
 export interface Project {
   publicKey: string
   slug: string
@@ -1106,7 +1107,7 @@ export async function getStorybookIntegration(
 }
 
 export async function createStorybookPairing(apiBase: string, accessToken: string, projectKey: string): Promise<StorybookIntegration> {
-  const pairing = await requestJson<StorybookPairingResponse>(
+  const pairing = await requestJson<StorybookPairingResponse | null>(
     `${apiBase}/v1/storybook/pairings`,
     {
       method: 'POST',
@@ -1114,11 +1115,12 @@ export async function createStorybookPairing(apiBase: string, accessToken: strin
       body: JSON.stringify({ projectKey }),
     },
   )
+  const { code, expiresAt, connectionId } = pairing ?? {}
   return {
     state: 'waiting',
-    command: `npx @thedesignproject/crrt-storybook connect --code ${pairing.code}`,
-    expiresAt: pairing.expiresAt,
-    connectionId: pairing.connectionId,
+    command: formatStorybookPairingCommand(code),
+    expiresAt,
+    connectionId,
   }
 }
 
