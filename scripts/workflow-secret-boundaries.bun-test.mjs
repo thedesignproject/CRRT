@@ -32,8 +32,38 @@ test('Chromatic keeps PR checks local and requires the protected trunk environme
   expect(cloud.steps.find(step => step.with?.name === 'chromatic-trunk-captures').with.path).toBe('artifacts/chromatic-simple/captures/')
   expect(cloud.steps.find(step => step.with?.ref).with.ref).toBe('${{ github.sha }}')
   expect(JSON.stringify({ visual, comment })).not.toContain('CHROMATIC_PROJECT_TOKEN')
-  expect(comment.name).toBe('PR result')
-  expect(comment.steps[0].with.script).toContain("['UI Tests', 'UI Review']")
+  expect(comment).toMatchObject({
+    name: 'PR comment',
+    if: "always() && !cancelled() && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.actor != 'dependabot[bot]'",
+    permissions: { 'pull-requests': 'write' },
+  })
+  expect(comment.permissions).not.toHaveProperty('statuses')
+  expect(comment.steps[0].with.script).not.toContain('createCommitStatus')
+})
+
+const prFixtures = [
+  { label: 'same-repository', event: 'pull_request', repo: 'example/project', actor: 'contributor' },
+  { label: 'fork', event: 'pull_request', repo: 'contributor/project', actor: 'contributor' },
+  { label: 'Dependabot', event: 'pull_request', repo: 'example/project', actor: 'dependabot[bot]' },
+]
+
+test.each(prFixtures)('required visual results propagate on $label PRs', fixture => {
+  const config = workflow('chromatic')
+  const gate = config.jobs['pr-results']
+  expect(config.on).toHaveProperty(fixture.event)
+  expect(gate.if).toBe(`always() && github.event_name == '${fixture.event}'`)
+  expect(gate.if).not.toContain('github.actor')
+  expect(gate.if).not.toContain('github.repository')
+  expect(gate).toMatchObject({ name: '${{ matrix.context }}', needs: 'visual', permissions: {} })
+  expect(gate.strategy.matrix.context).toEqual(['UI Tests', 'UI Review', 'PR result'])
+  expect(gate.steps[0].env.VISUAL_RESULT).toBe('${{ needs.visual.result }}')
+  for (const result of ['success', 'failure', 'cancelled', 'skipped']) {
+    const run = spawnSync('bash', ['-c', gate.steps[0].run], {
+      encoding: 'utf8',
+      env: { VISUAL_RESULT: result, GITHUB_EVENT_NAME: fixture.event, GITHUB_REPOSITORY: 'example/project', GITHUB_HEAD_REPOSITORY: fixture.repo, GITHUB_ACTOR: fixture.actor },
+    })
+    expect(run.status).toBe(result === 'success' ? 0 : 1)
+  }
 })
 
 test('smoke requires a successful push deployment of trunk by this repository', () => {

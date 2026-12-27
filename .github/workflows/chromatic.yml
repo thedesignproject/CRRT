@@ -18,8 +18,6 @@ jobs:
     name: Visual screens
     runs-on: ubuntu-24.04
     timeout-minutes: 15
-    outputs:
-      local_result: ${{ steps.local.outcome }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -36,7 +34,6 @@ jobs:
       - run: bunx playwright install --with-deps chromium
       - run: bun run test:visual:types
       - name: Capture and replay selected screens
-        id: local
         run: bun run test:visual
       - name: Save reports and failure diagnostics
         if: always()
@@ -105,20 +102,40 @@ jobs:
           if-no-files-found: ignore
           retention-days: 7
 
+  pr-results:
+    name: ${{ matrix.context }}
+    needs: visual
+    if: always() && github.event_name == 'pull_request'
+    runs-on: ubuntu-slim
+    timeout-minutes: 5
+    permissions: {}
+    strategy:
+      fail-fast: false
+      matrix:
+        context: ['UI Tests', 'UI Review', 'PR result']
+    steps:
+      - name: Require successful visual checks
+        env:
+          VISUAL_RESULT: ${{ needs.visual.result }}
+        run: |
+          if [[ "$VISUAL_RESULT" != 'success' ]]; then
+            echo "::error::Visual screens did not pass ($VISUAL_RESULT)"
+            exit 1
+          fi
+
   comment:
-    name: PR result
+    name: PR comment
     needs: visual
     if: always() && !cancelled() && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.actor != 'dependabot[bot]'
     runs-on: ubuntu-slim
     timeout-minutes: 5
     permissions:
       pull-requests: write
-      statuses: write
     steps:
       # No checkout. This job reports the local result without executing PR code.
       - uses: actions/github-script@v9
         env:
-          LOCAL_RESULT: ${{ needs.visual.outputs.local_result }}
+          VISUAL_RESULT: ${{ needs.visual.result }}
         with:
           retries: 3
           script: |
@@ -127,7 +144,7 @@ jobs:
             const sha = context.payload.pull_request.head.sha;
             const { data: current } = await github.rest.pulls.get({ ...context.repo, pull_number: issue_number });
             if (current.head.sha !== sha) { core.notice('Skipping stale Chromatic report'); return; }
-            const localPassed = process.env.LOCAL_RESULT === 'success';
+            const localPassed = process.env.VISUAL_RESULT === 'success';
             const runUrl = `${context.serverUrl}/${context.repo.owner}/${context.repo.repo}/actions/runs/${context.runId}`;
             const body = [marker, `### Chromatic — ${localPassed ? 'Passed locally' : 'Failed'}`,
               `Commit \`${sha.slice(0, 7)}\``,
@@ -140,11 +157,3 @@ jobs:
             const existing = comments.find(comment => comment.user?.type === 'Bot' && comment.body?.includes(marker));
             if (existing) await github.rest.issues.updateComment({ ...context.repo, comment_id: existing.id, body });
             else await github.rest.issues.createComment({ ...context.repo, issue_number, body });
-            // Keep existing required contexts backed by the local PR check.
-            if (localPassed) {
-              for (const name of ['UI Tests', 'UI Review']) {
-                await github.rest.repos.createCommitStatus({ ...context.repo, sha, state: 'success', context: name, target_url: runUrl, description: 'Local visual checks passed. Cloud runs on trunk.' });
-              }
-            } else {
-              core.setFailed('Local visual checks failed or were incomplete');
-            }

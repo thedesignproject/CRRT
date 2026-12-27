@@ -47,6 +47,9 @@ selected visual inventory. Adding a visual case is an explicit inventory change.
 
 ## Manual upload
 
+Run from an up-to-date checkout of `trunk` so the upload does not publish a second
+result on a PR commit.
+
 ```sh
 bun run chromatic:local
 ```
@@ -58,11 +61,12 @@ baseline approval remains manual; visual differences do not automatically pass.
 
 ## GitHub Actions
 
-Every PR runs local capture and replay in **Visual screens**. For same-repository
-PRs, **PR result** reports the current head and records the existing **UI Tests**
-and **UI Review** contexts after local checks pass. GitHub cloud snapshot
-approval belongs to the Chromatic project and runs on `trunk`. Use the artifact
-from **Visual screens** to inspect PR captures.
+Every PR, including forks and Dependabot, runs local capture and replay in
+**Visual screens**. The read-only **UI Tests**, **UI Review**, and **PR result**
+jobs report that local result. **PR comment** posts a summary only on
+same-repository PRs from contributors other than Dependabot. Use the
+**Visual screens** artifact to inspect PR reports and failure diagnostics.
+Chromatic cloud snapshot approval runs on `trunk`.
 
 A successful local run on a `trunk` push or a manual dispatch from `trunk`
 passes captures to **Chromatic cloud** in the same run. The cloud job checks
@@ -74,8 +78,10 @@ deployment branch rule for `trunk` and no tag rules. Add
 `CHROMATIC_PROJECT_TOKEN` as an environment secret and remove the repository
 copy and any organization copy available to this repository. Rotate the token
 in Chromatic if replacing a credential previously available to branch workflows.
-After the merge, watch a `trunk` run and verify the upload from the existing CRRT
-Chromatic project. Baselines still require explicit approval in Chromatic.
+Before changing branch protection, confirm the required visual contexts resolve
+to GitHub Actions checks. The checked-in contexts and live requirements can
+differ. After the merge, watch a `trunk` run and verify the upload from the
+existing CRRT Chromatic project. Baselines still require explicit approval in Chromatic.
 
 ## Verified cloud run
 
