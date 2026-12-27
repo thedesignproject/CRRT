@@ -11,17 +11,21 @@ workflow needs an npm token.
 
 ## Trusted publishing setup
 
+Keep publishing paused until the checks below are complete.
+
 1. In GitHub, create the `npm-release` environment. Under **Deployment branches
-   and tags**, choose **Selected branches and tags** and add only a branch rule
-   for `trunk`. Keep branch protection enabled for `trunk`.
-2. In each package's npm settings, configure the trusted publisher for
+   and tags**, choose **Selected branches and tags**. Verify that its only rule
+   is a branch rule for `trunk` and that branch protection is enabled.
+2. Verify that the legacy `NPM_TOKEN` cannot publish either package. Record
+   revocation or expiry of the credential, or confirm token publishing is
+   disabled in both packages' npm settings. Remove the obsolete GitHub Actions
+   secret after confirming it has no remaining consumers.
+3. In each package's npm settings, configure the trusted publisher for
    `thedesignproject/CRRT` with the exact workflow filename above, set the
    environment to `npm-release` and allow `npm publish`. Replace any
-   environment-less configuration. A new connection expires unless its first
-   publish succeeds within 48 hours.
-3. Verify both npm bindings before considering the release security change
-   active. GitHub enforces which ref can enter the environment, and npm enforces
-   that the job uses it.
+   environment-less configuration and read back both bindings.
+4. Validate each new binding on its next authorized release. A new connection
+   expires unless its first publish succeeds within 48 hours.
 
 Both packages can share one release PR. For the addon, update the version in
 `packages/crrt-storybook/package.json` and its lockfile. Push both release tags
