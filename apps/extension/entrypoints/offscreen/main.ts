@@ -19,6 +19,7 @@ type Active = {
 
 let active: Active | null = null
 let generation = 0
+let captureSessionId: string | null = null
 
 function title(state: RecorderState, pageTitle?: string) {
   /* v8 ignore next -- fallbacks protect imported captures without page metadata */
@@ -38,6 +39,7 @@ function clearTimer(session: Active) {
 async function begin(message: any) {
   if (active) return false
   const startingGeneration = ++generation
+  captureSessionId = message.sessionId
   const account = await extensionSession()
   if (generation !== startingGeneration) return false
   if (!account?.userId || account.userId !== message.ownerId) throw new Error('Sign in to the account that started this recording.')
@@ -139,12 +141,18 @@ async function saveFinishedRecording(session: Active) {
   await browser.runtime.sendMessage({ type: 'record:offscreen-finished', target: 'background', sessionId: session.sessionId, recordingId: recording.id })
 }
 
-async function applyCommand(command: RecordingSurfaceCommand) {
-  if (command.kind === 'cancel') generation += 1
+async function invalidateRecording() {
+  generation++
+  captureSessionId = null
+  if (active) await discard(active)
+}
+
+async function applyCommand(sessionId: string, command: RecordingSurfaceCommand) {
+  if (sessionId !== captureSessionId) return
+  if (command.kind === 'cancel') { await invalidateRecording(); return }
   const session = active
   /* v8 ignore next -- commands arriving after disposal are intentionally ignored */
   if (!session) return
-  if (command.kind === 'cancel') { await discard(session); return }
   if (command.kind === 'finish') { await finish(session); return }
   if (command.kind === 'restart') {
     const restartingGeneration = generation
@@ -172,7 +180,7 @@ async function applyCommand(command: RecordingSurfaceCommand) {
 browser.runtime.onMessage.addListener((message: any, _sender, respond) => {
   if (message?.target !== 'offscreen') return
   if (message.type === 'record:offscreen-account-invalidated') {
-    void applyCommand({ kind: 'cancel' })
+    void invalidateRecording()
     return
   }
   if (message.type === 'record:permissions-check') {
@@ -186,7 +194,7 @@ browser.runtime.onMessage.addListener((message: any, _sender, respond) => {
     return true
   }
   if (message.type === 'record:offscreen-command') {
-    void applyCommand(message.command).then(() => respond({ ok: true }), async (error) => respond(await fail(message.sessionId, error)))
+    void applyCommand(message.sessionId, message.command).then(() => respond({ ok: true }), async (error) => respond(await fail(message.sessionId, error)))
     return true
   }
 })

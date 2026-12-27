@@ -288,7 +288,7 @@ function AccountRecorder({ account: { ownerId, signal } }: { account: RecordingA
       signal.throwIfAborted()
       if (state.source === 'tab' && tabId !== null) {
         const sessionId = crypto.randomUUID()
-        await send({ type: 'record:session-create', tabId, sessionId, snapshot: sessionSnapshot(countdownState, warning) })
+        await send({ type: 'record:session-create', tabId, sessionId, ownerId, snapshot: sessionSnapshot(countdownState, warning) })
         if (signal.aborted) {
           await send({ type: 'record:session-stop', sessionId }).catch(() => undefined)
           return

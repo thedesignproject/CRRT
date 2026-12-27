@@ -239,7 +239,7 @@ describe('extension background', () => {
     const controller = { url: 'chrome-extension://extension-id/record.html', tab: { id: 9, windowId: 3 } }
     const snapshot = { status: 'countdown', source: 'tab', cameraEnabled: true, microphoneEnabled: true, countdown: 3, durationMs: 0, tool: 'pointer', marks: [], error: null }
 
-    await expect(send({ type: 'record:session-create', tabId: 7, sessionId: 'session-1', snapshot }, controller)).resolves.toMatchObject({ ok: true, data: { sessionId: 'session-1', tabId: 7 } })
+    await expect(send({ type: 'record:session-create', ownerId: 'owner', tabId: 7, sessionId: 'session-1', snapshot }, controller)).resolves.toMatchObject({ ok: true, data: { sessionId: 'session-1', tabId: 7 } })
     expect(browser.scripting.executeScript).toHaveBeenCalledWith({ target: { tabId: 7 }, files: ['record-overlay.js'] })
     await expect(send({ type: 'record:surface-mount' }, { url: 'https://example.com', tab: { id: 7 }, frameId: 0 })).resolves.toEqual({ ok: true, data: { sessionId: 'session-1' } })
     await expect(send({ type: 'record:surface-ready', sessionId: 'session-1' }, { url: 'chrome-extension://extension-id/record-controls.html', tab: { id: 7 }, frameId: 2 })).resolves.toEqual({ ok: true, data: snapshot })
@@ -264,7 +264,7 @@ describe('extension background', () => {
     browser.tabs.get.mockResolvedValue({ id: 7, url: 'https://example.com', windowId: 2 })
     const controller = { url: 'chrome-extension://extension-id/record.html', tab: { id: 9, windowId: 3 } }
     const snapshot = { status: 'recording', source: 'tab', cameraEnabled: false, microphoneEnabled: true, countdown: 0, durationMs: 2_000, tool: 'pointer', marks: [], error: null }
-    await send({ type: 'record:session-create', tabId: 7, sessionId: 'session-nav', snapshot }, controller)
+    await send({ type: 'record:session-create', ownerId: 'owner', tabId: 7, sessionId: 'session-nav', snapshot }, controller)
     browser.scripting.executeScript.mockClear()
     state.updated!(8, { status: 'complete' })
     await new Promise((resolve) => setTimeout(resolve, 0))
@@ -794,4 +794,72 @@ it('tolerates an account change when Chrome has already discarded the offscreen 
   switchRecordingOwner()
   await vi.waitFor(() => expect(browser.storage.session.get).toHaveBeenCalledTimes(2))
   expect(browser.tabs.sendMessage).not.toHaveBeenCalled()
+})
+
+it.each(['read', 'write'] as const)('cannot return or restore prior account marks when controls-ready has a deferred %s', async (pending) => {
+  ;(background as unknown as () => void)()
+  vi.mocked(isAuthMessage).mockReturnValue(false)
+  browser.tabs.query.mockResolvedValue([{ id: 7, url: 'https://example.com' }])
+  const key = 'crrt:recording-session'
+  const previous = {
+    sessionId: 'old', ownerId: 'owner', tabId: 7, revision: 1,
+    snapshot: { status: 'recording', marks: [{ type: 'text', text: 'Private prior-owner note' }] },
+  }
+  state.session[key] = previous
+  let release!: () => void
+  if (pending === 'read') {
+    browser.storage.session.get.mockReturnValueOnce(new Promise(resolve => {
+      release = () => resolve({ [key]: previous })
+    }))
+  } else {
+    browser.storage.session.set.mockImplementationOnce(values => new Promise(resolve => {
+      release = () => { Object.assign(state.session, values); resolve() }
+    }))
+  }
+  const surface = { url: 'https://example.com', tab: { id: 7 }, frameId: 0 }
+  const ready = send({ type: 'record:surface-ready', sessionId: 'old' }, surface)
+  await vi.waitFor(() => expect(pending === 'read' ? browser.storage.session.get : browser.storage.session.set).toHaveBeenCalled())
+  switchRecordingOwner()
+  const mounted = send({ type: 'record:surface-mount' }, surface)
+  release()
+
+  await expect(ready).resolves.toMatchObject({ ok: false })
+  await expect(mounted).resolves.toMatchObject({ ok: false })
+  expect(state.session[key]).toBeUndefined()
+  expect(browser.tabs.sendMessage).toHaveBeenCalledWith(7, { type: 'record:overlay-remove', sessionId: 'old' }, { frameId: 0 })
+
+  await expect(send({ type: 'record:open' })).resolves.toEqual({ ok: true })
+  const replacement = await send({ type: 'record:surface-mount' }, surface) as { data: { sessionId: string } }
+  expect(replacement.data.sessionId).not.toBe('old')
+  await expect(send({ type: 'record:surface-ready', sessionId: replacement.data.sessionId }, surface))
+    .resolves.toMatchObject({ ok: true, data: { marks: [] } })
+})
+
+it('discards a delayed legacy controller sync before it can publish the retired account’s snapshot', async () => {
+  ;(background as unknown as () => void)()
+  vi.mocked(isAuthMessage).mockReturnValue(false)
+  const key = 'crrt:recording-session'
+  state.session[key] = { sessionId: 'old', ownerId: 'owner', tabId: 7, revision: 1, snapshot: {}, surfaceFrameId: 0, controllerTabId: 8, controllerWindowId: 9 }
+  let release!: () => void
+  browser.storage.session.set.mockImplementationOnce(values => new Promise(resolve => {
+    release = () => { Object.assign(state.session, values); resolve() }
+  }))
+  const controller = { url: 'chrome-extension://extension-id/record.html', tab: { id: 8, windowId: 9 } }
+  const message = { type: 'record:session-sync', sessionId: 'old', snapshot: { marks: [{ type: 'text', text: 'Retired annotation' }] } }
+  const sync = send(message, controller)
+  await vi.waitFor(() => expect(release).toBeTypeOf('function'))
+  switchRecordingOwner()
+  release()
+  await expect(sync).resolves.toMatchObject({ ok: false })
+  await vi.waitFor(() => expect(state.session[key]).toBeUndefined())
+  expect(browser.tabs.sendMessage).not.toHaveBeenCalledWith(7, expect.objectContaining({ type: 'record:surface-state' }), expect.anything())
+})
+
+it('rejects a legacy controller from the previous owner before creating a descriptor', async () => {
+  ;(background as unknown as () => void)()
+  vi.mocked(isAuthMessage).mockReturnValue(false)
+  const controller = { url: 'chrome-extension://extension-id/record.html', tab: { id: 8, windowId: 9 } }
+  await expect(send({ type: 'record:session-create', ownerId: 'old', tabId: 7, sessionId: 'old', snapshot: {} }, controller))
+    .resolves.toMatchObject({ ok: false, error: expect.stringContaining('account changed') })
+  expect(state.session['crrt:recording-session']).toBeUndefined()
 })
