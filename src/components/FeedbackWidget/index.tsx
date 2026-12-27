@@ -625,8 +625,10 @@ function FeedbackWidgetInner({
   const feedbackContext = useMemo(() => ({}),
     [apiBase, projectId, currentUrl, widgetLogin.session, personalComments, suppliedViewerEmail, inConversation])
   const feedbackRequests = useRef<{ context: typeof feedbackContext; signal: AbortSignal } | null>(null)
-  const accessToken = widgetLogin.session?.accessToken
-  const previousAccessToken = useRef(accessToken)
+  const suppliedAdapter = Boolean(suppliedPersonalComments)
+  const composerOwner = useMemo(() => ({}), [apiBase, projectId, suppliedViewerEmail, suppliedAdapter, inConversation])
+  const accessToken = suppliedAdapter || inConversation ? undefined : widgetLogin.session?.accessToken
+  const previousComposer = useRef({ owner: composerOwner, accessToken })
   // Clear the old account's rendered feedback before the browser paints.
   useLayoutEffect(() => {
     setComments([])
@@ -636,15 +638,24 @@ function FeedbackWidgetInner({
     setEditText('')
     setMenuOpenId(null)
     setApiError('')
-    const previous = previousAccessToken.current
-    previousAccessToken.current = accessToken
-    if (sendingRef.current || (previous && previous !== accessToken)) {
-      pendingSendAfterName.current = false
-      setComment('')
-      setNameInput('')
-      clearImage()
-    }
-  }, [apiBase, projectId, widgetLogin.session, personalComments, suppliedViewerEmail, inConversation, accessToken])
+  }, [apiBase, projectId, widgetLogin.session, personalComments, suppliedViewerEmail, inConversation])
+
+  useLayoutEffect(() => {
+    const previous = previousComposer.current
+    previousComposer.current = { owner: composerOwner, accessToken }
+    const continuingGuestLogin = !previous.accessToken && Boolean(accessToken) && resumeAfterLogin.current
+    if (previous.owner === composerOwner && (previous.accessToken === accessToken || continuingGuestLogin)) return
+
+    pendingSendAfterName.current = false
+    resumeAfterLogin.current = false
+    setComment('')
+    setNameInput('')
+    setTarget(null)
+    setReply(null)
+    setMode('idle')
+    clearImage()
+  }, [composerOwner, accessToken, clearImage])
+
   useLayoutEffect(() => {
     const controller = new AbortController()
     feedbackRequests.current = { context: feedbackContext, signal: controller.signal }
@@ -1124,21 +1135,30 @@ function FeedbackWidgetInner({
 
   // Optimistic: show the new status now, roll back and explain if the server refuses.
   async function updateStatus(commentId: string, reviewStatus: ReviewStatus, previous: ReviewStatus) {
+    const { signal } = feedbackRequests.current!
     setComments((prev) => prev.map((c) => c.id === commentId ? { ...c, reviewStatus } : c))
-    try { await apiPatchReviewStatus(apiBase, commentId, reviewStatus); setApiError('') }
-    catch (error) {
+    try {
+      await apiPatchReviewStatus(apiBase, commentId, reviewStatus)
+      signal.throwIfAborted()
+      setApiError('')
+    } catch (error) {
+      if (signal.aborted) return
       setComments((prev) => prev.map((c) => c.id === commentId ? { ...c, reviewStatus: previous } : c))
       setApiError((error as Error).message)
     }
   }
 
   async function deleteComment(commentId: string) {
+    const { signal } = feedbackRequests.current!
     try {
       if (personalComments) await personalComments.remove(commentId)
       else await apiDeleteComment(apiBase, commentId, projectId)
+      signal.throwIfAborted()
       setApiError('')
-    } catch (error) { setApiError(String((error as Error).message)); return }
-    setComments((prev) => prev.filter((c) => c.id !== commentId))
+      setComments((prev) => prev.filter((c) => c.id !== commentId))
+    } catch (error) {
+      if (!signal.aborted) setApiError((error as Error).message)
+    }
   }
 
   async function saveEdit(commentId: string) {

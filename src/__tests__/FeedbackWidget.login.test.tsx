@@ -74,17 +74,20 @@ it('keeps a draft when sign-in fails and allows guest continuation', async () =>
   expect(document.querySelector('textarea')).not.toBeNull()
   expect(window.localStorage.getItem('fw-crrt-author-name')).toBe('Guest')
 })
-it('resumes a pending send after login instead of dropping the draft', async () => {
+it('resumes a pending send after a guest project becomes private', async () => {
   window.localStorage.setItem('fw-crrt-author-name', 'Guest')
-  const { rerender } = render(<FeedbackWidget projectId="p" />); await selectTarget()
+  let restricted = false
+  vi.stubGlobal('fetch', vi.fn(async (_url, init) => new Response(
+    JSON.stringify(init?.method === 'POST' ? { id: 'posted', authorName: 'Ada' } : []),
+    { status: restricted && !init?.headers?.Authorization ? 401 : 200 },
+  )))
+  render(<FeedbackWidget projectId="p" />)
+  await selectTarget()
   fireEvent.change(document.querySelector('textarea')!, { target: { value: 'Draft survives login' } })
-  // Moving from the supplied account adapter back to npm clears unpersisted identity.
-  window.localStorage.clear()
-  const adapter = { list: async () => [], create: vi.fn(), update: vi.fn(), remove: vi.fn() }
-  rerender(<FeedbackWidget projectId="p" personalComments={adapter} viewerEmail="extension" />)
-  rerender(<FeedbackWidget projectId="p" />)
+  restricted = true
+  await act(async () => { fireEvent.focus(window) })
   await act(async () => { fireEvent.click(screen.getByLabelText('Send')) })
-  expect(screen.getByText('Log in to CRRT')).toBeInTheDocument()
+  expect(screen.getByText('Log in to leave feedback')).toBeInTheDocument()
   await act(async () => { fireEvent.click(screen.getByText('Log in to CRRT')) })
   await waitFor(() => expect(fetch).toHaveBeenCalledWith('https://crrt.ai/api/v1/public/comments', expect.objectContaining({ body: expect.stringContaining('Draft survives login') })))
 })
@@ -320,4 +323,106 @@ it.each(['prepare', 'send'] as const)('does not reopen a private handoff after s
   })
   expect(screen.queryByRole('dialog')).toBeNull()
   expect(screen.queryByText('Previous account’s error')).toBeNull()
+})
+
+it.each(['viewer', 'project'] as const)('clears an unsent draft when the %s changes', async (boundary) => {
+  const adapter = { list: vi.fn().mockResolvedValue([]), create: vi.fn(), update: vi.fn(), remove: vi.fn() }
+  const { rerender } = render(<FeedbackWidget projectId="p" personalComments={adapter} viewerEmail="ada@example.test" />)
+  await selectTarget()
+  fireEvent.change(screen.getByRole('textbox'), { target: { value: 'Private unsent draft' } })
+  rerender(<FeedbackWidget projectId={boundary === 'project' ? 'other' : 'p'} personalComments={adapter}
+    viewerEmail={boundary === 'viewer' ? 'bea@example.test' : 'ada@example.test'} />)
+  expect(screen.queryByRole('textbox')).toBeNull()
+  await selectTarget()
+  expect(screen.getByRole('textbox')).toHaveValue('')
+  expect(screen.getByLabelText('Send')).toBeDisabled()
+  expect(adapter.create).not.toHaveBeenCalled()
+})
+
+it('preserves a same-viewer draft when the adapter is recreated', async () => {
+  const adapter = { list: vi.fn().mockResolvedValue([]), create: vi.fn(), update: vi.fn(), remove: vi.fn() }
+  const { rerender } = render(<FeedbackWidget projectId="p" personalComments={adapter} viewerEmail="ada@example.test" />)
+  await selectTarget()
+  fireEvent.change(screen.getByRole('textbox'), { target: { value: 'My current draft' } })
+  rerender(<FeedbackWidget projectId="p" personalComments={{ ...adapter }} viewerEmail="ada@example.test" />)
+  expect(screen.getByRole('textbox')).toHaveValue('My current draft')
+})
+
+it.each(['success', 'failure'] as const)('ignores a previous viewer’s delete %s after a switch', async (outcome) => {
+  const lateDelete = deferred<void>()
+  const original = {
+    list: vi.fn().mockResolvedValue([savedFeedback('Original feedback')]),
+    create: vi.fn(), update: vi.fn(), remove: vi.fn(() => lateDelete.promise),
+  }
+  const replacement = {
+    ...original, list: vi.fn().mockResolvedValue([savedFeedback('Replacement feedback')]),
+    remove: vi.fn().mockRejectedValue(new Error('Current delete error')),
+  }
+  const { rerender } = render(<FeedbackWidget projectId="p" personalComments={original} viewerEmail="ada@example.test" />)
+  await act(async () => { fireEvent.keyDown(window, { key: 'f' }) })
+  await screen.findByText('Original feedback')
+  const remove = () => {
+    fireEvent.click(screen.getByRole('button', { name: 'More' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Delete' }))
+  }
+  remove()
+  expect(original.remove).toHaveBeenCalledWith('feedback')
+  rerender(<FeedbackWidget projectId="p" personalComments={replacement} viewerEmail="bea@example.test" />)
+  await screen.findByText('Replacement feedback')
+  remove()
+  await screen.findByText('Current delete error')
+
+  await act(async () => {
+    if (outcome === 'success') lateDelete.resolve()
+    else lateDelete.reject(new Error('Previous delete error'))
+  })
+  expect(screen.getByText('Replacement feedback')).toBeInTheDocument()
+  expect(screen.getByText('Current delete error')).toBeInTheDocument()
+  expect(screen.queryByText('Previous delete error')).toBeNull()
+})
+
+it.each(['success', 'failure'] as const)('ignores a status update %s after changing projects', async (outcome) => {
+  const patch = deferred<Response>()
+  let replacementReads = 0
+  vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
+    if (init?.method === 'PATCH') return patch.promise
+    if (url.includes('projectKey=other')) {
+      if (++replacementReads === 1) return new Response('[]', { status: 503 })
+      return Response.json([{ ...savedFeedback('Replacement feedback'), reviewStatus: 'accepted' }])
+    }
+    return Response.json([savedFeedback('Original feedback')])
+  }))
+  const { rerender } = render(<FeedbackWidget projectId="p" />)
+  await act(async () => { fireEvent.keyDown(window, { key: 'f' }) })
+  await screen.findByText('Original feedback')
+  fireEvent.click(screen.getByRole('button', { name: 'Approve' }))
+
+  rerender(<FeedbackWidget projectId="other" />)
+  await screen.findByText('Could not refresh feedback')
+  await act(async () => { fireEvent.focus(window) })
+  await screen.findByText('Replacement feedback')
+  expect(screen.getByText('1 comment · 1 ready')).toBeInTheDocument()
+
+  await act(async () => { patch.resolve(new Response(null, { status: outcome === 'success' ? 204 : 503 })) })
+  expect(screen.getByText('1 comment · 1 ready')).toBeInTheDocument()
+  expect(screen.getByText('Could not refresh feedback')).toBeInTheDocument()
+  expect(screen.queryByText('Could not update feedback. Try again.')).toBeNull()
+})
+
+it('drops a pending guest submission before login to a different project', async () => {
+  window.localStorage.setItem('fw-crrt-author-name', 'Guest')
+  const fetcher = vi.fn(async (_url: string, init?: RequestInit) =>
+    new Response('[]', { status: init?.method === 'POST' ? 401 : 200 }))
+  vi.stubGlobal('fetch', fetcher)
+  const { rerender } = render(<FeedbackWidget projectId="p" />)
+  await selectTarget()
+  fireEvent.change(screen.getByRole('textbox'), { target: { value: 'Draft for original project' } })
+  await act(async () => { fireEvent.click(screen.getByLabelText('Send')) })
+  expect(screen.getByText('Log in to leave feedback')).toBeInTheDocument()
+
+  rerender(<FeedbackWidget projectId="other" />)
+  await act(async () => { fireEvent.click(screen.getByText('Log in to CRRT')) })
+  expect(startWidgetLogin).toHaveBeenCalledWith('https://crrt.ai/api', 'other', expect.any(AbortSignal))
+  expect(fetcher.mock.calls.filter(([, init]) => init?.method === 'POST')).toHaveLength(1)
+  expect(screen.queryByRole('textbox')).toBeNull()
 })
