@@ -16,7 +16,11 @@ export function useWidgetLogin(apiBase: string, projectKey: string) {
     setBusy(false)
     setError('')
     function restore(event: StorageEvent) {
-      if (event.key === key || event.key === null) setSession({ apiBase, projectKey, value: readWidgetSession(key) })
+      if (event.key !== key && event.key !== null) return
+      generation.current++
+      cancel()
+      setError('')
+      setSession({ apiBase, projectKey, value: readWidgetSession(key) })
     }
     function rejected(event: Event) {
       const detail = (event as CustomEvent<{ apiBase: string; token: string }>).detail
@@ -35,7 +39,7 @@ export function useWidgetLogin(apiBase: string, projectKey: string) {
       window.removeEventListener(WIDGET_SESSION_REJECTED, rejected)
     }
   }, [apiBase, projectKey])
-  async function login() {
+  async function login(onSuccess?: (session: WidgetLoginSession) => void) {
     if (attempt.current) return
     generation.current++
     const controller = new AbortController()
@@ -43,7 +47,11 @@ export function useWidgetLogin(apiBase: string, projectKey: string) {
     setBusy(true); setError('')
     try {
       const next = await startWidgetLogin(apiBase, projectKey, controller.signal)
-      if (!controller.signal.aborted) { writeWidgetSession(key, next); setSession({ apiBase, projectKey, value: next }) }
+      if (!controller.signal.aborted) {
+        onSuccess?.(next)
+        writeWidgetSession(key, next)
+        setSession({ apiBase, projectKey, value: next })
+      }
     } catch (cause) {
       if (!controller.signal.aborted) setError((cause as Error).message)
     } finally {

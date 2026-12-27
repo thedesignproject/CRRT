@@ -426,3 +426,51 @@ it('drops a pending guest submission before login to a different project', async
   expect(fetcher.mock.calls.filter(([, init]) => init?.method === 'POST')).toHaveLength(1)
   expect(screen.queryByRole('textbox')).toBeNull()
 })
+
+it.each(['failed', 'pending'] as const)('never sends a guest draft after restoring another session with a %s local login', async (state) => {
+  const localLogin = deferred<typeof session>()
+  vi.mocked(startWidgetLogin).mockReturnValueOnce(localLogin.promise)
+  window.localStorage.setItem('fw-crrt-author-name', 'Guest')
+  let privateFeed = false
+  const fetcher = vi.fn(async (_url: string, init?: RequestInit) =>
+    new Response('[]', { status: privateFeed && !(init?.headers && 'Authorization' in init.headers) ? 401 : 200 }))
+  vi.stubGlobal('fetch', fetcher)
+  render(<FeedbackWidget projectId="p" />)
+  await selectTarget()
+  fireEvent.change(screen.getByRole('textbox'), { target: { value: 'Guest draft before restore' } })
+  privateFeed = true
+  await act(async () => { fireEvent.focus(window) })
+  await act(async () => { fireEvent.click(screen.getByLabelText('Send')) })
+  fireEvent.click(screen.getByText('Log in to CRRT'))
+  if (state === 'failed') {
+    await act(async () => { localLogin.reject(new Error('Popup closed')) })
+    expect(screen.getByText('Popup closed')).toBeInTheDocument()
+  }
+  const key = widgetSessionKey('https://crrt.ai/api', 'p')
+  const restored = { ...session, accessToken: `crrt_widget_${'b'.repeat(43)}`, displayName: 'Bea' }
+  await act(async () => {
+    writeWidgetSession(key, restored)
+    window.dispatchEvent(new StorageEvent('storage', { key }))
+  })
+  if (state === 'pending') await act(async () => { localLogin.resolve(session) })
+  expect(fetcher.mock.calls.filter(([, init]) => init?.method === 'POST')).toHaveLength(0)
+  expect(screen.queryByDisplayValue('Guest draft before restore')).toBeNull()
+  expect(JSON.parse(localStorage.getItem(key)!)).toEqual(restored)
+})
+
+it('ignores a local login continuation after the composer owner changes', async () => {
+  const localLogin = deferred<typeof session>()
+  vi.mocked(startWidgetLogin).mockReturnValueOnce(localLogin.promise)
+  window.localStorage.setItem('fw-crrt-author-name', 'Guest')
+  const fetcher = vi.fn(async (_url: string, _init?: RequestInit) => new Response('[]'))
+  vi.stubGlobal('fetch', fetcher)
+  const { rerender } = render(<FeedbackWidget projectId="p" />)
+  await selectTarget()
+  fireEvent.change(screen.getByRole('textbox'), { target: { value: 'Prior owner draft' } })
+  fireEvent.click(screen.getByTitle('Signed in as Guest'))
+  fireEvent.click(screen.getByText('Log in to CRRT'))
+  rerender(<FeedbackWidget projectId="p" viewerEmail="bea@example.test" />)
+  await act(async () => { localLogin.resolve(session) })
+  expect(screen.queryByDisplayValue('Prior owner draft')).toBeNull()
+  expect(fetcher.mock.calls.filter(([, init]) => init?.method === 'POST')).toHaveLength(0)
+})

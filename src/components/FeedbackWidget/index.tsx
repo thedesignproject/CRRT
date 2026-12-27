@@ -1,5 +1,6 @@
 import { useKeyboardShortcuts } from '../../lib/useKeyboardShortcuts'
 import { useWidgetLogin } from './useWidgetLogin'
+import type { WidgetLoginSession } from '../../lib/widgetLogin'
 import { type ReactNode, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { Bot, MessageCircle, PanelRightOpen, Video, X } from 'lucide-react'
 import { getSelector } from '../../lib/getSelector'
@@ -401,11 +402,12 @@ function FeedbackWidgetInner({
   }
 
   const pendingSendAfterName = useRef(false)
-  const resumeAfterLogin = useRef(false)
+  const resumeAfterLogin = useRef<WidgetLoginSession | null>(null)
 
   function handleNameSubmit() {
     if (!nameInput.trim()) return
     widgetLogin.cancel()
+    resumeAfterLogin.current = null
     const wasCommenting = mode === 'commenting'
     saveAuthorName(nameInput)
     setShowNameModal(false)
@@ -421,7 +423,7 @@ function FeedbackWidgetInner({
   function handleNameCancel() {
     widgetLogin.cancel()
     pendingSendAfterName.current = false
-    resumeAfterLogin.current = false
+    resumeAfterLogin.current = null
     setShowNameModal(false)
     setNameInput('')
   }
@@ -643,18 +645,18 @@ function FeedbackWidgetInner({
   useLayoutEffect(() => {
     const previous = previousComposer.current
     previousComposer.current = { owner: composerOwner, accessToken }
-    const continuingGuestLogin = !previous.accessToken && Boolean(accessToken) && resumeAfterLogin.current
+    const continuingGuestLogin = !previous.accessToken && accessToken && widgetLogin.session === resumeAfterLogin.current
     if (previous.owner === composerOwner && (previous.accessToken === accessToken || continuingGuestLogin)) return
 
     pendingSendAfterName.current = false
-    resumeAfterLogin.current = false
+    resumeAfterLogin.current = null
     setComment('')
     setNameInput('')
     setTarget(null)
     setReply(null)
     setMode('idle')
     clearImage()
-  }, [composerOwner, accessToken, clearImage])
+  }, [composerOwner, accessToken, clearImage, widgetLogin.session])
 
   useLayoutEffect(() => {
     const controller = new AbortController()
@@ -988,8 +990,8 @@ function FeedbackWidgetInner({
   }, [comment, target, projectId, apiBase, encodeImage, clearImage, screenshotCapturing, personalComments, privateProject, conversation, reply])
 
   useEffect(() => {
-    if (!widgetLogin.session || !resumeAfterLogin.current) return
-    resumeAfterLogin.current = false
+    if (!widgetLogin.session || widgetLogin.session !== resumeAfterLogin.current) return
+    resumeAfterLogin.current = null
     setShowNameModal(false)
     if (pendingSendAfterName.current) {
       pendingSendAfterName.current = false
@@ -2617,7 +2619,7 @@ function FeedbackWidgetInner({
           widgetSession={widgetLogin.session}
           loginBusy={widgetLogin.busy}
           loginError={widgetLogin.error}
-          onLogin={widgetLogin.login}
+          onLogin={() => widgetLogin.login()}
           onClose={() => setAgentOpen(false)}
           onFeedbackChanged={() => {
             // Agent can only reach this callback after the widget session has
@@ -2687,7 +2689,12 @@ function FeedbackWidgetInner({
           onCancel={handleNameCancel}
           existingName={authorNameRef.current}
           loginRequired={privateProject}
-          onLogin={conversation ? undefined : () => { resumeAfterLogin.current = true; void widgetLogin.login() }}
+          onLogin={conversation ? undefined : () => {
+            const { signal } = feedbackRequests.current!
+            void widgetLogin.login((session) => {
+              if (!signal.aborted) resumeAfterLogin.current = session
+            })
+          }}
           onLogout={widgetLogin.logout}
           signedIn={Boolean(widgetLogin.session)}
           busy={widgetLogin.busy}
