@@ -39,6 +39,8 @@ const fixtures = vi.hoisted(() => ({
   fn: vi.fn(),
   superadmin: false,
   signedIn: true,
+  userId: 'user-1',
+  accessToken: 'session-token',
 }))
 
 vi.mock('../posthog', () => ({ default: { capture: fixtures.capture, logger: { info: vi.fn() } } }))
@@ -61,8 +63,8 @@ vi.mock('./hooks/useProjectData', () => ({
 
 vi.mock('./hooks/useAuth', () => ({
   useAuth: () => ({
-    session: fixtures.signedIn ? { access_token: 'session-token' } : null,
-    user: { id: 'user-1', email: 'ada@example.com' },
+    session: fixtures.signedIn ? { access_token: fixtures.accessToken } : null,
+    user: { id: fixtures.userId, email: 'ada@example.com' },
     loading: false,
     signOut: fixtures.fn,
   }),
@@ -76,6 +78,11 @@ vi.mock('./hooks/useProjects', () => ({
     checkAvailability: fixtures.fn,
     refresh: fixtures.fn,
   }),
+}))
+vi.mock('./lib/billing-availability', () => ({
+  billingStatusOnce: async () => ({ enabled: false, trialAvailable: false, planRequired: false }),
+  billingAvailabilityOnce: async () => false,
+  trialOfferOnce: async () => false,
 }))
 vi.mock('./hooks/useStorybookConnected', () => ({ useStorybookConnected: fixtures.storybookConnected }))
 vi.mock('./hooks/useComments', () => ({
@@ -175,6 +182,8 @@ function mutationResponse(id: string, patch: Record<string, unknown> = {}) {
 beforeEach(() => {
   window.history.replaceState({}, '', '/')
   fixtures.signedIn = true
+  fixtures.userId = 'user-1'
+  fixtures.accessToken = 'session-token'
   fixtures.acceptInvite.mockReset().mockResolvedValue(undefined)
   fixtures.claimProject.mockReset().mockResolvedValue({ publicKey: 'new-project' })
   fixtures.updateImpl.mockReset().mockImplementation(async (_base, _token, id, implementationStatus) => mutationResponse(id, {
@@ -224,6 +233,22 @@ function bulkMenuAction(name: 'Reject' | 'Reopen') {
 }
 
 describe('<App /> GitHub issue wiring', () => {
+  it('resets project view state when the account changes but preserves it on token refresh', async () => {
+    const { rerender } = render(<App />)
+    fireEvent.click(await screen.findByRole('button', { name: 'settings' }))
+    expect(screen.getByText('Settings for project-1')).toBeInTheDocument()
+
+    fixtures.accessToken = 'refreshed-token'
+    rerender(<App />)
+    expect(screen.getByText('Settings for project-1')).toBeInTheDocument()
+
+    fixtures.userId = 'user-2'
+    fixtures.accessToken = 'next-account'
+    rerender(<App />)
+    expect(screen.queryByText('Settings for project-1')).not.toBeInTheDocument()
+    expect(await screen.findByTestId('detail')).toHaveTextContent('next-account')
+  })
+
   it('opens the project-independent recordings library', async () => {
     render(<App />)
     fireEvent.click(await screen.findByRole('button', { name: 'recordings' }))

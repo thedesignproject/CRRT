@@ -1,52 +1,57 @@
-import { useEffect, useState } from 'react'
+import { useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { createExtensionAuthHandoff } from '../api'
 import { extensionAuthContinuation, parseExtensionAuthRequest, validateExtensionAuthRedirect } from '../lib/extension-auth'
 import { asset } from '../lib/routes'
 import { LoginPage } from './LoginPage'
 import { Spinner } from './primitives'
 
-const requests = new Map<string, Promise<string>>()
-
-function requestHandoff(apiBase: string, accessToken: string, search: string) {
-  const request = parseExtensionAuthRequest(search)
-  if (!request) return null
-  let pending = requests.get(request.state)
-  if (!pending) {
-    pending = createExtensionAuthHandoff(apiBase, accessToken, {
-      state: request.state,
-      codeChallenge: request.codeChallenge,
-      redirectUri: request.redirectUri,
-    }).then(({ redirectUrl }) => {
-      const safeRedirect = validateExtensionAuthRedirect(redirectUrl, request)
-      if (!safeRedirect) throw new Error('CRRT returned an invalid extension callback')
-      return safeRedirect
-    })
-    requests.set(request.state, pending)
-    void pending.catch(() => requests.delete(request.state))
-  }
-  return { request, pending }
-}
-
 export function ExtensionAuthPage({ apiBase, accessToken }: { apiBase: string; accessToken: string | null }) {
-  const [error, setError] = useState<string | null>(null)
-  const parsed = parseExtensionAuthRequest(window.location.search)
+  const search = window.location.search
+  const scope = useMemo(
+    () => ({ apiBase, accessToken, search, request: parseExtensionAuthRequest(search) }),
+    [apiBase, accessToken, search],
+  )
+  const inFlight = useRef<{ scope: typeof scope; pending: Promise<string> } | null>(null)
+  const [failure, setFailure] = useState<{ scope: typeof scope; message: string } | null>(null)
+  const parsed = scope.request
 
-  useEffect(() => {
-    if (!accessToken) return
-    const handoff = requestHandoff(apiBase, accessToken, window.location.search)
-    if (!handoff) return
+  useLayoutEffect(() => {
+    const { apiBase, accessToken, request, search } = scope
+    if (!accessToken || !request) {
+      inFlight.current = null
+      return
+    }
+
+    let handoff = inFlight.current
+    if (handoff?.scope !== scope) {
+      const pending = createExtensionAuthHandoff(apiBase, accessToken, {
+        state: request.state,
+        codeChallenge: request.codeChallenge,
+        redirectUri: request.redirectUri,
+      }).then(({ redirectUrl }) => {
+        const safeRedirect = validateExtensionAuthRedirect(redirectUrl, request)
+        if (!safeRedirect) throw new Error('CRRT returned an invalid extension callback')
+        return safeRedirect
+      })
+      handoff = { scope, pending }
+      inFlight.current = handoff
+    }
+
     let active = true
-    handoff.pending.then((redirectUrl) => {
-      if (active) window.location.replace(redirectUrl)
+    const isCurrent = () => active && window.location.search === search
+    void handoff.pending.then((redirectUrl) => {
+      if (isCurrent()) window.location.replace(redirectUrl)
     }).catch((cause) => {
-      if (active) setError(cause instanceof Error ? cause.message : 'Could not connect the extension')
+      if (isCurrent()) setFailure({ scope, message: cause instanceof Error ? cause.message : 'Could not connect the extension' })
+    }).finally(() => {
+      if (inFlight.current === handoff) inFlight.current = null
     })
     return () => { active = false }
-  }, [accessToken, apiBase])
+  }, [scope])
 
   if (!parsed) return <ExtensionAuthStatus title="This sign-in link is invalid" detail="Return to the CRRT extension and start again." />
   if (!accessToken) return <LoginPage initialMode={parsed.intent} continuationPath={extensionAuthContinuation()} />
-  if (error) return <ExtensionAuthStatus title="Could not connect CRRT" detail={error} />
+  if (failure?.scope === scope) return <ExtensionAuthStatus title="Could not connect CRRT" detail={failure.message} />
   return <ExtensionAuthStatus title="Connecting the extension" detail="Keep this window open. You’ll return to Chrome automatically." loading />
 }
 

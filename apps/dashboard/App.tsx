@@ -130,7 +130,7 @@ function AppRoutes() {
 
   const auditMatch = pathname.match(/^\/audits\/([^/]+)$/)
   if (auditMatch) return <ProductAuditPage apiBase={API_BASE} accessToken={session.access_token} auditId={decodeURIComponent(auditMatch[1])} />
-  return <AuthenticatedApp accessToken={session.access_token} user={user} onSignOut={signOut} />
+  return <AuthenticatedApp key={user.id} accessToken={session.access_token} user={user} onSignOut={signOut} />
 }
 
 function AuthenticatedApp({ accessToken, user, onSignOut }: { accessToken: string; user: import('@supabase/supabase-js').User; onSignOut: () => void }) {

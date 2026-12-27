@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import {
   cancelProjectInvite as apiCancelInvite,
   changeProjectMemberRole as apiChangeRole,
@@ -50,21 +50,30 @@ export function useProjectSettings(
   currentUserId: string,
   onProjectUpdated?: () => void,
 ): UseProjectSettingsResult {
+  const scope = useMemo(
+    () => ({ apiBase, accessToken, projectKey, currentUserId }),
+    [apiBase, accessToken, projectKey, currentUserId],
+  )
+  const currentScope = useRef<typeof scope | null>(null)
+  const refreshSequence = useRef(0)
+  useLayoutEffect(() => {
+    currentScope.current = scope
+    return () => { currentScope.current = null }
+  }, [scope])
+
   const [members, setMembers] = useState<ProjectMember[]>([])
   const [invites, setInvites] = useState<ProjectInvite[]>([])
   const [repoConfig, setRepoConfig] = useState<RepoConfig | null>(null)
   const [repoConfigError, setRepoConfigError] = useState<string | null>(null)
-  const [loadedProjectKey, setLoadedProjectKey] = useState<string | null>(null)
+  const [loadedScope, setLoadedScope] = useState<typeof scope | null>(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
-  const currentProjectKey = useRef(projectKey)
-  const refreshSequence = useRef(0)
-  currentProjectKey.current = projectKey
 
   const refresh = useCallback(async () => {
-    if (!projectKey || currentProjectKey.current !== projectKey) return
+    if (!scope.projectKey || currentScope.current !== scope) return
+    const { apiBase, accessToken, projectKey, currentUserId } = scope
     const sequence = ++refreshSequence.current
-    const isCurrent = () => currentProjectKey.current === projectKey && refreshSequence.current === sequence
+    const isCurrent = () => currentScope.current === scope && refreshSequence.current === sequence
     setLoading(true)
     setError(null)
     setRepoConfigError(null)
@@ -73,7 +82,7 @@ export function useProjectSettings(
       setMembers([{ userId: currentUserId, email: 'you@example.com', role: 'owner', createdAt: new Date().toISOString() }])
       setInvites([])
       setRepoConfig(null)
-      setLoadedProjectKey(projectKey)
+      setLoadedScope(scope)
       setLoading(false)
       return
     }
@@ -86,7 +95,7 @@ export function useProjectSettings(
 
       let rc: RepoConfig | null = null
       let rcError: string | null = null
-      const isProjectAdmin = m.some((member) => member.userId === currentUserId && member.role !== 'member')
+      const isProjectAdmin = m.some((member) => member.userId === currentUserId && (member.role === 'owner' || member.role === 'admin'))
       if (isProjectAdmin) {
         try {
           rc = await getProjectRepoConfig(apiBase, accessToken, projectKey)
@@ -100,44 +109,43 @@ export function useProjectSettings(
       setInvites(i)
       setRepoConfig(rc)
       setRepoConfigError(rcError)
-      setLoadedProjectKey(projectKey)
+      setLoadedScope(scope)
     } catch (err) {
       if (!isCurrent()) return
       setMembers([])
       setInvites([])
       setRepoConfig(null)
       setRepoConfigError(null)
-      setLoadedProjectKey(projectKey)
+      setLoadedScope(scope)
       setError(err instanceof Error ? err.message : 'Failed to load project settings')
     } finally {
       if (isCurrent()) setLoading(false)
     }
-  }, [apiBase, accessToken, projectKey, currentUserId])
+  }, [scope])
 
   useEffect(() => { refresh() }, [refresh])
 
   const rename = useCallback(async (name: string) => {
     const project = await apiRename(apiBase, accessToken, projectKey, name)
-    onProjectUpdated?.()
+    if (currentScope.current === scope) onProjectUpdated?.()
     return project
-  }, [apiBase, accessToken, projectKey, onProjectUpdated])
+  }, [apiBase, accessToken, projectKey, onProjectUpdated, scope])
 
   const updateAllowedOrigins = useCallback(async (domains: string[]) => {
     const project = await apiUpdateAllowedOrigins(apiBase, accessToken, projectKey, domains)
-    onProjectUpdated?.()
+    if (currentScope.current === scope) onProjectUpdated?.()
     return project
-  }, [apiBase, accessToken, projectKey, onProjectUpdated])
+  }, [apiBase, accessToken, projectKey, onProjectUpdated, scope])
 
   const saveAgentInstructions = useCallback(async (value: string) => {
+    const sequence = refreshSequence.current
     // '' clears the field server-side; the response is the fresh config.
     const config = await updateProjectRepoConfig(apiBase, accessToken, projectKey, { agentInstructions: value })
-    if (currentProjectKey.current === projectKey) {
-      setRepoConfig(config)
-      setRepoConfigError(null)
-      setLoadedProjectKey(projectKey)
-    }
+    if (currentScope.current !== scope || refreshSequence.current !== sequence) return null
+    setRepoConfig(config)
+    setRepoConfigError(null)
     return config
-  }, [apiBase, accessToken, projectKey])
+  }, [apiBase, accessToken, projectKey, scope])
 
   const invite = useCallback(async (email: string, role: 'admin' | 'member' | 'guest' = 'member') => {
     await apiInvite(apiBase, accessToken, projectKey, email, role)
@@ -159,12 +167,12 @@ export function useProjectSettings(
     await refresh()
   }, [apiBase, accessToken, projectKey, refresh])
 
-  const hasCurrentProject = loadedProjectKey === projectKey
-  const currentMembers = hasCurrentProject ? members : []
-  const currentInvites = hasCurrentProject ? invites : []
-  const currentRepoConfig = hasCurrentProject ? repoConfig : null
-  const currentRepoConfigError = hasCurrentProject ? repoConfigError : null
-  const currentError = hasCurrentProject ? error : null
+  const hasCurrentScope = loadedScope === scope
+  const currentMembers = hasCurrentScope ? members : []
+  const currentInvites = hasCurrentScope ? invites : []
+  const currentRepoConfig = hasCurrentScope ? repoConfig : null
+  const currentRepoConfigError = hasCurrentScope ? repoConfigError : null
+  const currentError = hasCurrentScope ? error : null
   const currentMember = currentMembers.find((m) => m.userId === currentUserId)
   const currentIsAdmin = currentMember?.role === 'owner' || currentMember?.role === 'admin'
   const currentIsOwner = currentMember?.role === 'owner'
@@ -174,7 +182,7 @@ export function useProjectSettings(
     invites: currentInvites,
     repoConfig: currentRepoConfig,
     repoConfigError: currentRepoConfigError,
-    loading: hasCurrentProject ? loading : true,
+    loading: hasCurrentScope ? loading : true,
     error: currentError,
     isAdmin: currentIsAdmin,
     isOwner: currentIsOwner,
