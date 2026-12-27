@@ -9,7 +9,8 @@ const DEFAULT = { name: 'api', limit: 600 }
 const WRITES = [
   { name: 'audits', limit: 5, path: /^\/api\/v1\/audits\/?$/ },
   { name: 'invites', limit: 20, path: /^\/api\/v1\/projects\/[^/]+\/(invites|access-requests)\/?$/ },
-  { name: 'import', limit: 20, path: /^\/api\/v1\/extension\/import\/?$/ },
+  // The extension imports up to 50 comments, one request each; leave room for a retry.
+  { name: 'import', limit: 80, path: /^\/api\/v1\/extension\/import\/?$/ },
   { name: 'feedback', limit: 30, path: /^\/api\/(comments|v1\/public\/comments|v1\/storybook\/connections\/[^/]+\/comments)\/?$/ },
 ]
 

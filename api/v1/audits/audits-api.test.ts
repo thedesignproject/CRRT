@@ -148,6 +148,8 @@ describe('Product Audit API', () => {
     await call(createHandler, createReq(undefined, { 'idempotency-key': 'unknown-ip' }))
     expect(hashAuditIp).toHaveBeenNthCalledWith(1, '203.0.113.2')
     expect(hashAuditIp).toHaveBeenNthCalledWith(2, 'unknown')
+    await call(createHandler, createReq(undefined, { 'idempotency-key': 'ipv6', 'x-forwarded-for': '2001:db8:1:1::1' }))
+    expect(hashAuditIp).toHaveBeenNthCalledWith(3, '2001:db8:1:1::/64')
     vi.mocked(createAuditRun).mockResolvedValueOnce({ status: 'rate_limited' })
     const response = await call(createHandler, createReq())
     expect(response.statusCode).toBe(429)

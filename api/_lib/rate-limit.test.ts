@@ -18,7 +18,7 @@ describe('allowRequest', () => {
     ['POST', '/api/v1/audits', 'audits', 5],
     ['POST', '/api/v1/projects/acme/invites', 'invites', 20],
     ['POST', '/api/v1/projects/acme/access-requests', 'invites', 20],
-    ['POST', '/api/v1/extension/import', 'import', 20],
+    ['POST', '/api/v1/extension/import', 'import', 80],
     ['POST', '/api/comments', 'feedback', 30],
     ['PATCH', '/api/v1/public/comments/', 'feedback', 30],
     ['DELETE', '/api/v1/public/comments', 'feedback', 30],
@@ -28,6 +28,15 @@ describe('allowRequest', () => {
   ])('%s %s uses the %s budget', async (method, path, name, limit) => {
     expect(await call(method, path).allowed).toBe(true)
     expect(rpc).toHaveBeenCalledWith('mcp_reserve', { p_key: expect.stringMatching(new RegExp(`^ip:${name}:[a-f0-9]{64}$`)), p_limit: limit })
+  })
+
+  it('shares one budget across an IPv6 /64', async () => {
+    await call('GET', '/api/v1/projects', '2001:db8:1:1::1').allowed
+    await call('GET', '/api/v1/projects', '2001:db8:1:1:ffff::2').allowed
+    await call('GET', '/api/v1/projects', '2001:db8:1:2::1').allowed
+    const [first, second, other] = rpc.mock.calls.map(([, args]) => args.p_key)
+    expect(second).toBe(first)
+    expect(other).not.toBe(first)
   })
 
   it('answers 429 with Retry-After once the budget is spent', async () => {
