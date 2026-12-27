@@ -2,11 +2,12 @@
 // separately decodes real WebM and verifies the produced JPEGs in storage.
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { EventEmitter } from 'node:events'
+import { basename } from 'node:path'
 import { writeFile } from 'node:fs/promises'
 const m = vi.hoisted(() => ({ spawn: vi.fn(), signed: vi.fn(), upload: vi.fn(), download: vi.fn() }))
 vi.mock('node:child_process', () => ({ spawn: m.spawn, default: { spawn: m.spawn } }))
 vi.mock('./core.js', async original => ({ ...await original<typeof import('./core')>(), database: () => ({ storage: { from: () => ({ createSignedUrl: m.signed, createSignedUploadUrl: m.signed, download: m.download }) } }) }))
-import { derivedId, ffmpegProcessor, saveDerived } from './media'
+import { ffmpegProcessor, saveDerived } from './media'
 import { digest, RecordError } from './core'
 const id = 'd11856f5-c207-4729-bdcb-91b24eebdb11', actor = 'b449564c-aa90-45cb-ad57-71990a9686e8'
 const bytes = new Uint8Array([1, 2, 3]), jpeg = new Uint8Array([4, 5, 6])
@@ -56,16 +57,37 @@ it('derives metadata, thumbnail, event frames and normalized crops from immutabl
   const result = await ffmpegProcessor.derive(row, [source, { ...source, kind: 'camera' }], signal, checkWrite)
   expect(result.metadata).toEqual({ width: 320, height: 240, durationMs: 2000 })
   expect(result.artifacts.map(a => a.kind)).toEqual(['thumbnail', 'keyframe', 'crop', 'keyframe'])
-  expect(result.keyframes[0].cropArtifactId).toBeTruthy()
+  expect(result.keyframes[0]).toMatchObject({
+    artifactId: result.artifacts[1].id,
+    cropArtifactId: result.artifacts[2].id,
+  })
+  expect(result.keyframes[1].artifactId).toBe(result.artifacts[3].id)
+  expect(new Set(result.artifacts.map(artifact => artifact.id)).size).toBe(4)
+  for (const artifact of result.artifacts) {
+    expect(artifact.id).not.toBe(basename(artifact.path, '.jpg'))
+  }
   expect(result.keyframes[1]).not.toHaveProperty('cropArtifactId')
   const frameCommands = m.spawn.mock.calls.filter(([binary, args]) => binary === 'ffmpeg' && args.includes('-frames:v'))
   expect(frameCommands.every(([, args]) => args.indexOf('-ss') < args.indexOf('-i'))).toBe(true)
   expect(m.spawn.mock.calls.some(([, args]) => args.includes('copy') && args.includes('matroska'))).toBe(true)
-  expect(derivedId(id, 'thumbnail')).toBe(derivedId(id, 'thumbnail'))
   expect(await ffmpegProcessor.audio(row, [{ ...source, kind: 'audio' }], signal)).toEqual(Buffer.from(jpeg))
   expect(await ffmpegProcessor.audio(row, [source], signal)).toEqual(Buffer.from(jpeg))
   metadata.streams = []
   expect(await ffmpegProcessor.audio(row, [source], signal)).toBeNull()
+})
+it('reuses the same stored JPEG on retry while assigning a new database ID', async () => {
+  const guard = { signal, check: checkWrite }
+  const first = await saveDerived(id, source, 'thumbnail', 'thumbnail', jpeg, guard)
+  m.upload.mockResolvedValueOnce({ error: { message: 'already exists' } })
+  m.download.mockResolvedValueOnce({ data: new Blob([jpeg]), error: null })
+  const retry = await saveDerived(id, source, 'thumbnail', 'thumbnail', jpeg, guard)
+
+  expect(retry.path).toBe(first.path)
+  expect(m.download).toHaveBeenCalledExactlyOnceWith(first.path)
+  expect(retry.id).not.toBe(first.id)
+  expect(first.id).not.toBe(basename(first.path, '.jpg'))
+  expect(retry.id).toMatch(/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/)
+  expect(retry.sha256).toBe(first.sha256)
 })
 it('fences stale or cancelled writes before and after minting upload tokens', async () => {
   const aborted = new AbortController(); aborted.abort()
