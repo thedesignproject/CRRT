@@ -144,7 +144,7 @@ describe('recorder state', () => {
 })
 
 it('formats durations and creates a compact agent payload', () => {
-  const recording: LocalRecording = {
+  const recording: LocalRecording = { ownerId: 'owner',
     id: 'r1', title: 'Checkout review', source: 'tab', status: 'ready', durationMs: 42_000,
     createdAt: '2026-10-24T00:00:00Z', authorName: 'Sofia', pageTitle: 'Acme checkout',
     marks: [{ id: 'm1', type: 'box', atMs: 11_000, points: [], text: 'too dark', target: { selector: 'button.pay-cta' } }],
@@ -174,7 +174,7 @@ it('formats durations and creates a compact agent payload', () => {
 })
 
 it('builds an honest mark-only agent payload when transcription is unavailable', () => {
-  const recording: LocalRecording = {
+  const recording: LocalRecording = { ownerId: 'owner',
     id: 'marks', title: 'Navigation review', source: 'tab', status: 'ready', durationMs: 8_000,
     createdAt: '2026-10-25T00:00:00Z', authorName: 'Tomás',
     marks: [{ id: 'm1', type: 'text', atMs: 2_000, points: [{ x: 10, y: 20 }], text: 'Tighten spacing', target: { selector: 'nav' } }],
@@ -198,7 +198,7 @@ it('retries a failed capture without requiring the launcher to be reopened', () 
 })
 
 it('exports bare marks and unmatched speech without inventing target or note context', () => {
-  const recording: LocalRecording = {
+  const recording: LocalRecording = { ownerId: 'owner',
     id: 'bare', title: 'Visual review', source: 'screen', status: 'ready', durationMs: 20000,
     createdAt: '2026-10-30T00:00:00Z', authorName: 'Tester', transcriptionStatus: 'ready',
     transcript: [], marks: [{ id: 'draw', type: 'draw', atMs: 15000, points: [{ x: 10, y: 20 }] }],
@@ -222,7 +222,7 @@ it('clears marks and pause timing when retrying an interrupted recording', () =>
 })
 
 it('exports every annotation alongside speech, including silence and multiple marks at one moment', () => {
-  const recording: LocalRecording = {
+  const recording: LocalRecording = { ownerId: 'owner',
     id: 'all-events', title: 'All events', source: 'tab', status: 'ready', durationMs: 20000,
     createdAt: '2026-10-30T00:00:00Z', authorName: 'Tester', transcriptionStatus: 'ready',
     transcript: [{ id: 'speech', startMs: 0, endMs: 2000, text: 'Check this button.' }],

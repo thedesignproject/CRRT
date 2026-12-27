@@ -12,6 +12,7 @@ import {
   type LocalRecording, type RecordingMark, type RecordingPoint, type RecordingSource, type RecordingTool,
 } from '../../lib/recording'
 import { getLocalRecording, saveLocalRecording } from '../../lib/recording-store'
+import { RecordingSignIn, useRecordingAccount, type RecordingAccount } from '../../lib/recording-account'
 import { sessionSnapshot, type RecordingSurfaceCommand } from '../../lib/recording-session'
 import { RecordingCloud, RecordingAgentContext } from '../../components/recording-cloud'
 import { RecordingMarkLimit } from '../../components/recording-mark-limit'
@@ -107,6 +108,13 @@ const tools: { id: RecordingTool; label: string; icon: typeof Pencil }[] = [
 ]
 
 export function RecordApp() {
+  const account = useRecordingAccount()
+  if (account === undefined) return null
+  if (!account) return <RecordingSignIn />
+  return <AccountRecorder key={account.revision} account={account} />
+}
+
+function AccountRecorder({ account: { ownerId, signal } }: { account: RecordingAccount }) {
   const query = useMemo(() => new URLSearchParams(location.search), [])
   const tabId = Number(query.get('tabId')) || null
   const pageUrl = query.get('pageUrl') || undefined
@@ -115,6 +123,7 @@ export function RecordApp() {
   const stateRef = useRef(state)
   const captureRef = useRef<RecordingCapture | null>(null)
   const sessionRef = useRef<string | null>(null)
+  const countdownTimer = useRef<number>(undefined)
   const previewRef = useRef<HTMLVideoElement>(null)
   const draftRef = useRef<RecordingPoint[]>([])
   const strokeRef = useRef<RecordingStroke>({ points: [], stride: 1, seen: 0 })
@@ -134,18 +143,26 @@ export function RecordApp() {
 
   useEffect(() => { stateRef.current = state }, [state])
   useEffect(() => () => revokeRecordingUrls(screenUrl, cameraUrl), [screenUrl, cameraUrl])
+  useEffect(() => () => {
+    window.clearInterval(countdownTimer.current)
+    const capture = captureRef.current
+    captureRef.current = null
+    void capture?.stop().catch(() => undefined)
+    const sessionId = sessionRef.current
+    sessionRef.current = null
+    if (sessionId) void send({ type: 'record:session-stop', sessionId }).catch(() => undefined)
+  }, [])
 
   useEffect(() => {
     const recordingId = query.get('recording')
     if (!recordingId) return
-    getLocalRecording(recordingId).then((stored) => {
-      /* v8 ignore next -- a stale local recording URL intentionally leaves the setup screen intact */
-      if (!stored) return
+    getLocalRecording(ownerId, recordingId).then((stored) => {
+      if (signal.aborted || !stored) return
       setRecording(normalizeStoredRecording(stored))
       if (stored.screenBlob) setScreenUrl(URL.createObjectURL(stored.screenBlob))
       if (stored.cameraBlob) setCameraUrl(URL.createObjectURL(stored.cameraBlob))
     }).catch(() => {})
-  }, [query])
+  }, [query, ownerId, signal])
 
   useEffect(() => {
     if (state.status !== 'recording') return
@@ -181,12 +198,14 @@ export function RecordApp() {
     dispatch(finished)
     try {
       const blobs = await capture.stop()
+      signal.throwIfAborted()
       captureRef.current = null
       const current = stateRef.current
       const marks = current.marks
       const durationMs = Math.max(current.durationMs, 1_000)
       const saved: LocalRecording = {
         id: crypto.randomUUID(),
+        ownerId,
         title: recordingTitle(marks, pageTitle),
         source: current.source,
         status: 'processing',
@@ -211,6 +230,7 @@ export function RecordApp() {
       const sessionId = sessionRef.current
       sessionRef.current = null
       if (sessionId) await send({ type: 'record:session-stop', sessionId }).catch(() => undefined)
+      signal.throwIfAborted()
       setRecording(completed)
       setScreenUrl(URL.createObjectURL(blobs.screenBlob))
       if (blobs.cameraBlob) setCameraUrl(URL.createObjectURL(blobs.cameraBlob))
@@ -219,7 +239,7 @@ export function RecordApp() {
     } catch (error) {
       dispatch({ type: 'recording.failed', message: error instanceof Error ? error.message : 'Could not finish this recording.' })
     }
-  }, [pageTitle, pageUrl, hostedTranscription])
+  }, [pageTitle, pageUrl, hostedTranscription, ownerId, signal])
 
   async function start() {
     if (state.status === 'failed') {
@@ -236,9 +256,11 @@ export function RecordApp() {
     stateRef.current = countdownState
     dispatch({ type: 'countdown.started' })
     try {
+      signal.throwIfAborted()
       const tabStreamId = state.source === 'tab'
         ? await send({ type: 'record:tab-stream', tabId }) as string
         : undefined
+      signal.throwIfAborted()
       const capture = await startRecordingCapture({
         source: state.source,
         cameraEnabled: state.cameraEnabled,
@@ -247,6 +269,10 @@ export function RecordApp() {
         deferRecording: true,
         onLimitReached: () => { void finish() },
       })
+      if (signal.aborted) {
+        await capture.stop()
+        return
+      }
       captureRef.current = capture
       // Acquire every permission in the initiating gesture, then keep the
       // recorder paused so the saved media and event timeline both begin at 0.
@@ -259,9 +285,14 @@ export function RecordApp() {
         cameraPreviewRef.current.srcObject = capture.cameraStream
         await cameraPreviewRef.current.play()
       }
+      signal.throwIfAborted()
       if (state.source === 'tab' && tabId !== null) {
         const sessionId = crypto.randomUUID()
         await send({ type: 'record:session-create', tabId, sessionId, snapshot: sessionSnapshot(countdownState, warning) })
+        if (signal.aborted) {
+          await send({ type: 'record:session-stop', sessionId }).catch(() => undefined)
+          return
+        }
         sessionRef.current = sessionId
       }
       capture.screenStream.getVideoTracks()[0]?.addEventListener('ended', () => {
@@ -274,11 +305,11 @@ export function RecordApp() {
         void finish()
       }, { once: true })
       let count = 3
-      const timer = window.setInterval(() => {
+      countdownTimer.current = window.setInterval(() => {
         count -= 1
         dispatch({ type: 'countdown.ticked' })
         if (count === 0) {
-          window.clearInterval(timer)
+          window.clearInterval(countdownTimer.current)
           capture.resume()
           dispatch({ type: 'recording.started', now: performance.now() })
         }
@@ -385,12 +416,12 @@ export function RecordApp() {
     setRecording(processing)
     await saveLocalRecording(processing)
     try {
-      if (processing.cloud?.finalized) await ownerRecordRequest(`recordings/${processing.cloud.id}/retry`, { stage: 'transcription' })
+      if (processing.cloud?.finalized) await ownerRecordRequest(`recordings/${processing.cloud.id}/retry`, { stage: 'transcription' }, undefined, ownerId)
       else await syncRecording(processing, setRecording)
     } catch (error) { setRecording({ ...processing, transcriptionStatus: 'failed', transcriptionError: (error as Error).message }) }
-  }, [recording])
+  }, [recording, ownerId])
 
-  if (recording) return <><Review cloud={<RecordingCloud recording={recording} changed={setRecording} />} recording={recording} screenUrl={screenUrl} cameraUrl={recording.source === 'tab' ? '' : cameraUrl} cameraSize={cameraPreviewSize} tab={reviewTab} setTab={setReviewTab} playbackMs={playbackMs} setPlaybackMs={setPlaybackMs} cameraRef={reviewCameraRef} copied={copied} copyShare={copyShare} retryTranscript={retryTranscript} /></>
+  if (recording) return <><Review cloud={<RecordingCloud recording={recording} changed={setRecording} signal={signal} />} recording={recording} screenUrl={screenUrl} cameraUrl={recording.source === 'tab' ? '' : cameraUrl} cameraSize={cameraPreviewSize} tab={reviewTab} setTab={setReviewTab} playbackMs={playbackMs} setPlaybackMs={setPlaybackMs} cameraRef={reviewCameraRef} copied={copied} copyShare={copyShare} retryTranscript={retryTranscript} /></>
 
   if (state.status === 'setup' || state.status === 'failed') return <Setup hostedTranscription={hostedTranscription} setHostedTranscription={setHostedTranscription} state={state} tabAvailable={tabId !== null && Boolean(pageUrl?.startsWith('http'))} start={() => { void start() }} dispatch={dispatch} />
 

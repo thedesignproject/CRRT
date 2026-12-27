@@ -2,11 +2,13 @@ import { browser } from 'wxt/browser'
 import { startRecordingCapture, type RecordingCapture } from '../../lib/recording-capture'
 import { captureRecordingTitle, initialRecorderState, recorderReducer, type LocalRecording, type RecorderState } from '../../lib/recording'
 import { saveLocalRecording } from '../../lib/recording-store'
+import { requireRecordingAccount, watchRecordingAccount } from '../../lib/recording-account'
 import { sessionSnapshot, type RecordingSessionSnapshot, type RecordingSurfaceCommand } from '../../lib/recording-session'
 import { hasRecordingPermissions } from '../../lib/recording-permissions'
 
 type Active = {
   sessionId: string
+  ownerId: string
   pageUrl?: string
   pageTitle?: string
   state: RecorderState
@@ -36,6 +38,8 @@ function clearTimer(session: Active) {
 async function begin(message: any) {
   if (active) return false
   const startingGeneration = ++generation
+  const { userId: ownerId } = await requireRecordingAccount()
+  if (generation !== startingGeneration) return false
   const initial = { ...initialRecorderState, ...message.snapshot } as RecorderState
   const capture = await startRecordingCapture({
     source: initial.source,
@@ -53,15 +57,16 @@ async function begin(message: any) {
   }
   capture.pause()
   let state = recorderReducer(initial, { type: 'countdown.started' })
-  active = { sessionId: message.sessionId, pageUrl: message.pageUrl, pageTitle: message.pageTitle, state, capture }
+  active = { sessionId: message.sessionId, ownerId, pageUrl: message.pageUrl, pageTitle: message.pageTitle, state, capture }
   const session = active
   for (const track of capture.screenStream.getVideoTracks()) track.addEventListener('ended', () => {
     if (active !== session) return
     if (session.state.status === 'countdown') void fail(session.sessionId, new Error('Screen sharing ended before recording started.'))
     else void finish(session).catch((error) => fail(session.sessionId, error))
   }, { once: true })
-  await emit(active.sessionId, sessionSnapshot(state))
-  active.timer = window.setInterval(() => {
+  await emit(session.sessionId, sessionSnapshot(state))
+  if (active !== session) return false
+  session.timer = window.setInterval(() => {
     /* v8 ignore next -- stale timer callbacks are ignored after disposal */
     if (!active || active.sessionId !== message.sessionId) return
     active.state = recorderReducer(active.state, { type: 'countdown.ticked' })
@@ -84,9 +89,9 @@ async function begin(message: any) {
 
 async function discard(session: Active) {
   clearTimer(session)
-  await session.capture.stop().catch(() => undefined)
   /* v8 ignore next -- callers may dispose a session already superseded by another */
   if (active === session) active = null
+  await session.capture.stop().catch(() => undefined)
 }
 
 async function fail(sessionId: string, error: unknown) {
@@ -105,9 +110,11 @@ async function saveFinishedRecording(session: Active) {
   session.state = recorderReducer(session.state, { type: 'recording.finished', now: performance.now() })
   await emit(session.sessionId, sessionSnapshot(session.state))
   const blobs = await session.capture.stop()
+  if (active !== session) return
   const durationMs = Math.max(session.state.durationMs, 1_000)
   const recording: LocalRecording = {
     id: crypto.randomUUID(),
+    ownerId: session.ownerId,
     title: title(session.state, session.pageTitle),
     source: session.state.source,
     status: 'ready',
@@ -125,7 +132,8 @@ async function saveFinishedRecording(session: Active) {
     audioBlob: blobs.audioBlob,
   }
   await saveLocalRecording(recording)
-  if (active === session) active = null
+  if (active !== session) return
+  active = null
   await browser.runtime.sendMessage({ type: 'record:offscreen-finished', target: 'background', sessionId: session.sessionId, recordingId: recording.id })
 }
 
@@ -157,6 +165,14 @@ async function applyCommand(command: RecordingSurfaceCommand) {
   else session.state = recorderReducer(session.state, { type: 'marks.cleared' })
   await emit(session.sessionId, sessionSnapshot(session.state))
 }
+
+watchRecordingAccount(() => {
+  generation++
+  const session = active
+  if (!session) return
+  void discard(session)
+  void browser.runtime.sendMessage({ type: 'record:offscreen-account-changed', target: 'background', sessionId: session.sessionId })
+})
 
 browser.runtime.onMessage.addListener((message: any, _sender, respond) => {
   if (message?.target !== 'offscreen') return

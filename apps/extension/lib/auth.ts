@@ -39,12 +39,17 @@ function summarize(session: Session | null): SessionSummary | null {
   return { accessToken: session.access_token, email: session.user.email, userId: session.user.id }
 }
 
+export function extensionAuthStorageKey(url: string) {
+  // Keep the existing Supabase namespace so upgrades keep the current session.
+  return `sb-${new URL(url).hostname.split('.')[0]}-auth-token`
+}
+
 export function createExtensionSupabase() {
   const url = import.meta.env.WXT_SUPABASE_URL
   const key = import.meta.env.WXT_SUPABASE_ANON_KEY
   if (!url || !key) throw new Error('Missing extension Supabase configuration')
   return createClient(url, key, {
-    auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: false, storage: extensionStorage },
+    auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: false, storageKey: extensionAuthStorageKey(url), storage: extensionStorage },
   })
 }
 

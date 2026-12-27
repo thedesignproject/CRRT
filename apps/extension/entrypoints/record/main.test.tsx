@@ -14,7 +14,17 @@ const mocks = vi.hoisted(() => ({
   listeners: new Set<(message: unknown) => unknown>(),
 }))
 
-vi.mock('wxt/browser', () => ({ browser: { runtime: {
+const authStorage = vi.hoisted(() => ({
+  listeners: new Set<(changes: Record<string, unknown>, area: string) => void>(),
+  session: vi.fn(),
+}))
+vi.hoisted(() => vi.stubEnv('WXT_SUPABASE_URL', 'https://project.supabase.test'))
+vi.mock('../../lib/comments-api', () => ({ extensionSession: authStorage.session }))
+
+vi.mock('wxt/browser', () => ({ browser: { storage: { onChanged: {
+    addListener: (listener: (changes: Record<string, unknown>, area: string) => void) => authStorage.listeners.add(listener),
+    removeListener: (listener: (changes: Record<string, unknown>, area: string) => void) => authStorage.listeners.delete(listener),
+  } }, runtime: {
   sendMessage: mocks.sendMessage,
   getURL: (path: string) => `chrome-extension://test${path}`,
   onMessage: { addListener: (listener: any) => mocks.listeners.add(listener), removeListener: (listener: any) => mocks.listeners.delete(listener) },
@@ -49,6 +59,9 @@ async function load(search = '?tabId=7&pageUrl=https%3A%2F%2Facme.test%2Fcheckou
 }
 
 beforeEach(() => {
+  authStorage.listeners.clear()
+  authStorage.session.mockReset().mockResolvedValue({ userId: 'owner', accessToken: 'owner-token', email: 'owner@example.test' })
+  vi.stubEnv('WXT_SUPABASE_URL', 'https://project.supabase.test')
   vi.resetModules()
   vi.clearAllMocks()
   mocks.listeners.clear()
@@ -108,7 +121,7 @@ it('records, annotates, pauses, finishes, and exposes human and agent review', a
   expect(helpers.recordingTitle([], 'Checkout')).toBe('Checkout')
   expect(helpers.recordingTitle([{ id: 'note', type: 'text', atMs: 0, points: [], text: 'Title note' }], 'Checkout')).toBe('Title note')
   const legacyRecording = {
-    id: 'legacy', title: 'Legacy', source: 'tab' as const, status: 'ready' as const, durationMs: 1_000,
+    ownerId: 'owner', id: 'legacy', title: 'Legacy', source: 'tab' as const, status: 'ready' as const, durationMs: 1_000,
     createdAt: '2026-10-24T00:00:00Z', authorName: 'Tomás', marks: [], transcript: [],
   }
   expect(helpers.normalizeStoredRecording(legacyRecording).transcriptionStatus).toBe('failed')
@@ -484,6 +497,82 @@ it.each([false, true])('retries cloud transcription through the owner endpoint a
   await import('./main')
   if (failure) mocks.withTranscript.mockRejectedValueOnce(new Error('Stage retry failed'))
   fireEvent.click(await screen.findByRole('button', { name: 'Retry transcription' }))
-  await waitFor(() => expect(mocks.withTranscript).toHaveBeenCalledWith('recordings/remote/retry', { stage: 'transcription' }))
+  await waitFor(() => expect(mocks.withTranscript).toHaveBeenCalledWith('recordings/remote/retry', { stage: 'transcription' }, undefined, 'owner'))
   if (failure) expect(await screen.findByText('Stage retry failed')).toBeInTheDocument()
+})
+
+function signOutRecorder() {
+  authStorage.session.mockResolvedValue(null)
+  for (const listener of authStorage.listeners) {
+    listener({ 'sb-project-auth-token': { oldValue: JSON.stringify({ user: { id: 'owner' } }) } }, 'local')
+  }
+}
+
+it('removes loaded media and revokes its blob URL on sign-out', async () => {
+  const original = { ownerId: 'owner', id: 'local', title: 'Private recording', source: 'window', status: 'ready',
+    createdAt: '2026-12-27', durationMs: 1000, authorName: 'Owner', marks: [], transcript: [], transcriptionStatus: 'ready',
+    screenBlob: new Blob(['screen']), cameraBlob: new Blob(['camera']) }
+  mocks.getRecording.mockResolvedValue(original)
+  history.replaceState(null, '', '/record.html?recording=local')
+  document.body.innerHTML = '<div id="root"></div>'
+  await import('./main')
+  expect(await screen.findByText('Private recording')).toBeInTheDocument()
+  expect(mocks.getRecording).toHaveBeenCalledWith('owner', 'local')
+
+  await act(async () => signOutRecorder())
+  expect(screen.queryByText('Private recording')).toBeNull()
+  expect(document.querySelector('video')).toBeNull()
+  expect(URL.revokeObjectURL).toHaveBeenCalledWith('blob:recording')
+  expect(screen.getByRole('button', { name: 'Sign in to CRRT' })).toBeInTheDocument()
+})
+
+it('drops a delayed recording read when the account changes', async () => {
+  let finish!: (recording: unknown) => void
+  mocks.getRecording.mockReturnValueOnce(new Promise(resolve => { finish = resolve }))
+  await load('?recording=local')
+  await act(async () => signOutRecorder())
+  await act(async () => finish({ id: 'local', title: 'Late capture', screenBlob: new Blob(['old']) }))
+  expect(URL.createObjectURL).not.toHaveBeenCalled()
+  expect(screen.queryByText('Late capture')).toBeNull()
+})
+
+it('stops a just-acquired recorder after the owner signs out', async () => {
+  let acquired!: (value: RecordingCapture) => void
+  mocks.startCapture.mockReturnValueOnce(new Promise(resolve => { acquired = resolve }))
+  await load('?')
+  fireEvent.click(screen.getByRole('button', { name: /Start recording/ }))
+  await waitFor(() => expect(mocks.startCapture).toHaveBeenCalled())
+  await act(async () => signOutRecorder())
+  const old = capture()
+  await act(async () => acquired(old))
+  expect(old.stop).toHaveBeenCalledOnce()
+  expect(mocks.saveRecording).not.toHaveBeenCalled()
+})
+
+it('clears an active standalone tab recording when its owner signs out', async () => {
+  const active = capture()
+  mocks.startCapture.mockResolvedValue(active)
+  await load()
+  fireEvent.click(screen.getByRole('button', { name: /Start recording/ }))
+  await act(async () => { await vi.advanceTimersByTimeAsync(3_200) })
+  const creation = mocks.sendMessage.mock.calls.find(([message]) => message.type === 'record:session-create')?.[0]
+  expect(creation).toBeDefined()
+  await act(async () => signOutRecorder())
+  expect(active.stop).toHaveBeenCalled()
+  expect(mocks.sendMessage).toHaveBeenCalledWith({ type: 'record:session-stop', sessionId: creation.sessionId })
+})
+
+it('stops the overlay if its creation completed after sign-out', async () => {
+  let complete!: () => void
+  const previous = mocks.sendMessage.getMockImplementation()!
+  mocks.sendMessage.mockImplementation(async (message) => message.type === 'record:session-create'
+    ? new Promise(resolve => { complete = () => resolve({ ok: true }) })
+    : previous(message))
+  await load()
+  fireEvent.click(screen.getByRole('button', { name: /Start recording/ }))
+  await waitFor(() => expect(complete).toBeTypeOf('function'))
+  const creation = mocks.sendMessage.mock.calls.find(([message]) => message.type === 'record:session-create')![0]
+  await act(async () => signOutRecorder())
+  await act(async () => complete())
+  expect(mocks.sendMessage).toHaveBeenCalledWith({ type: 'record:session-stop', sessionId: creation.sessionId })
 })

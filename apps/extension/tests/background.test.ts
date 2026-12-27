@@ -696,3 +696,19 @@ it('preserves surface authorization across worker restarts and rejects other tab
     await expect(send(command, sender)).resolves.toMatchObject({ ok: false })
   }
 })
+
+it('clears the integrated overlay after an account change from the active offscreen page', async () => {
+  ;(background as unknown as () => void)()
+  const active = { sessionId: 'active', tabId: 7, revision: 1, snapshot: {}, permissionWindowId: 9 }
+  state.session['crrt:recording-session'] = active
+  const changed = { type: 'record:offscreen-account-changed', target: 'background', sessionId: 'active' }
+  const offscreen = { url: 'chrome-extension://extension-id/offscreen.html' }
+  await send(changed, { url: 'https://example.com' })
+  await send({ ...changed, sessionId: 'old' }, offscreen)
+  expect(state.session['crrt:recording-session']).toEqual(active)
+  await send(changed, offscreen)
+  expect(browser.tabs.sendMessage).toHaveBeenCalledWith(7, { type: 'record:overlay-remove', sessionId: 'active' }, { frameId: 0 })
+  expect(browser.windows.remove).toHaveBeenCalledWith(9)
+  expect(state.session['crrt:recording-session']).toBeUndefined()
+  await send(changed, offscreen)
+})

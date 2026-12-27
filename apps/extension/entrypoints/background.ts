@@ -493,8 +493,15 @@ export default defineBackground(() => {
         await browser.windows.update(windowId!, { state: 'minimized' })
         return { ok: true }
       }
-      if ((message as any)?.target === 'background' && (message as any)?.type === 'record:offscreen-state') { await handleOffscreenState(message); return { ok: true } }
-      if ((message as any)?.target === 'background' && (message as any)?.type === 'record:offscreen-finished') { await handleOffscreenFinished(message); return { ok: true } }
+      if ((message as any)?.target === 'background' && (message as any)?.type === 'record:offscreen-state') { await withTabOperation(-1, () => handleOffscreenState(message)); return { ok: true } }
+      if ((message as any)?.target === 'background' && (message as any)?.type === 'record:offscreen-finished') { await withTabOperation(-1, () => handleOffscreenFinished(message)); return { ok: true } }
+      if ((message as any)?.target === 'background' && (message as any)?.type === 'record:offscreen-account-changed') {
+        await withTabOperation(-1, async () => {
+          const current = await recordingSession()
+          if (isExtensionPage(sender) && current && current.sessionId === (message as any).sessionId) await cancelIntegratedRecording(current)
+        })
+        return { ok: true }
+      }
       if ((message as any)?.target === 'background' && (message as any)?.type === 'record:offscreen-error') { await handleOffscreenError(message); return { ok: true } }
       if ((message as any)?.target === 'background' && (message as any)?.type === 'record:offscreen-restart') {
         const current = await recordingSession()
@@ -505,7 +512,9 @@ export default defineBackground(() => {
       if ((message as { type?: string } | null)?.type === 'comment:capture') return { ok: true, data: await capture(sender) }
       if ((message as { type?: string } | null)?.type === 'private:relay') return { ok: true, data: await relayFrameMessage(message, sender) }
       if ((message as { type?: string } | null)?.type === 'auth:hosted-sign-in') {
-        return { ok: true, data: await startHostedSignIn(await authClient(), (message as HostedAuthMessage).intent) }
+        const data = await startHostedSignIn(await authClient(), (message as HostedAuthMessage).intent)
+        void browser.runtime.sendMessage({ type: 'auth:session-ready' }).catch(() => undefined)
+        return { ok: true, data }
       }
       if (isAuthMessage(message)) return { ok: true, data: await handleAuthMessage(await authClient(), message) }
       if ((message as { type?: unknown } | null)?.type === 'auth:open-popup') {

@@ -4,13 +4,21 @@ import { browser } from 'wxt/browser'
 import { Film, MonitorUp, Pin, Plus, Sparkles } from 'lucide-react'
 import { formatRecordingTime, type LocalRecording } from '../../lib/recording'
 import { listLocalRecordings } from '../../lib/recording-store'
+import { RecordingSignIn, useRecordingAccount, type RecordingAccount } from '../../lib/recording-account'
 import { RecordingLibrary, type RecordingPage } from '../../../../shared/record/Library'
 import { ownerRecordRequest } from '../../lib/recording-cloud'
 import './style.css'
 
 export function RecordingsApp() {
+  const account = useRecordingAccount()
+  if (account === undefined) return null
+  if (!account) return <RecordingSignIn />
+  return <AccountLibrary key={account.revision} account={account} />
+}
+
+function AccountLibrary({ account: { ownerId, signal } }: { account: RecordingAccount }) {
   const [recordings, setRecordings] = useState<LocalRecording[]>([])
-  const load = useCallback((before?: string) => ownerRecordRequest<RecordingPage>(`recordings${before ? `?before=${encodeURIComponent(before)}` : ''}`), [])
+  const load = useCallback((before?: string) => ownerRecordRequest<RecordingPage>(`recordings${before ? `?before=${encodeURIComponent(before)}` : ''}`, undefined, undefined, ownerId), [ownerId])
   const [error, setError] = useState('')
   async function openRecorder() {
     setError('')
@@ -21,7 +29,11 @@ export function RecordingsApp() {
       setError(error instanceof Error ? error.message : 'Could not open the recorder. Try again.')
     }
   }
-  useEffect(() => { listLocalRecordings().then(setRecordings).catch(() => {}) }, [])
+  useEffect(() => {
+    void listLocalRecordings(ownerId).then((items) => {
+      if (!signal.aborted) setRecordings(items)
+    }).catch(() => undefined)
+  }, [ownerId, signal])
   return <main>
     <aside>
       <div className="brand"><span>🥕</span><strong>CRRT</strong></div>
@@ -31,7 +43,7 @@ export function RecordingsApp() {
     <section className="library">
       <header><div><span className="eyebrow"><Sparkles size={12} /> CRRT Record</span><h1>Recordings</h1><p>Show it once. Your team watches it, your agent reads it.</p></div><button onClick={() => { void openRecorder() }}><Plus size={16} />New recording <kbd>⌥⇧R</kbd></button></header>
       {error && <p role="alert">{error}</p>}
-      <RecordingLibrary load={load} href={id => `${import.meta.env.WXT_DASHBOARD_URL.replace(/\/$/, "")}/recording?id=${id}`} remove={id => ownerRecordRequest(`recordings/${id}`, undefined, 'DELETE')} />
+      <RecordingLibrary load={load} href={id => `${import.meta.env.WXT_DASHBOARD_URL.replace(/\/$/, "")}/recording?id=${id}`} remove={id => ownerRecordRequest(`recordings/${id}`, undefined, 'DELETE', ownerId)} />
       {recordings.length > 0 && <><h2>Your local captures</h2><div className="grid">{recordings.map((recording) => <button className="card" key={recording.id} onClick={() => location.assign(new URL(`/record.html?recording=${recording.id}`, browser.runtime.getURL('/private.html')).toString())}><div className="thumbnail actual">{recording.thumbnailDataUrl ? <img src={recording.thumbnailDataUrl} alt="" /> : <MonitorUp size={30} />}<span className="avatar">TO</span><time>{formatRecordingTime(recording.durationMs)}</time>{recording.marks.length > 0 && <i className="mark" />}</div><div className="card-copy"><strong>{recording.title}</strong><p>{recording.authorName} · just now</p><div><span className={`status ${recording.transcriptionStatus === 'failed' ? 'transcript-failed' : 'ready'}`}>{recording.transcriptionStatus === 'processing' ? 'Transcribing' : recording.transcriptionStatus === 'failed' ? 'Transcript failed' : 'Ready'}</span><small><Pin size={11} />{recording.marks.length} marks</small></div></div></button>)}</div></>}
     </section>
   </main>
