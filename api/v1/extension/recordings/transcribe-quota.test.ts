@@ -44,6 +44,8 @@ afterEach(() => vi.unstubAllEnvs())
 it.each([
   ['2001:db8::c000:201', '2001:db8::192.0.2.1', '2001:DB8:0:0:0:0:192.0.2.1', '2001:0db8:0:0:0:0:c000:0201'],
   ['64:ff9b::192.0.2.1', '64:ff9b::c000:201', '64:ff9b:0:0:0:0:192.0.2.1', '0064:FF9B::C000:0201'],
+  ['2001:db8:1:2::192.0.2.1', '2001:db8:1:2::c000:201', '2001:DB8:1:2:0:0:192.0.2.1', '2001:0db8:1:2:0:0:c000:0201'],
+  ['0:0:0::ffff:192.0.2.1', '192.0.2.1', '::ffff:c000:201', '0:0:0::FFFF:C000:201'],
   ['192.0.2.1', '::ffff:192.0.2.1', '::ffff:c000:201', '0:0:0:0:0:FFFF:192.0.2.1'],
 ])('counts every spelling of %s against one transcription quota', async (...spellings) => {
   for (const hosted of [true, false]) {
@@ -58,7 +60,7 @@ it.each([
   }
 })
 
-it.each([undefined, ['192.0.2.1'], '192.0.2.1, 192.0.2.2', 'bad', 'fe80::1%en0', '2001:db8::192.0.2.256', '[2001:db8::1]:443', ''])(
+it.each([undefined, ['192.0.2.1'], '192.0.2.1, 192.0.2.2', 'bad', '010.0.0.1', 'fe80::1%en0', '2001:db8::192.0.2.256', '[2001:db8::1]:443', ''])(
   'refuses an unusable hosted address without reserving or transcribing (%j)', async value => {
     expect(await transcribe(value, '203.0.113.1')).toBe(503)
     expect(m.rpc).not.toHaveBeenCalled()

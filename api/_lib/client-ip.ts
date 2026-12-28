@@ -10,12 +10,9 @@ export function trustedClientIp(req: Pick<VercelRequest, 'headers' | 'socket'>):
   const address = hostedOnVercel ? req.headers['x-forwarded-for'] : req.socket?.remoteAddress
   if (typeof address !== 'string') return null
   const ip = address.trim()
-  if (!isIP(ip)) return null
-  try {
-    // ipaddr.js rejects some valid IPv6 spellings, so URL rewrites them to plain hex first. It throws on zone IDs.
-    const plain = ip.includes(':') ? new URL(`http://[${ip}]`).hostname.slice(1, -1) : ip
-    return ipaddr.process(plain).toNormalizedString()
-  } catch {
-    return null
-  }
+  // ipaddr.js rejects some valid IPv6 dotted tails, so write the tail as two hex groups.
+  const plain = ip.replace(/(?<=:)(\d+)\.(\d+)\.(\d+)\.(\d+)$/, (_, a, b, c, d) =>
+    `${(a << 8 | b).toString(16)}:${(c << 8 | d).toString(16)}`)
+  if (!isIP(ip) || ip.includes('%') || !ipaddr.isValid(plain)) return null
+  return ipaddr.process(plain).toNormalizedString()
 }
