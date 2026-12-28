@@ -310,8 +310,14 @@ it('keeps the connection command on screen when the session gets a new token', a
   await waitFor(() => expect(getStorybookIntegration).toHaveBeenLastCalledWith('/api', 'refreshed', 'demo', expect.objectContaining({ state: 'waiting' })))
   await act(async () => {})
   expect(screen.getByText('Run this in your Storybook project')).toBeInTheDocument()
+
+  vi.mocked(getStorybookIntegration).mockResolvedValue({ state: 'not_connected' })
+  view.rerender(<StorybookIntegrationSettings {...props} accessToken="again" />)
+  await act(async () => {})
+  expect(screen.getByText('Run this in your Storybook project')).toBeInTheDocument()
   fireEvent.click(screen.getByRole('button', { name: 'Check connection' }))
-  await waitFor(() => expect(getStorybookIntegration).toHaveBeenLastCalledWith('/api', 'refreshed', 'demo', expect.anything()))
+  await waitFor(() => expect(getStorybookIntegration).toHaveBeenLastCalledWith('/api', 'again', 'demo', expect.anything()))
+  expect(await screen.findByRole('button', { name: 'Connect Storybook' })).toBeInTheDocument()
 })
 
 it.each(['success', 'error'])('ignores a new token during a pairing that ends in %s after the panel closed', async (outcome) => {

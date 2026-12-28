@@ -172,3 +172,18 @@ it('keeps the Jira connection on screen through a new token, and requests nothin
   await act(async () => disconnected())
   expect(getJiraIntegration).toHaveBeenCalledTimes(2)
 })
+
+it.each(['answers', 'fails'])('ignores an older read that %s after the one with the new token', async (outcome) => {
+  let settle!: () => void
+  vi.mocked(getJiraIntegration)
+    .mockReturnValueOnce(new Promise((resolve, reject) => {
+      settle = () => outcome === 'answers' ? resolve({ ...connected, workspace: 'Older' }) : reject(new Error('Expired'))
+    }))
+    .mockResolvedValueOnce(connected)
+  const view = render(<JiraIntegrationSettings {...props} />)
+  view.rerender(<JiraIntegrationSettings {...props} accessToken="refreshed" />)
+  await screen.findByText(connected.workspace)
+  await act(async () => settle())
+  expect(screen.getByText(connected.workspace)).toBeInTheDocument()
+  expect(screen.queryByRole('alert')).toBeNull()
+})

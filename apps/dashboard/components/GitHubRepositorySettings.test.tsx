@@ -203,3 +203,18 @@ it.each(['open', 'closed'])('finishes a GitHub window opened before a new token,
   expect(fetchMock).toHaveBeenCalledTimes(panel === 'open' ? 5 : 4)
   expect(screen.queryAllByRole('alert')).toHaveLength(panel === 'open' ? 1 : 0)
 })
+
+it.each(['answers', 'fails'])('ignores an older read that %s after the one with the new token', async (outcome) => {
+  let settle!: () => void
+  vi.stubGlobal('fetch', vi.fn()
+    .mockReturnValueOnce(new Promise<Response>((resolve) => {
+      settle = () => resolve(outcome === 'answers' ? json(repoConfig('disconnected')) : json({ error: 'Expired' }, 401))
+    }))
+    .mockResolvedValueOnce(json(repoConfig('connected'))))
+  const view = render(<GitHubRepositorySettings {...props} />)
+  view.rerender(<GitHubRepositorySettings {...props} accessToken="refreshed" />)
+  await screen.findByText('PyPranav/Portfolio-Mac')
+  await act(async () => settle())
+  expect(screen.getByText('PyPranav/Portfolio-Mac')).toBeInTheDocument()
+  expect(screen.queryByRole('alert')).toBeNull()
+})

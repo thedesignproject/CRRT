@@ -137,7 +137,7 @@ export function useProjectSettings(
           repoConfigStale = !lostAccess(err)
         }
       }
-      if (currentKey.current !== key || !reads.accept(read)) return
+      if (!reads.accept(read)) return
       setLoaded((previous) => {
         const next: LoadedSettings = { ...empty, members, invites, repoConfig, repoConfigKnown: isProjectAdmin && !repoConfigError, repoConfigError }
         if (previous?.key !== key || !isProjectAdmin) return next
@@ -146,7 +146,7 @@ export function useProjectSettings(
         return next
       })
     } catch (err) {
-      if (currentKey.current !== key || !reads.failed(read, err)) return
+      if (!reads.failed(read, err)) return
       const message = err instanceof Error ? err.message : 'Failed to load project settings'
       // A failed reload keeps what is on screen unless the person no longer has access.
       setLoaded((previous) => ({ ...(previous?.key === key && !lostAccess(err) ? previous : empty), error: message }))

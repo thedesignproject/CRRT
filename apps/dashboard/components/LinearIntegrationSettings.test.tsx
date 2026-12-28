@@ -190,3 +190,18 @@ it('keeps the Linear connection on screen through a new token, and requests noth
   await act(async () => disconnected())
   expect(getLinearIntegration).toHaveBeenCalledTimes(2)
 })
+
+it.each(['answers', 'fails'])('ignores an older read that %s after the one with the new token', async (outcome) => {
+  let settle!: () => void
+  vi.mocked(getLinearIntegration)
+    .mockReturnValueOnce(new Promise((resolve, reject) => {
+      settle = () => outcome === 'answers' ? resolve({ ...connected, workspace: 'Older' }) : reject(new Error('Expired'))
+    }))
+    .mockResolvedValueOnce(connected)
+  const view = render(<LinearIntegrationSettings {...props} />)
+  view.rerender(<LinearIntegrationSettings {...props} accessToken="refreshed" />)
+  await screen.findByText(connected.workspace)
+  await act(async () => settle())
+  expect(screen.getByText(connected.workspace)).toBeInTheDocument()
+  expect(screen.queryByRole('alert')).toBeNull()
+})

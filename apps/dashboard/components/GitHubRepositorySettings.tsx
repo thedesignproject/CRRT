@@ -192,13 +192,8 @@ export function GitHubRepositorySettings({ apiBase, accessToken, projectKey }: {
     } catch (err) {
       if (!token.current) return
       const message = errorMessage(err, 'Failed to connect the repository')
-      const read = reads.start()
-      try {
-        const current = await getProjectRepoConfig(apiBase, token.current, projectKey)
-        if (reads.accept(read)) setConfig(current)
-      } catch {
-        // Keep the existing config; the original connect error is actionable.
-      }
+      await loadConfig(true)
+      // Whatever that read said, the original connect error is the actionable one.
       setError(message)
     } finally {
       setBusy(false)

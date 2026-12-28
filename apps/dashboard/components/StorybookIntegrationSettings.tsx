@@ -111,10 +111,10 @@ export function StorybookIntegrationSettings({
           : currentIntegration.current ?? { state: 'not_connected' }
         currentIntegration.current = next
       } else {
-        next = await getStorybookIntegration(
-          apiBase, token.current!, projectKey,
-          currentIntegration.current?.state === 'waiting' ? currentIntegration.current : undefined,
-        )
+        const pending = currentIntegration.current?.state === 'waiting' ? currentIntegration.current : undefined
+        next = await getStorybookIntegration(apiBase, token.current!, projectKey, pending)
+        // Only expiry or a check the person asked for takes away a command that nobody has used.
+        if (background && pending && next.state === 'not_connected') next = pending
       }
       if (reads.accept(read)) {
         currentIntegration.current = next
