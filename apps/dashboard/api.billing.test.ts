@@ -55,7 +55,7 @@ it('posts each closed billing action and keeps the legacy Pro shortcut', async (
     { action: 'change_plan', plan: 'studio' },
     { action: 'portal' },
     { action: 'checkout_state', state: 'signed.state' },
-    { action: 'checkout' },
+    { action: 'checkout', plan: 'pro' },
   ])
 })
 

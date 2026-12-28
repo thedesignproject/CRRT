@@ -1,3 +1,4 @@
+import { requireStripeBillingUrl } from '../lib/stripeBillingUrl'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { CSSProperties } from 'react'
 import { Bot, Check, Copy, RefreshCw, X } from 'lucide-react'
@@ -88,6 +89,8 @@ export function PremiumAgentBridge({
   const [message, setMessage] = useState('')
   const [busy, setBusy] = useState(false)
   const [upgradeUrl, setUpgradeUrl] = useState('')
+  // Outlives upgradeUrl: an earlier billing window can still be paid after a failed retry.
+  const [checkoutOpened, setCheckoutOpened] = useState(false)
   const [share, setShare] = useState<ShareSession | null>(null)
   const [prompts, setPrompts] = useState<Record<Target, string>>(EMPTY_PROMPTS)
   const [copied, setCopied] = useState<Target | null>(null)
@@ -108,6 +111,7 @@ export function PremiumAgentBridge({
       setView(result.state)
       if (result.state !== 'ready') return
       setUpgradeUrl('')
+      setCheckoutOpened(false)
       const nextComments = result.comments ?? []
       setComments(nextComments)
       const shouldPreserveSelection = preserveSelection && selectionInitialized.current
@@ -139,6 +143,7 @@ export function PremiumAgentBridge({
     setShare(null)
     setPrompts(EMPTY_PROMPTS)
     setUpgradeUrl('')
+    setCheckoutOpened(false)
     void refreshAccess(false)
     return () => { generation.current++; contextGeneration.current++ }
   }, [refreshAccess])
@@ -171,12 +176,12 @@ export function PremiumAgentBridge({
   }, [onClose])
 
   useEffect(() => {
-    if (!upgradeUrl || view === 'ready') return
+    if (!checkoutOpened || view === 'ready' || view === 'handoff') return
     const retry = () => { void refreshAccess(true) }
     window.addEventListener('focus', retry)
     const timer = window.setInterval(retry, 5000)
     return () => { window.removeEventListener('focus', retry); window.clearInterval(timer) }
-  }, [refreshAccess, upgradeUrl, view])
+  }, [refreshAccess, checkoutOpened, view])
 
   useEffect(() => {
     if (view !== 'ready') return
@@ -255,12 +260,17 @@ export function PremiumAgentBridge({
     if (!widgetSession || busy) return
     const popup = window.open('about:blank', '_blank', 'popup,width=720,height=760')
     const context = contextGeneration.current
-    setBusy(true); setMessage('')
+    setBusy(true)
+    setMessage('')
+    setUpgradeUrl('')
     try {
+      if (popup) popup.opener = null
       const result = await startWidgetAgentUpgrade(apiBase, { projectKey: projectId, pageUrl }, widgetSession)
       if (context !== contextGeneration.current) { popup?.close(); return }
-      setUpgradeUrl(result.url)
-      if (popup) popup.location.href = result.url
+      const destination = requireStripeBillingUrl(result.url)
+      setUpgradeUrl(destination)
+      setCheckoutOpened(true)
+      if (popup) popup.location.href = destination
       else setMessage('Your browser blocked the billing window. Use the link below to continue.')
     } catch (error) {
       popup?.close()
@@ -368,7 +378,7 @@ function StateCard({ title, body, busy: loading, actionLabel, action, disabled, 
     <div style={{ display: 'flex', gap: 8, alignItems: 'center', color: 'var(--fw-foreground)', fontSize: 15, fontWeight: 700 }}>{loading && <RefreshCw size={15} aria-hidden="true" />} {title}</div>
     <p style={{ margin: '7px 0 0', color: 'var(--fw-foreground-muted)', fontSize: 13, lineHeight: 1.5 }}>{body}</p>
     {actionLabel && action && <button type="button" onClick={action} disabled={disabled} style={{ ...primaryButtonStyle, marginTop: 14 }}>{actionLabel}</button>}
-    {link && <a href={link} target="_blank" rel="noreferrer" style={{ ...textButtonStyle, display: 'inline-flex', marginTop: 12 }}>Continue to billing</a>}
+    {link && <a href={link} target="_blank" rel="noopener noreferrer" style={{ ...textButtonStyle, display: 'inline-flex', marginTop: 12 }}>Continue to billing</a>}
     {error && <p role="alert" style={errorStyle}>{error}</p>}
   </div>
 }
