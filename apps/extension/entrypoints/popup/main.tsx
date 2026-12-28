@@ -5,6 +5,7 @@ import type { AuthMessage, SessionSummary } from '../../lib/auth'
 import type { HostedAuthMessage } from '../../lib/hosted-auth'
 import { LocalWorkspacePanel } from '../../lib/local-workspace-panel'
 import { listExtensionProjects } from '../../lib/comments-api'
+import { isCapturingRecording } from '../../lib/recording-capture'
 import { acceptDisclosure, hasAcceptedDisclosure, publicCrrtUrl } from '../../lib/disclosure'
 import {
   getCurrentTabUrl,
@@ -92,7 +93,10 @@ export function Popup() {
 
   async function signOut() {
     setBusy(true); setError('')
-    try { await send({ type: 'auth:sign-out' }); await setActiveProject(null); await loadWorkspace(null) }
+    try {
+      if (await isCapturingRecording() && !window.confirm('Signing out discards the recording in progress. Sign out anyway?')) return
+      await send({ type: 'auth:sign-out' }); await setActiveProject(null); await loadWorkspace(null)
+    }
     catch (e) { setError(e instanceof Error ? e.message : 'Sign out failed') }
     finally { setBusy(false) }
   }
@@ -157,7 +161,7 @@ export function Popup() {
       <div className="row"><a href={`${import.meta.env.WXT_DASHBOARD_URL}?view=extension-comments`} target="_blank" rel="noopener noreferrer">Dashboard</a><button className="link" disabled={busy} onClick={signOut}>Sign out</button></div>
     </> : <div className="auth-actions">
       <p className="muted">Try local feedback without an account, or sign in to connect Cloud or your self-hosted instance. Your password stays out of the extension.</p>
-      <button className="record-action" disabled={busy} onClick={record}><span className="record-action-icon">●</span><span><strong>Try CRRT Record</strong><small>Screen, voice and marks</small></span><em>⌥⇧R</em></button>
+      <button className="record-action" disabled={busy} onClick={() => { void signIn('signin') }}><span className="record-action-icon">●</span><span><strong>Try CRRT Record</strong><small>Free with an account. Sign in to start.</small></span></button>
       <button className="secondary" disabled={busy || !pageUrl} onClick={activate}>Try local feedback</button>
       <button className="primary" disabled={busy} onClick={() => { void signIn('signin') }}>Sign in with CRRT</button>
       <button className="secondary" disabled={busy} onClick={() => { void signIn('signup') }}>Create account</button>

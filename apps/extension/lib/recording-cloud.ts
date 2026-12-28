@@ -15,16 +15,19 @@ export type CloudRecording = {
   projectKey?: string | null
 }
 export const recordingApi = import.meta.env.WXT_API_BASE
-async function recordingSession() {
+async function recordingSession(ownerId?: string) {
   const response = await browser.runtime.sendMessage({ type: 'auth:get' })
-  if (!response?.ok || !response.data?.accessToken) throw new Error('Sign in to CRRT to upload recordings.')
-  return response.data as SessionSummary
+  if (response?.error) throw new Error(response.error)
+  if (!response?.data?.accessToken) throw new Error('Sign in to CRRT to upload recordings.')
+  const session = response.data as SessionSummary
+  if (ownerId !== undefined && session.userId !== ownerId) throw new Error('Sign in to the account that owns this recording.')
+  return session
 }
-export async function recordingToken() {
-  return (await recordingSession()).accessToken
+export async function recordingToken(ownerId?: string) {
+  return (await recordingSession(ownerId)).accessToken
 }
-export async function ownerRecordRequest<T>(path: string, body?: unknown, method?: string) {
-  return recordRequest<T>(recordingApi, path, await recordingToken(), body, method)
+export async function ownerRecordRequest<T>(path: string, body?: unknown, method?: string, ownerId?: string) {
+  return recordRequest<T>(recordingApi, path, await recordingToken(ownerId), body, method)
 }
 const blobs = (r: LocalRecording) => ({ screen: r.screenBlob, camera: r.cameraBlob, audio: r.audioBlob })
 export async function recordingManifest(recording: LocalRecording): Promise<Manifest> {
@@ -46,16 +49,19 @@ export async function recordingManifest(recording: LocalRecording): Promise<Mani
 // a Web Lock also serializes other recorder windows in Chrome.
 const active = new Map<string, Promise<LocalRecording>>()
 export function syncRecording(recording: LocalRecording, changed: (recording: LocalRecording) => void, reupload = false) {
-  const existing = active.get(recording.id)
-  if (existing) return existing
-  const run = async () => sync(await getLocalRecording(recording.id) || recording, changed, reupload)
-  const task = (navigator.locks ? navigator.locks.request(`crrt-record-upload:${recording.id}`, run) : run()).finally(() => active.delete(recording.id))
-  active.set(recording.id, task)
+  const key = JSON.stringify([recording.ownerId, recording.id])
+  const existing = active.get(key)
+  if (existing) return recordingSession(recording.ownerId).then(() => existing)
+  const run = async () => {
+    const session = await recordingSession(recording.ownerId)
+    return sync(await getLocalRecording(recording.ownerId, recording.id) || recording, session, changed, reupload)
+  }
+  const task = (navigator.locks ? navigator.locks.request(`crrt-record-upload:${key}`, run) : run()).finally(() => active.delete(key))
+  active.set(key, task)
   return task
 }
-async function sync(input: LocalRecording, changed: (recording: LocalRecording) => void, reupload: boolean) {
+async function sync(input: LocalRecording, session: SessionSummary, changed: (recording: LocalRecording) => void, reupload: boolean) {
   let recording = input
-  const session = await recordingSession()
   const token = session.accessToken
   // Owner reads intentionally hide both missing and other-account records with
   // the same 404. Never persist deletion or replace an upload across accounts.
@@ -121,10 +127,10 @@ async function sync(input: LocalRecording, changed: (recording: LocalRecording) 
 export async function attachRecordingProject(recording: LocalRecording, projectKey: string | null): Promise<LocalRecording> {
   const cloud = recording.cloud
   if (!cloud || cloud.deleted) return { ...recording, projectKey }
-  if (cloud.projectKey !== projectKey) await ownerRecordRequest(`recordings/${cloud.id}/project`, { projectKey })
+  if (cloud.projectKey !== projectKey) await ownerRecordRequest(`recordings/${cloud.id}/project`, { projectKey }, undefined, recording.ownerId)
   return { ...recording, projectKey, cloud: { ...cloud, projectKey } }
 }
-export const readRecordingPlayback = (id: string) => ownerRecordRequest<RecordingPlayback>(`recordings/${id}/playback`)
+export const readRecordingPlayback = (id: string, ownerId?: string) => ownerRecordRequest<RecordingPlayback>(`recordings/${id}/playback`, undefined, undefined, ownerId)
 
 export function isMissingCloudRecording(error: unknown) {
   return error instanceof Error && 'status' in error && error.status === 404 && 'code' in error && error.code === 'record_not_found'

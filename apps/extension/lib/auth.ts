@@ -40,7 +40,20 @@ function summarize(session: Session | null): SessionSummary | null {
   return { accessToken: session.access_token, email: session.user.email, userId: session.user.id }
 }
 
-export function createExtensionSupabase() {
+let signingOut = false
+
+// The auth library ends the session for any refresh answer it does not know as
+// temporary, including 408, 429 and 500. Report those as the 503 it retries with its
+// own backoff. A refused token still ends the session, and sign-out is unchanged.
+async function refreshFetch(input: RequestInfo | URL, init?: RequestInit) {
+  const response = await fetch(input, init)
+  const temporary = [408, 429].includes(response.status) || response.status >= 500
+  return temporary && !signingOut && String(input).includes('grant_type=refresh_token') ? new Response(null, { status: 503 }) : response
+}
+
+const createRefreshingClient: typeof createClient = (url, key, options) => createClient(url, key, { ...options, global: { fetch: refreshFetch } })
+
+export function createExtensionSupabase(createClient = createRefreshingClient) {
   const url = import.meta.env.WXT_SUPABASE_URL
   const key = import.meta.env.WXT_SUPABASE_ANON_KEY
   if (!url || !key) throw new Error('Missing extension Supabase configuration')
@@ -65,7 +78,8 @@ export async function handleAuthMessage(client: SupabaseClient, message: AuthMes
     return summarize(data.session)
   }
   return withExclusiveAuth(client, async () => {
-    const { error } = await client.auth.signOut({ scope: 'local' })
+    signingOut = true
+    const { error } = await client.auth.signOut({ scope: 'local' }).finally(() => { signingOut = false })
     if (error) throw error
     return null
   })
