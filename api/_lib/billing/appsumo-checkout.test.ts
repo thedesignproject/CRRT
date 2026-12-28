@@ -257,15 +257,32 @@ it('never gives out the URL of a checkout that was paused during the redemption'
   expect(open()).toMatchObject([{ id: 'cs_2', line_items: { data: [{ price: { id: 'price_studio' } }] } }])
 })
 
-it('does not need Stripe once the fixed expiry has passed', async () => {
+it('asks Stripe near the fixed expiry, in case our clock runs ahead', async () => {
   await checkout('pro')
-  sessions[0].status = 'expired'; vi.setSystemTime(Date.now() + 35 * 60_000)
+  const { expires_at } = row().checkout_payload as { expires_at: number }
+  vi.setSystemTime((expires_at + 1) * 1000) // Stripe is three seconds behind, so the page still works
+  await redeem()
+  expect(() => pay('cs_1')).toThrow('no longer active')
+})
+it('does not need Stripe once the fixed expiry is five minutes past', async () => {
+  await checkout('pro')
+  sessions[0].status = 'expired'; vi.setSystemTime(Date.now() + 40 * 60_000 - 1000)
   api.retrieve.mockRejectedValue(new Error('offline'))
+  await refusedUnused()
+  vi.setSystemTime(Date.now() + 1000)
   await redeem()
 })
-it('goes on when Stripe no longer knows the session', async () => {
-  await checkout('pro'); sessions = []
-  api.retrieve.mockRejectedValueOnce(Object.assign(new Error('No such checkout session'), { code: 'resource_missing' }))
+const missing = () => Object.assign(new Error('No such checkout session'), { code: 'resource_missing' })
+it('leaves the code unused when Stripe does not know a session that may still be open', async () => {
+  await checkout('pro')
+  api.retrieve.mockRejectedValue(missing())
+  await refusedUnused()
+  sessions[0].status = 'expired'; vi.setSystemTime(Date.now() + 40 * 60_000)
+  await redeem()
+})
+it('goes on when Stripe does not know an old session without a stored request', async () => {
+  await checkout('pro'); sessions = []; row().checkout_payload = null
+  api.retrieve.mockRejectedValueOnce(missing())
   await redeem()
   expect(api.expire).not.toHaveBeenCalled()
 })
@@ -290,6 +307,25 @@ it('closes a session whose plan neither side lists', async () => {
 it('reports success when only releasing the lease fails after the claim', async () => {
   failRelease = true
   await redeem()
+})
+it.each([
+  ['invalid_code', 400, 'That AppSumo code is not valid. Check it and try again.'],
+  ['already_redeemed', 409, 'That AppSumo code has already been redeemed.'],
+  ['already_has_plan', 409, 'Your account already has an AppSumo lifetime plan.'],
+  ['rate_limited', 429, 'Too many attempts. Try again in an hour.'],
+])('keeps the %s answer when releasing the lease fails too', async (code, status, message) => {
+  failRelease = true; rpc.mockResolvedValueOnce({ data: code, error: null })
+  await expect(redeemAppsumoCode(user.userId, 'VALID')).rejects.toMatchObject({ code, status, message })
+})
+it('still says the code was not used when closing and releasing the lease both fail', async () => {
+  await checkout('pro')
+  failRelease = true; api.retrieve.mockRejectedValueOnce(new Error('offline'))
+  await expect(redeemAppsumoCode(user.userId, 'VALID')).rejects.toMatchObject(notClosed)
+  expect(rpc).not.toHaveBeenCalled()
+})
+it('does not invent an answer when the claim and releasing the lease both fail', async () => {
+  failRelease = true; rpc.mockResolvedValueOnce({ data: null, error: { message: 'offline' } })
+  await expect(redeemAppsumoCode(user.userId, 'VALID')).rejects.toThrow('Billing lock release failed')
 })
 it('keeps trial and billing answers the same after a refused code leaves an empty row', async () => {
   const before = await billingSummary(user.userId)
