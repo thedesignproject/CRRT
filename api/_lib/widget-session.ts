@@ -9,7 +9,6 @@ export class WidgetSessionError extends Error {
   constructor(public status: number, message: string) { super(message) }
 }
 export type WidgetSession = { user_id: string; project_key: string; origin: string; display_name: string; expires_at: string }
-const SESSION_COLUMNS = 'user_id, project_key, origin, display_name, expires_at'
 
 export async function assertWidgetProject(projectKey: string, origin: string) {
   const project = await getProject(projectKey)
@@ -49,14 +48,15 @@ export async function exchangeWidgetHandoff(input: Record<string, unknown>, orig
   }
   await assertWidgetProject(projectKey, origin as string)
   const token = `crrt_widget_${createProof()}`
-  // Postgres rechecks the token_hash predicate after concurrent updates: one winner.
-  let query = getServiceSupabase().from('widget_auth_sessions')
-    .update({ token_hash: hashProof(token) }).eq('code_hash', hashProof(code))
-    .eq('state_hash', hashProof(state)).eq('pkce_challenge', pkceChallenge(verifier))
-    .eq('project_key', projectKey).eq('origin', origin).is('token_hash', null)
-    .gt('handoff_expires_at', new Date().toISOString())
-  query = connectionId === null ? query.is('storybook_connection_id', null) : query.eq('storybook_connection_id', connectionId)
-  const { data, error } = await query.select(SESSION_COLUMNS).maybeSingle()
+  const { data, error } = await getServiceSupabase().rpc('exchange_widget_handoff', {
+    p_code_hash: hashProof(code),
+    p_state_hash: hashProof(state),
+    p_pkce_challenge: pkceChallenge(verifier),
+    p_project: projectKey,
+    p_origin: origin,
+    p_connection: connectionId,
+    p_token_hash: hashProof(token),
+  }).maybeSingle<WidgetSession>()
   if (error) throw new Error('Widget exchange failed')
   if (!data) throw new WidgetSessionError(400, 'Invalid or expired widget sign-in')
   return { accessToken: token, displayName: data.display_name, expiresAt: data.expires_at }
@@ -70,34 +70,41 @@ function requestOrigin(req: VercelRequest): string | null {
   try { return widgetOrigin(new URL(req.headers.referer).origin) } catch { return null }
 }
 
-const WIDGET_BEARER = /^Bearer crrt_widget_[A-Za-z0-9_-]{43}$/
-
-export async function requireWidgetSession(req: VercelRequest, connectionId: string | null = null): Promise<WidgetSession> {
+function widgetCredential(req: VercelRequest) {
   const authorization = req.headers.authorization
   const origin = requestOrigin(req)
-  if (typeof authorization !== 'string' || !WIDGET_BEARER.test(authorization)
+  if (typeof authorization !== 'string' || !/^Bearer crrt_widget_[A-Za-z0-9_-]{43}$/.test(authorization)
     || !origin) throw new WidgetSessionError(401, 'Sign in to CRRT again')
-  let query = getServiceSupabase().from('widget_auth_sessions')
-    .select(SESSION_COLUMNS).eq('token_hash', hashProof(authorization.slice(7)))
-    .eq('origin', origin).gt('expires_at', new Date().toISOString())
-  query = connectionId === null ? query.is('storybook_connection_id', null) : query.eq('storybook_connection_id', connectionId)
-  const { data, error } = await query.maybeSingle()
+  return { tokenHash: hashProof(authorization.slice(7)), origin }
+}
+
+export async function requireWidgetSession(req: VercelRequest, connectionId: string | null = null): Promise<WidgetSession> {
+  const { tokenHash, origin } = widgetCredential(req)
+  const { data, error } = await getServiceSupabase().rpc('read_widget_session', {
+    p_token_hash: tokenHash,
+    p_origin: origin,
+    p_connection: connectionId,
+  }).maybeSingle<WidgetSession>()
   if (error) throw new Error('Widget session lookup failed')
   if (!data) throw new WidgetSessionError(401, 'Sign in to CRRT again')
   await assertWidgetProject(data.project_key, data.origin)
-  return data as WidgetSession
+  return data
 }
 
 export async function revokeWidgetSession(req: VercelRequest, connectionId: string | null = null) {
-  const authorization = req.headers.authorization
-  const origin = requestOrigin(req)
-  if (typeof authorization !== 'string' || !WIDGET_BEARER.test(authorization)
-    || !origin) throw new WidgetSessionError(401, 'Sign in to CRRT again')
-  // Keep website logout's existing authorization checks. A Storybook session
+  const { tokenHash, origin } = widgetCredential(req)
+  const db = getServiceSupabase()
+  // Website logout keeps its live-session and project checks. A Storybook session
   // can be surrendered even after the connection or project access changes.
-  if (connectionId === null) await requireWidgetSession(req)
-  const query = getServiceSupabase().from('widget_auth_sessions').delete()
-    .eq('token_hash', hashProof(authorization.slice(7))).eq('origin', origin)
+  if (connectionId === null) {
+    // Read the table, not read_widget_session: inactive accounts must still be able to sign out.
+    const lookup = await db.from('widget_auth_sessions').select('project_key').eq('token_hash', tokenHash)
+      .eq('origin', origin).is('storybook_connection_id', null).gt('expires_at', new Date().toISOString()).maybeSingle()
+    if (lookup.error) throw new Error('Widget session lookup failed')
+    if (!lookup.data) throw new WidgetSessionError(401, 'Sign in to CRRT again')
+    await assertWidgetProject(lookup.data.project_key, origin)
+  }
+  const query = db.from('widget_auth_sessions').delete().eq('token_hash', tokenHash).eq('origin', origin)
   const { error } = await (connectionId === null
     ? query.is('storybook_connection_id', null)
     : query.eq('storybook_connection_id', connectionId))
