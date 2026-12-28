@@ -18,6 +18,9 @@ function widgetComment(comment: ExtensionComment): WireComment {
   }
 }
 
+// Outlives the adapter, which is rebuilt while a dialog is open, for example when the session refreshes.
+const shownConnections = new Map<string, string | undefined>()
+
 export function extensionComments(
   project: ExtensionProjectSelection | null = null,
   visibility: 'shared' | 'internal' = 'shared',
@@ -31,6 +34,7 @@ export function extensionComments(
       ?? (project.role !== undefined && project.role !== 'guest')
     : false
   const canSendExternalWork = Boolean(project?.capabilities?.includes('integrations:send'))
+  const draftKey = (provider: string, commentId: string) => `${userId}:${provider}:${commentId}`
   return {
     label: project?.name ?? 'My extension comments',
     audience: project ? {
@@ -48,10 +52,11 @@ export function extensionComments(
         if (prepared.existing) return {
           destination: prepared.destination ?? provider, title: '', body: '', existingUrl: prepared.existing.externalUrl ?? prepared.existing.issueUrl,
         }
+        shownConnections.set(draftKey(provider, commentId), prepared.connection)
         return { destination: prepared.destination ?? provider, ...prepared.draft }
       },
       async send(provider, commentId, draft) {
-        const result = await sendExternalWork(commentId, provider, draft, userId)
+        const result = await sendExternalWork(commentId, provider, draft, userId, shownConnections.get(draftKey(provider, commentId)))
         const issueUrl = result.externalUrl ?? result.issueUrl
         if (!issueUrl) throw new Error('Tracker did not return an issue URL.')
         return { issueUrl }

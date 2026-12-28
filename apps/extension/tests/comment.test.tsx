@@ -314,7 +314,7 @@ it('lets internal members edit and confirm a manual GitHub handoff from the exte
   fireEvent.change(title, { target: { value: 'Edited title' } })
   fireEvent.change(view.ui.getByRole('textbox', { name: 'External work description' }), { target: { value: 'Edited body' } })
   fireEvent.click(view.ui.getByRole('button', { name: 'Create issue' }))
-  await waitFor(() => expect(sendExternalWork).toHaveBeenCalledWith('c1', 'github', { title: 'Edited title', body: 'Edited body' }, 'user-1'))
+  await waitFor(() => expect(sendExternalWork).toHaveBeenCalledWith('c1', 'github', { title: 'Edited title', body: 'Edited body' }, 'user-1', undefined))
   expect(open).toHaveBeenCalledWith('https://github.com/acme/store/issues/1', '_blank', 'noopener,noreferrer')
 })
 
@@ -379,6 +379,63 @@ it('opens an existing handoff safely and hides handoff actions for rejected feed
   fireEvent.keyDown(window, { key: 'f' })
   fireEvent.click(await rejected.ui.findByRole('button', { name: 'More' }))
   expect(rejected.ui.queryByRole('button', { name: 'Send to…' })).toBeNull()
+})
+
+it('keeps sending the connection the dialog showed until the draft is prepared again', async () => {
+  // A new object each time, as after every stored session change.
+  resolveProjectForPage.mockImplementation(async () => ({ publicKey: 'project', name: 'Storefront', role: 'member', capabilities: ['integrations:send'] }))
+  const prepared = { provider: 'linear' as const, connected: true, existing: null, draft: { title: 'Title', body: 'Body' } }
+  vi.mocked(getExternalWorkDraft)
+    .mockResolvedValueOnce({ ...prepared, destination: 'Team A', connection: 'a' })
+    .mockResolvedValueOnce({ ...prepared, destination: 'Team B', connection: 'b' })
+  const changed = 'This connection was changed or disconnected in the meantime, so no issue was created. Check it in Project settings, then try again.'
+  vi.mocked(sendExternalWork).mockRejectedValueOnce(new Error(changed)).mockRejectedValueOnce(new Error(changed))
+  vi.spyOn(window, 'open').mockReturnValue(null)
+  const page: WidgetPage = { url: location.href.split('#')[0], width: 1000, height: 1000, scrollX: 0, scrollY: 0, liveIds: ['c1'], capture: vi.fn(), selecting: vi.fn(), track: vi.fn(), highlight: vi.fn() }
+  const view = setup(false, page)
+  await waitFor(() => expect(view.container.querySelector('[data-fw-pin]')).not.toBeNull())
+  fireEvent.keyDown(window, { key: 'f' })
+  const openDialog = async () => {
+    fireEvent.click(await view.ui.findByRole('button', { name: 'More' }))
+    fireEvent.click(view.ui.getByRole('button', { name: 'Send to…' }))
+    fireEvent.click(await view.ui.findByRole('button', { name: 'Linear' }))
+    return view.ui.findByRole('dialog')
+  }
+  const sent = () => vi.mocked(sendExternalWork).mock.calls.map((call) => call[4])
+
+  expect(await openDialog()).toHaveTextContent('Team A')
+  fireEvent.click(view.ui.getByRole('button', { name: 'Create issue' }))
+  expect(await view.ui.findByRole('alert')).toHaveTextContent(changed)
+  const lookups = resolveProjectForPage.mock.calls.length
+  await act(async () => { for (const [refresh] of storage.addListener.mock.calls) refresh({}, 'local') })
+  expect(resolveProjectForPage.mock.calls.length).toBeGreaterThan(lookups)
+  expect(view.ui.getByRole('dialog')).toHaveTextContent('Team A')
+  fireEvent.click(view.ui.getByRole('button', { name: 'Create issue' }))
+  await waitFor(() => expect(sent()).toEqual(['a', 'a']))
+  expect(await view.ui.findByRole('alert')).toHaveTextContent(changed)
+
+  fireEvent.click(view.ui.getByRole('button', { name: 'Cancel' }))
+  expect(await openDialog()).toHaveTextContent('Team B')
+  fireEvent.click(view.ui.getByRole('button', { name: 'Create issue' }))
+  await waitFor(() => expect(view.ui.queryByRole('dialog')).toBeNull())
+  expect(sent()).toEqual(['a', 'a', 'b'])
+})
+
+it('keeps shown connections apart by account, provider and comment', async () => {
+  const tracker = (userId: string) => extensionComments({ publicKey: 'project', name: 'Storefront', capabilities: ['integrations:send'] }, 'shared', undefined, 'page', undefined, userId).externalWork!
+  const draft = { title: 'T', body: 'B' }
+  vi.mocked(getExternalWorkDraft).mockImplementation(async (commentId, provider = 'github', userId) => ({
+    provider, connected: true, destination: 'Somewhere', existing: null, draft,
+    ...(provider === 'github' ? {} : { connection: `${userId} ${provider} ${commentId}` }),
+  }))
+  const targets = [['linear', 'one'], ['linear', 'two'], ['jira', 'one'], ['github', 'one']] as const
+  for (const [provider, commentId] of targets) await tracker('ada').prepare(provider, commentId)
+  for (const [provider, commentId] of targets) await tracker('ada').send(provider, commentId, draft)
+  await tracker('bea').send('linear', 'one', draft)
+  await tracker('bea').prepare('linear', 'one')
+  await tracker('bea').send('linear', 'one', draft)
+  expect(vi.mocked(sendExternalWork).mock.calls.map((call) => call[4]))
+    .toEqual(['ada linear one', 'ada linear two', 'ada jira one', undefined, undefined, 'bea linear one'])
 })
 
 it('keeps the handoff dialog recoverable across preparation and send failures', async () => {
