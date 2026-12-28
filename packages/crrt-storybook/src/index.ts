@@ -16,5 +16,5 @@ export type {
   StoryContext,
 } from "./types";
 
-export { connectStorybook, clearScopedSession, getScopedToken, subscribeScopedSessions, dashboardHome } from "./auth";
+export { connectStorybook, signOutStorybook, clearScopedSession, getScopedToken, subscribeScopedSessions, dashboardHome } from "./auth";
 export { canSendFeedback } from "./connection";

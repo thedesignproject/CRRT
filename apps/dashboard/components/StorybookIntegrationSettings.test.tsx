@@ -15,6 +15,8 @@ vi.mock('../lib/mocks', () => ({
 import { beginBillingCheckout, createStorybookPairing, getStorybookIntegration } from '../api'
 import { StorybookIntegrationSettings } from './StorybookIntegrationSettings'
 
+const command = `npx @thedesignproject/crrt-storybook connect --code ${'a'.repeat(43)}`
+
 const props = {
   apiBase: '/api',
   accessToken: 'session',
@@ -31,7 +33,7 @@ beforeEach(() => {
   vi.mocked(getStorybookIntegration).mockResolvedValue({ state: 'not_connected' })
   vi.mocked(createStorybookPairing).mockResolvedValue({
     state: 'waiting',
-    command: 'npx @thedesignproject/crrt-storybook connect --code once',
+    command,
     expiresAt: new Date(Date.now() + 60_000).toISOString(),
   })
   Object.defineProperty(navigator, 'clipboard', {
@@ -54,7 +56,7 @@ describe('StorybookIntegrationSettings', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Copy command' }))
     await waitFor(() => expect(navigator.clipboard.writeText).toHaveBeenCalledWith(
-      'npx @thedesignproject/crrt-storybook connect --code once',
+      command,
     ))
     expect(await screen.findByText('Command copied.')).toBeInTheDocument()
 
@@ -287,10 +289,14 @@ describe('StorybookIntegrationSettings', () => {
 
   it('supports the local demo workflow without a backend', async () => {
     mockConfig.enabled = true
-    render(<StorybookIntegrationSettings {...props} />)
+    const projectKey = 'unusual project'
+    render(<StorybookIntegrationSettings {...props} projectKey={projectKey} />)
 
     fireEvent.click(await screen.findByRole('button', { name: 'Connect Storybook' }))
-    expect(await screen.findByText(/demo-demo/)).toBeInTheDocument()
+    const expected = `npx @thedesignproject/crrt-storybook connect --code ${'demo'.padEnd(43, 'A')}`
+    expect(await screen.findByText(expected)).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Copy command' }))
+    await waitFor(() => expect(navigator.clipboard.writeText).toHaveBeenCalledExactlyOnceWith(expected))
     fireEvent.click(screen.getByRole('button', { name: 'Check connection' }))
     expect(await screen.findByRole('link', { name: /Open Storybook/ })).toHaveAttribute('href', 'http://localhost:6008/')
     expect(getStorybookIntegration).not.toHaveBeenCalled()

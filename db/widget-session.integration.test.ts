@@ -114,6 +114,26 @@ describe.skipIf(!local)('widget sessions on local Supabase', () => {
     await expect(revokeWidgetSession(bearer(other.accessToken))).rejects.toMatchObject({ status: 401 })
   })
 
+  it('signs out only the presented Storybook session during a ban and allows a retry', async () => {
+    const { userId, connection, handoff } = await fixture(true)
+    const session = await exchangeWidgetHandoff(await handoff(), origin, connection)
+    const other = await exchangeWidgetHandoff(await handoff(), origin, connection)
+    const req = bearer(session.accessToken)
+    const remaining = () => sql`select token_hash from public.widget_auth_sessions where user_id = ${userId}`
+
+    await sql`update auth.users set banned_until = now() + interval '1 day' where id = ${userId}`
+    await revokeWidgetSession(bearer(session.accessToken, origin + ':444'), connection)
+    await revokeWidgetSession(req, randomUUID())
+    expect(await remaining()).toHaveLength(2)
+    await revokeWidgetSession(req, connection)
+    await revokeWidgetSession(req, connection)
+    expect(await remaining()).toEqual([{ token_hash: hashProof(other.accessToken) }])
+
+    await sql`update auth.users set banned_until = null where id = ${userId}`
+    await expect(requireWidgetSession(req, connection)).rejects.toMatchObject({ status: 401 })
+    await expect(requireWidgetSession(bearer(other.accessToken), connection)).resolves.toMatchObject({ user_id: userId })
+  })
+
   it('rejects a soft-deleted account without consuming its handoff', async () => {
     const { userId, handoff } = await fixture()
     const session = await exchangeWidgetHandoff(await handoff(), origin)
