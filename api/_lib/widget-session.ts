@@ -70,13 +70,18 @@ function requestOrigin(req: VercelRequest): string | null {
   try { return widgetOrigin(new URL(req.headers.referer).origin) } catch { return null }
 }
 
-export async function requireWidgetSession(req: VercelRequest, connectionId: string | null = null): Promise<WidgetSession> {
+function widgetCredential(req: VercelRequest) {
   const authorization = req.headers.authorization
   const origin = requestOrigin(req)
   if (typeof authorization !== 'string' || !/^Bearer crrt_widget_[A-Za-z0-9_-]{43}$/.test(authorization)
     || !origin) throw new WidgetSessionError(401, 'Sign in to CRRT again')
+  return { tokenHash: hashProof(authorization.slice(7)), origin }
+}
+
+export async function requireWidgetSession(req: VercelRequest, connectionId: string | null = null): Promise<WidgetSession> {
+  const { tokenHash, origin } = widgetCredential(req)
   const { data, error } = await getServiceSupabase().rpc('read_widget_session', {
-    p_token_hash: hashProof(authorization.slice(7)),
+    p_token_hash: tokenHash,
     p_origin: origin,
     p_connection: connectionId,
   }).maybeSingle<WidgetSession>()
@@ -87,9 +92,15 @@ export async function requireWidgetSession(req: VercelRequest, connectionId: str
 }
 
 export async function revokeWidgetSession(req: VercelRequest) {
-  await requireWidgetSession(req)
-  const { error } = await getServiceSupabase().from('widget_auth_sessions').delete()
-    .eq('token_hash', hashProof((req.headers.authorization as string).slice(7)))
+  const { tokenHash, origin } = widgetCredential(req)
+  const db = getServiceSupabase()
+  // Read the table, not read_widget_session: inactive accounts must still be able to sign out.
+  const lookup = await db.from('widget_auth_sessions').select('project_key').eq('token_hash', tokenHash)
+    .eq('origin', origin).is('storybook_connection_id', null).gt('expires_at', new Date().toISOString()).maybeSingle()
+  if (lookup.error) throw new Error('Widget session lookup failed')
+  if (!lookup.data) throw new WidgetSessionError(401, 'Sign in to CRRT again')
+  await assertWidgetProject(lookup.data.project_key, origin)
+  const { error } = await db.from('widget_auth_sessions').delete().eq('token_hash', tokenHash)
   if (error) throw new Error('Widget sign-out failed')
 }
 

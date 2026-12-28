@@ -4,7 +4,7 @@ import type { VercelRequest } from '@vercel/node'
 import postgres from 'postgres'
 import { afterAll, describe, expect, it, vi } from 'vitest'
 import { hashProof, pkceChallenge } from '../api/_lib/extension-auth-contracts.js'
-import { createWidgetHandoff, exchangeWidgetHandoff, requireWidgetSession } from '../api/_lib/widget-session.js'
+import { createWidgetHandoff, exchangeWidgetHandoff, requireWidgetSession, revokeWidgetSession } from '../api/_lib/widget-session.js'
 import { assertLocalMcpTargets } from '../server/mcp/local-test-targets'
 
 const local = process.env.MCP_TEST_LOCAL === '1'
@@ -93,6 +93,27 @@ describe.skipIf(!local)('widget sessions on local Supabase', () => {
     },
   )
 
+  it('signs out only the presented website session during a ban', async () => {
+    const { userId, handoff } = await fixture()
+    const session = await exchangeWidgetHandoff(await handoff(), origin)
+    const other = await exchangeWidgetHandoff(await handoff(), origin)
+    const req = bearer(session.accessToken)
+    const remaining = () => sql`select token_hash from public.widget_auth_sessions where user_id = ${userId}`
+
+    await sql`update auth.users set banned_until = now() + interval '1 day' where id = ${userId}`
+    await expect(revokeWidgetSession(bearer(session.accessToken, origin + ':444'))).rejects.toMatchObject({ status: 401 })
+    expect(await remaining()).toHaveLength(2)
+    await revokeWidgetSession(req)
+    expect(await remaining()).toEqual([{ token_hash: hashProof(other.accessToken) }])
+    await expect(revokeWidgetSession(req)).rejects.toMatchObject({ status: 401 })
+
+    await sql`update auth.users set banned_until = null where id = ${userId}`
+    await expect(requireWidgetSession(req)).rejects.toMatchObject({ status: 401 })
+    await expect(requireWidgetSession(bearer(other.accessToken))).resolves.toMatchObject({ user_id: userId })
+    await sql`update public.widget_auth_sessions set expires_at = now() - interval '1 second' where user_id = ${userId}`
+    await expect(revokeWidgetSession(bearer(other.accessToken))).rejects.toMatchObject({ status: 401 })
+  })
+
   it('rejects a soft-deleted account without consuming its handoff', async () => {
     const { userId, handoff } = await fixture()
     const session = await exchangeWidgetHandoff(await handoff(), origin)
@@ -105,10 +126,14 @@ describe.skipIf(!local)('widget sessions on local Supabase', () => {
 
   it('preserves origin, proof, expiry and connection binding and consumes a handoff once', async () => {
     const { connection, handoff } = await fixture(true)
+    const other = await fixture(true)
     const input = await handoff()
     await expect(exchangeWidgetHandoff(input, origin)).rejects.toMatchObject({ status: 400 })
     await expect(exchangeWidgetHandoff(input, origin + ':444', connection)).rejects.toMatchObject({ status: 400 })
     await expect(exchangeWidgetHandoff({ ...input, verifier: state }, origin, connection)).rejects.toMatchObject({ status: 400 })
+    await expect(exchangeWidgetHandoff({ ...input, state: verifier }, origin, connection)).rejects.toMatchObject({ status: 400 })
+    await expect(exchangeWidgetHandoff({ ...input, projectKey: other.projectKey }, origin, connection)).rejects.toMatchObject({ status: 400 })
+    await expect(exchangeWidgetHandoff(input, origin, other.connection)).rejects.toMatchObject({ status: 400 })
     await expectUnused(input.code)
     const attempts = await Promise.allSettled([
       exchangeWidgetHandoff(input, origin, connection),
@@ -119,6 +144,7 @@ describe.skipIf(!local)('widget sessions on local Supabase', () => {
     expect(attempts.find((result) => result.status === 'rejected')).toMatchObject({ reason: { status: 400 } })
     const token = accepted[0].value.accessToken
     await expect(requireWidgetSession(bearer(token))).rejects.toMatchObject({ status: 401 })
+    await expect(revokeWidgetSession(bearer(token))).rejects.toMatchObject({ status: 401 })
     await expect(requireWidgetSession(bearer(token, origin + ':444'), connection)).rejects.toMatchObject({ status: 401 })
     await expect(requireWidgetSession(bearer(token), connection)).resolves.toMatchObject({ origin })
     await sql`update public.widget_auth_sessions set expires_at = now() - interval '1 second' where code_hash = ${hashProof(input.code)}`

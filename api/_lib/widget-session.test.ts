@@ -14,7 +14,7 @@ const req = { headers: { authorization: `Bearer crrt_widget_${proof}`, origin } 
 function database(results: unknown[] = [{ data: session, error: null }]) {
   const queue = [...results]
   const q: any = {}
-  for (const key of ['delete', 'lt', 'insert', 'eq', 'rpc']) q[key] = vi.fn(() => q)
+  for (const key of ['select', 'delete', 'lt', 'gt', 'insert', 'eq', 'is', 'rpc']) q[key] = vi.fn(() => q)
   q.maybeSingle = vi.fn(async () => queue.shift())
   q.then = (resolve: any, reject: any) => Promise.resolve(queue.shift()).then(resolve, reject)
   vi.mocked(getServiceSupabase).mockReturnValue({ from: vi.fn(() => q), rpc: q.rpc } as never)
@@ -85,11 +85,34 @@ describe('widget handoff and session boundary', () => {
     database([{ data: null, error: null }]); await expect(requireWidgetSession(req)).rejects.toMatchObject({ status: 401 })
     database([{ data: null, error: {} }]); await expect(requireWidgetSession(req)).rejects.toThrow('lookup failed')
   })
-  it('revokes only the presented session', async () => {
-    const q = database([{ data: session, error: null }, { error: null }])
+  it('revokes only the presented live website session without checking account status', async () => {
+    const q = database([{ data: { project_key: 'project' }, error: null }, { error: null }])
+    const before = Date.now()
     await revokeWidgetSession(req)
+    const tokenHash = hashProof(`crrt_widget_${proof}`)
+    expect(q.rpc).not.toHaveBeenCalled()
+    expect(q.eq.mock.calls).toEqual([['token_hash', tokenHash], ['origin', origin], ['token_hash', tokenHash]])
+    expect(q.is).toHaveBeenCalledExactlyOnceWith('storybook_connection_id', null)
+    expect(q.gt).toHaveBeenCalledExactlyOnceWith('expires_at', expect.any(String))
+    expect(Date.parse(q.gt.mock.calls[0][1])).toBeGreaterThanOrEqual(before)
     expect(q.delete).toHaveBeenCalledOnce()
-    database([{ data: session, error: null }, { error: {} }])
+  })
+  it('does not delete when sign-out is malformed, unmatched, disallowed or cannot be looked up', async () => {
+    const q = database([{ data: null, error: null }, { data: null, error: {} }, { data: { project_key: 'project' }, error: null }])
+    for (const headers of [{}, { authorization: 'Bearer dashboard-token', origin }, { authorization: `Bearer crrt_widget_${proof}`, origin: 'null' }]) {
+      await expect(revokeWidgetSession({ headers } as never)).rejects.toMatchObject({ status: 401 })
+    }
+    expect(q.select).not.toHaveBeenCalled()
+    const otherOrigin = `${origin}:444`
+    await expect(revokeWidgetSession({ headers: { authorization: `Bearer crrt_widget_${proof}`, origin: otherOrigin } } as never)).rejects.toMatchObject({ status: 401 })
+    expect(q.eq).toHaveBeenLastCalledWith('origin', otherOrigin)
+    await expect(revokeWidgetSession(req)).rejects.toThrow('lookup failed')
+    vi.mocked(getProject).mockResolvedValue({ allowedOrigins: ['different.test'] } as never)
+    await expect(revokeWidgetSession(req)).rejects.toMatchObject({ status: 403 })
+    expect(q.delete).not.toHaveBeenCalled()
+  })
+  it('reports a failed sign-out deletion', async () => {
+    database([{ data: { project_key: 'project' }, error: null }, { error: {} }])
     await expect(revokeWidgetSession(req)).rejects.toThrow('sign-out failed')
   })
   it('enforces stored page origin and project, including scheme and port', () => {
