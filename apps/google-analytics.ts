@@ -16,6 +16,8 @@ function cleanUrl(value: string) {
   // Document and share keys open their page without signing in, so hide whatever follows
   // a doc or d segment, however the path is written.
   const path = decodeURIComponent(url.pathname.replace(/%(?:25)+/g, '%')).replace(/([\\/](?:doc|d))[^\w-].*/is, '$1/:key')
+    // An encoded ? or # only shows up after decoding.
+    .split(/[?#]/, 1)[0]
   return url.origin + path + (query && `?${query}`)
 }
 

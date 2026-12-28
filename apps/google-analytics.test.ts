@@ -95,6 +95,27 @@ describe('Google Analytics', () => {
     expect(dr).toBe(dl)
   })
 
+  it.each(['%23', '%2523', '%252523', '%3F', '%3f', '%253F', '%253f', '%25253f', '%23%3F', '%3F%23'])(
+    'cuts the path at an encoded %s in every address it cleans', async mark => {
+      await load()
+      const tail = `${mark}code%3Dsecret/secret${mark}secret`
+      const url = `https://crrt.ai/dashboard/recording${tail}?utm_source=kept&code=secret#secret`
+      const clean = 'https://crrt.ai/dashboard/recording?utm_source=kept'
+      const fields = { dl: url, dr: url, 'ep.link_url': url, 'ep.form_destination': url, 'ep.page_path': url.slice('https://crrt.ai'.length) }
+      expect(sent(fields)).toMatchObject({ dl: clean, dr: clean, 'ep.link_url': clean, 'ep.form_destination': clean, 'ep.page_path': clean })
+      expect(sent({ dl: url.slice('https://'.length) }).dl).toBe(clean)
+      void window.fetch(COLLECT, { body: `en=click&${new URLSearchParams({ 'ep.link_url': url })}` })
+      expect(fetchSpy.mock.lastCall![1].body).toBe(`en=click&ep.link_url=${encodeURIComponent(clean)}`)
+      expect(sent({ dl: `https://crrt.ai/dashboard/doc${mark}${KEY}` }).dl).toBe('https://crrt.ai/dashboard/doc/:key')
+    })
+
+  it('drops an address whose encoded path is malformed', async () => {
+    await load()
+    for (const tail of ['%23secret%zz', '%3Fsecret%', '%2%33secret', '%25%32%33secret']) {
+      expect(sent({ dl: `https://crrt.ai/dashboard/recording${tail}` }).dl).toBe('')
+    }
+  })
+
   it('leaves every other route readable', async () => {
     await load()
     const paths = [...publicPages.map(page => page.path), '/docs/install', '/dashboard/', '/dashboard/documents', '/dashboard/document-unlock', `/dashboard/audits/${KEY}`, '/d', '/dashboard/doc']
