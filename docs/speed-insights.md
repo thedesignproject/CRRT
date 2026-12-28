@@ -5,7 +5,7 @@ The landing site and dashboard initialize `@vercel/speed-insights` through
 `crrt.ai`. Local builds, Lighthouse previews, development servers and PR preview
 domains do not load the collector. The published widget and extension do not
 import it. Page addresses are cleaned by `apps/clean-url.ts`, shared with the other
-analytics tools: no document or share keys, query strings or fragments. An
+analytics tools: no document, share or recording keys, query strings or fragments. An
 address that cannot be read is reported as the site alone.
 
 Use the free tier for the [crrt.ai project](https://vercel.com/designproject/crrt.ai/speed-insights).

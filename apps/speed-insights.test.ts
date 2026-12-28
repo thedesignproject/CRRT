@@ -54,6 +54,8 @@ it.each([
   [`/dashboard/doc/${KEY}/login?code=secret`, '/dashboard/doc/:key'],
   [`/d/${KEY}`, '/d/:key'],
   [`/dashboard/doc%252F${KEY}`, '/dashboard/doc/:key'],
+  ['/api/v1/recording-shares/secret', '/api/v1/recording-shares/:key'],
+  ['/api/v1/recording-shares%252Fsecret', '/api/v1/recording-shares/:key'],
   ['/dashboard/recording%3Fcode%3Dsecret', '/dashboard/recording'],
   ['/dashboard/recording%23secret', '/dashboard/recording'],
   ['/dashboard/recording%253Fcode%253Dsecret', '/dashboard/recording'],

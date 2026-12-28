@@ -1,12 +1,10 @@
-import { cleanUrl } from './clean-url'
+import { cleanUrl, URL_PART } from './clean-url'
 
 const MEASUREMENT_ID = 'G-JQN2RFQPL3'
 // Where gtag.js sends addresses: event hits, and for a sample of visits its own diagnostics.
 const COLLECT = /^https:\/\/(?:(?:(?:[\w-]+\.)?(?:google-analytics|analytics\.google)\.com|www\.google\.com|stats\.g\.doubleclick\.net)\/g\/(?:s\/)?collect|www\.googletagmanager\.com\/(?:a|td|gtag\/js))(?:\?|$)/
 // Campaign tags and Google's ad click details: the only query values Google may read.
 const ATTRIBUTION = /^(?:utm_(?:source|medium|campaign|term|content|id|source_platform|creative_format|marketing_tactic)|gclid|gclsrc|gbraid|wbraid|dclid|gad_source|gad_campaignid)$/
-// A campaign value with any of these could be, or contain, a URL and its token.
-const URL_PART = /[/\\?#=@]|%[\da-f]{2}/i
 // Values copied from the query, page text, file paths or form input instead of a URL field.
 const PRIVATE_FIELD = /^(?:em|ep\.(?:search_term|q_.*|link_text|form_submit_text|file_name))$/
 // Fields that always hold an address, so any scheme (tel:, data:) counts as one.

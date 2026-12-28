@@ -99,7 +99,6 @@ describe('PostHog browser initialization', () => {
       $web_vitals_LCP_event: { $current_url: value, navigationURL: value, attribution: { url: value } },
       $exception_list: [{ stacktrace: { frames: [{ filename: value, lineno: 1 }] } }],
       $heatmap_data: { [value]: [{ x: 1, y: 2 }] },
-      utm_source: value,
     })
     const paths = (value: string) => ({ $pathname: value, $session_entry_pathname: value, $prev_pageview_pathname: value, $elements: [{ attr__href: value }] })
     const initial = (value: string, pathname: string) => ({ $initial_current_url: value, $initial_referrer: value, $initial_pathname: pathname, $pathname: pathname })
@@ -144,6 +143,52 @@ describe('PostHog browser initialization', () => {
       $exception_list: [{ value: 'Expected JSON from /api/v1/documents/:key but got: nothing' }, { value: 'Cannot open "https://crrt.ai/d/:key" (/docs/install now)' }],
       $$client_ingestion_warning_message: 'rate limited, triggered on https://crrt.ai/dashboard/doc/:key session 1',
     })
+  })
+
+  const PLAYBACK = 'FAKEPLAYXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX'
+  const addresses = [
+    `/dashboard/doc/${KEY}?code=FAKECODE`, `https://crrt.ai/d/${KEY}`, `doc/${KEY}`, `\\/dashboard\\/doc\\/${KEY}`,
+    `/api/v1/recording-shares/${PLAYBACK}`, `https://crrt.ai/api/v1/recording-shares/${PLAYBACK}`,
+  ].flatMap(address => [address, encodeURIComponent(address), encodeURIComponent(encodeURIComponent(address))])
+
+  it.each(['Route=', 'Route:', 'a,', '[', '{', '(', '|', ';', '&next=', 'link%3D'])('leaves no key anywhere in an event with addresses after %s', async before => {
+    await load()
+    for (const address of addresses) {
+      const text = `${before}${address}`
+      const campaign = { utm_campaign: text, utm_content: text, $session_entry_utm_campaign: text, $initial_utm_content: text, $initial_gclid: text }
+      const event = init.mock.calls[0][1].before_send({
+        event: '$identify', properties: { ...campaign, title: text, $exception_list: [{ value: `Failed at ${text} twice`, stacktrace: { frames: [{ filename: text }] } }] }, $set: campaign, $set_once: campaign,
+      })
+      expect(JSON.stringify(event), text).not.toMatch(new RegExp(`${KEY}|FAKE`))
+      expect(event.properties.$exception_list[0].value).toMatch(/^Failed at .* twice$/)
+      expect(event.$set_once).toEqual({ utm_campaign: '', utm_content: '', $session_entry_utm_campaign: '', $initial_utm_content: '', $initial_gclid: '' })
+    }
+  })
+
+  it.each([
+    `/api/v1/recording-shares/${PLAYBACK}`, `/api/v1/recording-shares%2F${PLAYBACK}`, `/api/v1/recording-shares%252F${PLAYBACK}`,
+  ])('hides the key in %s', async path => {
+    const clean = '/api/v1/recording-shares/:key'
+    expect(await sent({ $pathname: path, $current_url: `https://crrt.ai${path}`, $exception_list: [{ value: `Failed to load ${path}` }] }))
+      .toEqual({ $pathname: clean, $current_url: `https://crrt.ai${clean}`, $exception_list: [{ value: `Failed to load ${clean}` }] })
+  })
+
+  it('keeps plain campaign tags and drops values that could hold an address', async () => {
+    const plain = { utm_source: 'launch', utm_campaign: 'spring_launch-2026', $initial_utm_term: 'Visual feedback, 50% off', $session_entry_gclid: 'Cj0KCQ-abc_123', utm_id: null }
+    expect(await sent({ ...plain, utm_content: 'code=secret', $initial_utm_content: '%23secret', ph_keyword: 'https://crrt.ai/docs' }))
+      .toEqual({ ...plain, utm_content: '', $initial_utm_content: '', ph_keyword: '' })
+  })
+
+  it('keeps ordinary messages readable', async () => {
+    const messages = [
+      'Invalid regular expression: /[a-z]?(/: Unterminated group', 'Use /? for help', 'Open / Cancel', 'foo/bar and 50% off',
+      'at fn (https://crrt.ai/assets/app.js:1:42)', 'Mozilla/5.0 (X11) AppleWebKit/537.36', 'America/New_York',
+    ]
+    expect(await sent({ messages })).toEqual({ messages })
+  })
+
+  it('drops a word that holds an address it cannot decode', async () => {
+    expect(await sent({ message: 'Failed at link=%2Fd%2Fsecret%zz twice' })).toEqual({ message: 'Failed at  twice' })
   })
 
   it('keeps off the features that send addresses without before_send', async () => {
