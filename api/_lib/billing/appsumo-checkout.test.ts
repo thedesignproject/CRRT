@@ -6,7 +6,8 @@ import type Stripe from 'stripe'
 import { getServiceSupabase } from '../supabase.js'
 import { redeemAppsumoCode } from './appsumo.js'
 import { billingConfig, stripeClient } from './config.js'
-import { billingSummary, checkout, trialAvailable } from './service.js'
+import { billingSummary, checkout as startCheckout, trialAvailable } from './service.js'
+import type { BillingCycle, CloudPlan } from './plans.js'
 import { BillingBusyError } from './store.js'
 
 // Real redemption, checkout, summary and lease code over an in-memory account
@@ -20,6 +21,8 @@ let sessions: Session[]
 let replies: Map<string, Session>
 let subscriptions: Array<Record<string, unknown>>
 let failRelease = false
+let delivered: string[]
+let failures: number
 const rpc = vi.fn()
 const seconds = () => Math.floor(Date.now() / 1000)
 const row = () => rows.get(user.userId)!
@@ -87,6 +90,7 @@ function pause(stub: ReturnType<typeof vi.fn>, next: (...args: never[]) => unkno
 }
 async function redeemInDatabase(_name: string, { p_user, p_code }: { p_user: string; p_code: string }) {
   if (p_code === 'LIMITED') return { data: 'rate_limited', error: null }
+  if (codes.get(p_code) !== null) failures++
   if (!codes.has(p_code)) return { data: 'invalid_code', error: null }
   if (codes.get(p_code)) return { data: 'already_redeemed', error: null }
   codes.set(p_code, p_user)
@@ -96,11 +100,10 @@ async function redeemInDatabase(_name: string, { p_user, p_code }: { p_user: str
 
 beforeEach(() => {
   vi.useFakeTimers({ toFake: ['Date'] })
-  vi.spyOn(console, 'error').mockImplementation(() => {})
   vi.stubEnv('CRRT_DEPLOYMENT_MODE', 'cloud')
   vi.stubEnv('STRIPE_PRO_PRICE_ID', 'price_pro'); vi.stubEnv('STRIPE_STUDIO_PRICE_ID', 'price_studio')
   vi.stubEnv('STRIPE_PRO_YEARLY_PRICE_ID', 'price_pro_year'); vi.stubEnv('STRIPE_STUDIO_YEARLY_PRICE_ID', 'price_studio_year')
-  rows = new Map(); codes = new Map([['VALID', null], ['USED', 'someone-else']]); sessions = []; replies = new Map(); subscriptions = []; failRelease = false
+  rows = new Map(); codes = new Map([['VALID', null], ['USED', 'someone-else']]); sessions = []; replies = new Map(); subscriptions = []; failRelease = false; delivered = []; failures = 0
   for (const stub of [rpc, api.create, api.retrieve, api.expire, cancel, refund]) stub.mockReset()
   rpc.mockImplementation(redeemInDatabase)
   api.create.mockImplementation(createSession)
@@ -124,159 +127,171 @@ beforeEach(() => {
 })
 afterEach(() => { vi.useRealTimers(); vi.unstubAllEnvs(); vi.restoreAllMocks() })
 
-it.each(['monthly', 'yearly'] as const)('closes an open %s Pro Checkout once the code is redeemed', async cycle => {
-  await checkout(user, 'pro', cycle)
+// Every URL a person was given, so a redemption can be checked against all of them.
+async function checkout(plan: CloudPlan, cycle: BillingCycle = 'monthly') {
+  const result = await startCheckout(user, plan, cycle)
+  delivered.push(result.url)
+  return result
+}
+const payable = () => open().filter(session => delivered.includes(session.url) && !session.line_items?.data[0].price.id.includes('studio'))
+async function redeem() {
   await expect(redeemAppsumoCode(user.userId, 'VALID')).resolves.toEqual({ redeemed: true })
+  expect(payable()).toEqual([])
+  expect(row().included_pro).toBe('appsumo')
+}
+const notClosed = { status: 503, message: 'Your open Checkout could not be closed, so your code was not used. Please try again.' }
+async function refusedUnused() {
+  await expect(redeemAppsumoCode(user.userId, 'VALID')).rejects.toMatchObject(notClosed)
+  expect(rpc).not.toHaveBeenCalled(); expect(codes.get('VALID')).toBeNull(); expect(failures).toBe(0)
+  expect(row()).toMatchObject({ included_pro: null, checkout_session_id: 'cs_1', lock_token: null })
+}
+
+it.each(['monthly', 'yearly'] as const)('closes an open %s Pro Checkout before claiming the code', async cycle => {
+  await checkout('pro', cycle)
+  rpc.mockImplementationOnce(async (...args: Parameters<typeof redeemInDatabase>) => { expect(open()).toHaveLength(0); return redeemInDatabase(...args) })
+  await redeem()
   expect(() => pay('cs_1')).toThrow('no longer active')
-  expect(row()).toMatchObject({ included_pro: 'appsumo', checkout_session_id: null, checkout_payload: null, lock_token: null })
-  expect(await checkout(user, 'studio', cycle)).toEqual({ url: 'https://checkout.stripe.com/cs_2' })
+  expect(row()).toMatchObject({ checkout_session_id: null, checkout_payload: null, lock_token: null })
+  expect(await checkout('studio', cycle)).toEqual({ url: 'https://checkout.stripe.com/cs_2' })
 })
-it.each(['monthly', 'yearly'] as const)('keeps an open %s Studio Checkout usable', async cycle => {
-  const { url } = await checkout(user, 'studio', cycle)
-  await redeemAppsumoCode(user.userId, 'VALID'); await billingSummary(user.userId)
-  expect(await checkout(user, 'studio', cycle)).toEqual({ url })
+it.each(['monthly', 'yearly'] as const)('keeps an open %s Studio Checkout usable, even while Stripe is down', async cycle => {
+  const { url } = await checkout('studio', cycle)
+  for (const stub of [api.retrieve, api.expire]) stub.mockRejectedValueOnce(new Error('offline'))
+  await redeem()
+  api.retrieve.mockReset().mockImplementation(async () => ({ ...sessions[0] }))
+  expect(await checkout('studio', cycle)).toEqual({ url })
   expect(() => pay('cs_1')).not.toThrow()
 })
-it.each([['price_pro', 0], ['price_studio', 1]])('reads the plan of a saved %s session that has no stored request', async (price, left) => {
-  await checkout(user, price === 'price_pro' ? 'pro' : 'studio'); row().checkout_payload = null
-  await redeemAppsumoCode(user.userId, 'VALID')
-  expect(open()).toHaveLength(left)
+
+it.each(['nope', 'USED', 'LIMITED'])('closes the open Pro Checkout for a refused code too, with today\'s answer: %s', async code => {
+  await checkout('pro')
+  const answer = await redeemAppsumoCode(user.userId, code).catch(error => error)
+  expect(answer).toMatchObject({
+    nope: { status: 400, message: 'That AppSumo code is not valid. Check it and try again.' },
+    USED: { status: 409, message: 'That AppSumo code has already been redeemed.' },
+    LIMITED: { status: 429, message: 'Too many attempts. Try again in an hour.' },
+  }[code]!)
+  expect(failures).toBe(code === 'LIMITED' ? 0 : 1); expect(open()).toHaveLength(0)
+  // The person can simply start a new one.
+  expect(await checkout('pro')).toEqual({ url: 'https://checkout.stripe.com/cs_2' })
 })
-it('closes a session whose plan Stripe does not list', async () => {
-  await checkout(user, 'pro'); sessions[0].line_items = null
-  Object.assign(row(), { checkout_payload: { expires_at: seconds() + 2000 } })
-  await redeemAppsumoCode(user.userId, 'VALID')
-  expect(open()).toHaveLength(0)
-})
-it('clears a saved Pro session that has already expired', async () => {
-  await checkout(user, 'pro'); sessions[0].status = 'expired'
-  await redeemAppsumoCode(user.userId, 'VALID')
-  expect(row().checkout_session_id).toBeNull()
-  expect(api.expire).not.toHaveBeenCalled()
+it('leaves Studio alone when the code is refused', async () => {
+  await checkout('studio')
+  await expect(redeemAppsumoCode(user.userId, 'nope')).rejects.toMatchObject({ code: 'invalid_code' })
+  expect(() => pay('cs_1')).not.toThrow()
 })
 
-it('closes a session created at Stripe whose id was never saved', async () => {
-  api.create.mockImplementationOnce(async (...args: Parameters<typeof createSession>) => { await createSession(...args); throw new Error('connection lost') })
-  await expect(checkout(user, 'pro')).rejects.toThrow('connection lost')
-  expect(row()).toMatchObject({ checkout_session_id: null, checkout_payload: expect.anything() }); expect(open()).toHaveLength(1)
-  await redeemAppsumoCode(user.userId, 'VALID')
-  expect(open()).toHaveLength(0); expect(sessions).toHaveLength(1)
-})
-it('leaves nothing payable when a paused checkout reaches Stripe after the redemption', async () => {
-  const worker = pause(api.create, createSession)
-  const late = checkout(user, 'pro').catch((error: Error) => error)
-  await worker.started
-  vi.setSystemTime(Date.now() + 121_000) // its lease has run out
-  await redeemAppsumoCode(user.userId, 'VALID')
-  worker.release()
-  expect(await late).toMatchObject({ message: 'Billing update failed' })
-  expect(sessions).toHaveLength(1); expect(open()).toHaveLength(0)
-})
-it('asks to try again without using the code while a checkout is being created', async () => {
-  const worker = pause(api.create, createSession)
-  const first = checkout(user, 'pro')
-  await worker.started
-  await expect(redeemAppsumoCode(user.userId, 'VALID')).rejects.toBeInstanceOf(BillingBusyError)
-  expect(rpc).not.toHaveBeenCalled(); expect(codes.get('VALID')).toBeNull()
-  worker.release(); await first
-  await redeemAppsumoCode(user.userId, 'VALID')
-  expect(open()).toHaveLength(0)
-})
-it('keeps a checkout out while a redemption is running, and refuses Pro after it', async () => {
-  const claim = pause(rpc, redeemInDatabase)
-  const redemption = redeemAppsumoCode(user.userId, 'VALID')
-  await claim.started
-  await expect(checkout(user, 'pro')).rejects.toBeInstanceOf(BillingBusyError)
-  claim.release(); await redemption
-  await expect(checkout(user, 'pro')).rejects.toThrow('already included')
-  expect(sessions).toHaveLength(0)
-})
-
-it.each(['retrieve', 'expire'] as const)('succeeds when Stripe fails to %s, and the next billing summary finishes', async call => {
-  await checkout(user, 'pro')
+it.each(['retrieve', 'expire'] as const)('leaves the code unused when Stripe fails to %s, and a retry works', async call => {
+  await checkout('pro')
   api[call].mockRejectedValueOnce(new Error('Request aborted due to timeout'))
-  await expect(redeemAppsumoCode(user.userId, 'VALID')).resolves.toEqual({ redeemed: true })
-  expect(open()).toHaveLength(1); expect(row().checkout_session_id).toBe('cs_1')
-  // Short single tries keep the answer inside the API time limit.
-  expect(api[call].mock.lastCall!.slice(-1)[0]).toEqual({ timeout: 5_000, maxNetworkRetries: 0 })
-  expect(await billingSummary(user.userId)).toMatchObject({ status: 'free' })
-  expect(open()).toHaveLength(0)
+  await refusedUnused()
+  expect(api[call].mock.calls[0].slice(-1)[0]).toEqual({ timeout: 5_000, maxNetworkRetries: 0 })
+  await redeem()
 })
-it('retries when Stripe does not confirm the expiry', async () => {
-  await checkout(user, 'pro')
+it('leaves the code unused when neither the expiry nor the second read answers', async () => {
+  await checkout('pro')
+  api.expire.mockRejectedValueOnce(new Error('offline'))
+  api.retrieve.mockImplementationOnce(async () => ({ ...sessions[0] })).mockRejectedValueOnce(new Error('offline'))
+  await refusedUnused(); await redeem()
+})
+it('leaves the code unused when Stripe does not confirm the expiry', async () => {
+  await checkout('pro')
   api.expire.mockResolvedValueOnce({ status: 'open' })
-  await redeemAppsumoCode(user.userId, 'VALID')
-  expect(row().checkout_session_id).toBe('cs_1')
-  await billingSummary(user.userId)
-  expect(open()).toHaveLength(0)
+  await refusedUnused(); await redeem()
 })
-it('closes a session a paused checkout creates when Stripe was unreachable during the redemption', async () => {
-  const worker = pause(api.create, createSession)
-  const late = checkout(user, 'pro').catch((error: Error) => error)
-  await worker.started
-  vi.setSystemTime(Date.now() + 121_000)
-  api.create.mockRejectedValueOnce(new Error('offline'))
-  await expect(redeemAppsumoCode(user.userId, 'VALID')).resolves.toEqual({ redeemed: true })
-  worker.release(); await late
-  expect(open()).toHaveLength(1)
-  await billingSummary(user.userId)
-  expect(sessions).toHaveLength(1); expect(open()).toHaveLength(0)
-})
-it('keeps an unknown attempt until its fixed expiry without breaking the summary', async () => {
-  api.create.mockRejectedValueOnce(new Error('offline'))
-  await expect(checkout(user, 'pro')).rejects.toThrow('offline')
-  vi.setSystemTime(Date.now() + 10 * 60_000) // too late for Stripe to accept the request
-  await redeemAppsumoCode(user.userId, 'VALID')
-  expect(await billingSummary(user.userId)).toMatchObject({ status: 'free' })
-  expect(row()).toMatchObject({ checkout_attempt: 'attempt', checkout_payload: expect.anything() })
-  vi.setSystemTime(Date.now() + 25 * 60_000)
-  api.create.mockClear(); await billingSummary(user.userId)
-  expect(api.create).not.toHaveBeenCalled(); expect(sessions).toHaveLength(0)
-})
-it('opens Studio directly when an unfinished Pro attempt is still stored', async () => {
-  api.create.mockRejectedValueOnce(new Error('offline'))
-  await expect(checkout(user, 'pro')).rejects.toThrow('offline')
-  Object.assign(row(), { included_pro: 'appsumo' })
-  const { url } = await checkout(user, 'studio')
-  expect(open()).toMatchObject([{ url, line_items: { data: [{ price: { id: 'price_studio' } }] } }])
-})
-it('reports success when only releasing the lease fails after the claim', async () => {
-  failRelease = true
-  await expect(redeemAppsumoCode(user.userId, 'VALID')).resolves.toEqual({ redeemed: true })
+it('goes on when only the answer to the expiry was lost', async () => {
+  await checkout('pro')
+  api.expire.mockImplementationOnce(async () => { sessions[0].status = 'expired'; throw new Error('connection lost') })
+  await redeem()
+  expect(row().checkout_session_id).toBeNull()
 })
 
 it('leaves a payment that went through first alone and shows it next to included Pro', async () => {
-  await checkout(user, 'pro'); pay('cs_1')
-  await redeemAppsumoCode(user.userId, 'VALID')
+  await checkout('pro'); pay('cs_1')
+  await redeem()
   expect(await billingSummary(user.userId)).toMatchObject({ status: 'active', canManage: true, cancelAtPeriodEnd: false })
   expect(row()).toMatchObject({ included_pro: 'appsumo', plan: 'pro', subscription_id: 'sub_paid', checkout_session_id: 'cs_1' })
   for (const stub of [api.expire, cancel, refund]) expect(stub).not.toHaveBeenCalled()
 })
-it('lets a payment win the expiry race', async () => {
-  await checkout(user, 'pro')
-  const expire = pause(api.expire, async () => { throw new Error('Only open sessions can be expired') })
-  const redemption = redeemAppsumoCode(user.userId, 'VALID')
-  await expire.started; pay('cs_1'); expire.release()
-  await expect(redemption).resolves.toEqual({ redeemed: true })
+it('claims the code and keeps the subscription when payment lands during the closing', async () => {
+  await checkout('pro')
+  api.expire.mockImplementationOnce(async () => { pay('cs_1'); throw new Error('Only open sessions can be expired') })
+  await redeem()
   expect(await billingSummary(user.userId)).toMatchObject({ status: 'active' })
-  expect(row()).toMatchObject({ included_pro: 'appsumo', subscription_id: 'sub_paid' })
-  expect(cancel).not.toHaveBeenCalled(); expect(refund).not.toHaveBeenCalled()
+  expect(row()).toMatchObject({ subscription_id: 'sub_paid', checkout_session_id: 'cs_1' })
+  expect(api.expire).toHaveBeenCalledOnce(); expect(cancel).not.toHaveBeenCalled(); expect(refund).not.toHaveBeenCalled()
 })
 
-it.each([
-  ['nope', 400, 'That AppSumo code is not valid. Check it and try again.'],
-  ['USED', 409, 'That AppSumo code has already been redeemed.'],
-  ['LIMITED', 429, 'Too many attempts. Try again in an hour.'],
-])('leaves checkout alone when the code is refused: %s', async (code, status, message) => {
-  await checkout(user, 'pro')
-  const before = { ...row() }
-  api.retrieve.mockClear(); api.create.mockClear()
-  await expect(redeemAppsumoCode(user.userId, code)).rejects.toMatchObject({ status, message })
-  expect(row()).toEqual(before); expect(rpc).toHaveBeenCalledTimes(1)
-  for (const stub of [api.create, api.retrieve, api.expire]) expect(stub).not.toHaveBeenCalled()
-  expect(() => pay('cs_1')).not.toThrow()
+it('asks to try again without using the code while a checkout is being created', async () => {
+  const worker = pause(api.create, createSession)
+  const first = checkout('pro')
+  await worker.started
+  await expect(redeemAppsumoCode(user.userId, 'VALID')).rejects.toBeInstanceOf(BillingBusyError)
+  expect(rpc).not.toHaveBeenCalled(); expect(codes.get('VALID')).toBeNull()
+  worker.release(); await first
+  await redeem()
 })
-it('treats the empty row a refused code leaves like having no billing account', async () => {
+it('keeps a checkout out while a redemption is running, and refuses Pro after it', async () => {
+  const claim = pause(rpc, redeemInDatabase)
+  const redemption = redeem()
+  await claim.started
+  await expect(checkout('pro')).rejects.toBeInstanceOf(BillingBusyError)
+  claim.release(); await redemption
+  await expect(checkout('pro')).rejects.toThrow('already included')
+  expect(sessions).toHaveLength(0)
+})
+it('never gives out the URL of a checkout that was paused during the redemption', async () => {
+  const worker = pause(api.create, createSession)
+  const late = checkout('pro').catch((error: Error) => error)
+  await worker.started
+  vi.setSystemTime(Date.now() + 121_000) // its lease has run out
+  await redeem()
+  expect(api.retrieve).not.toHaveBeenCalled(); expect(api.expire).not.toHaveBeenCalled()
+  worker.release()
+  expect(await late).toMatchObject({ message: 'Billing update failed' })
+  // Nor does a later request: Pro is refused, and Studio recovers it without returning it.
+  await expect(checkout('pro')).rejects.toThrow('already included')
+  await expect(checkout('studio')).rejects.toThrow('Checkout recovered')
+  await checkout('studio')
+  expect(delivered).toEqual(['https://checkout.stripe.com/cs_2'])
+  expect(open()).toMatchObject([{ id: 'cs_2', line_items: { data: [{ price: { id: 'price_studio' } }] } }])
+})
+
+it('does not need Stripe once the fixed expiry has passed', async () => {
+  await checkout('pro')
+  sessions[0].status = 'expired'; vi.setSystemTime(Date.now() + 35 * 60_000)
+  api.retrieve.mockRejectedValue(new Error('offline'))
+  await redeem()
+})
+it('goes on when Stripe no longer knows the session', async () => {
+  await checkout('pro'); sessions = []
+  api.retrieve.mockRejectedValueOnce(Object.assign(new Error('No such checkout session'), { code: 'resource_missing' }))
+  await redeem()
+  expect(api.expire).not.toHaveBeenCalled()
+})
+it.each([['pro', 0], ['studio', 1]] as const)('asks Stripe about a saved %s session that has no stored request', async (plan, left) => {
+  await checkout(plan); row().checkout_payload = null
+  api.retrieve.mockRejectedValueOnce(new Error('offline'))
+  await refusedUnused(); await redeem()
+  expect(open()).toHaveLength(left)
+})
+it('leaves an old expired session without a stored request alone', async () => {
+  await checkout('pro'); sessions[0].status = 'expired'; row().checkout_payload = null
+  await redeem()
+  expect(api.expire).not.toHaveBeenCalled()
+})
+it('closes a session whose plan neither side lists', async () => {
+  await checkout('pro'); sessions[0].line_items = null
+  row().checkout_payload = { expires_at: seconds() + 2000 }
+  await redeem()
+  expect(open()).toHaveLength(0)
+})
+
+it('reports success when only releasing the lease fails after the claim', async () => {
+  failRelease = true
+  await redeem()
+})
+it('keeps trial and billing answers the same after a refused code leaves an empty row', async () => {
   const before = await billingSummary(user.userId)
   await expect(redeemAppsumoCode(user.userId, 'nope')).rejects.toMatchObject({ code: 'invalid_code' })
   expect(row()).toEqual(emptyRow(user.userId))
@@ -284,11 +299,6 @@ it('treats the empty row a refused code leaves like having no billing account', 
   expect(await trialAvailable(user.userId)).toBe(true)
 })
 it('redeems for someone with no billing account without calling Stripe', async () => {
-  await expect(redeemAppsumoCode(user.userId, 'VALID')).resolves.toEqual({ redeemed: true })
-  expect(row()).toMatchObject({ included_pro: 'appsumo', lock_token: null }); expect(stripeClient).not.toHaveBeenCalled()
-})
-it('closes an open Pro Checkout for an account given early access', async () => {
-  await checkout(user, 'pro'); row().included_pro = 'early_access'
-  await billingSummary(user.userId)
-  expect(open()).toHaveLength(0)
+  await redeem()
+  expect(row().lock_token).toBeNull(); expect(stripeClient).not.toHaveBeenCalled()
 })

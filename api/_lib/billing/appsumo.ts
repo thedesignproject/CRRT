@@ -24,14 +24,18 @@ export function normalizeAppsumoCode(value: unknown) {
 }
 
 // The database claims the code and grants the plan in one transaction, and
-// counts failed attempts per user for the rate limit. The account lease keeps
-// checkout out meanwhile; a busy lease fails before the code is looked at.
+// counts failed attempts per user for the rate limit. An open Pro Checkout is
+// closed first, whatever the code is: closing only for valid codes would reveal
+// them without using up an attempt. The account lease keeps checkout out meanwhile.
 export async function redeemAppsumoCode(userId: string, input: unknown) {
   const code = normalizeAppsumoCode(input)
   if (!code) throw new AppsumoRedemptionError(400, 'invalid_code', ERRORS.invalid_code[1])
   let redeemed = false
   try {
     await withAccount(userId, async (account, save) => {
+      await closeProCheckout(account, save).catch(() => {
+        throw new AppsumoRedemptionError(503, 'unavailable', 'Your open Checkout could not be closed, so your code was not used. Please try again.')
+      })
       // A thrown RPC error reaches the handler, which answers 503.
       const { data, error } = await getServiceSupabase().rpc('redeem_appsumo_code', { p_user: userId, p_code: code })
       if (error || data !== 'redeemed') {
@@ -40,7 +44,6 @@ export async function redeemAppsumoCode(userId: string, input: unknown) {
         throw new AppsumoRedemptionError(ERRORS[outcome][0], outcome, ERRORS[outcome][1])
       }
       redeemed = true
-      await closeProCheckout(account, save)
     })
   } catch (error) {
     // Once the code is claimed, a failed lease release is not a failed redemption.

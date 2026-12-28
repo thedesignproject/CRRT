@@ -58,35 +58,27 @@ async function synchronize(stripe: Stripe, account: BillingAccount, save: Save) 
   return current ?? null
 }
 
-// Call under the account lease, for an account that has included Pro. Never
-// throws: whatever is left open is retried by the next billing summary, and
-// Checkout itself ends at the payload's fixed expiry.
+// Closes the account's open Pro Checkout under its lease. Throws unless Stripe
+// shows that it can no longer be paid, or that it was already paid.
 export async function closeProCheckout(account: BillingAccount, save: Save) {
+  const id = account.checkout_session_id
   const payload = account.checkout_payload
-  const savedId = account.checkout_session_id
-  if (!payload && !savedId) return
-  // Three calls at most, so an outage cannot outlast the 60-second API limit.
+  // Checkout saves the id before returning a URL, so without one nobody has the page.
+  if (!id) return
+  // Past its fixed expiry a session cannot be paid. Studio stays usable.
+  if (payload && (payload.expires_at! <= Math.floor(Date.now()/1000) || planForPrice(payload.line_items?.[0]?.price ?? null) === 'studio')) return
+  const sessions = stripeClient().checkout.sessions
   const limits = { timeout: 5_000, maxNetworkRetries: 0 }
-  try {
-    // Studio stays usable, and nothing can be paid past the fixed expiry.
-    if (payload && (payload.expires_at! <= Math.floor(Date.now()/1000) || planForPrice(payload.line_items?.[0]?.price ?? null) === 'studio')) return
-    const sessions = stripeClient().checkout.sessions
-    // An admitted attempt without a saved id may exist, or may still be created
-    // by a paused worker. Replaying its key makes both resolve to this session.
-    const id = savedId ?? (await sessions.create(payload!, { ...limits, idempotencyKey: `crrt-checkout-${account.checkout_attempt}` })).id
-    if (!savedId) await save({ checkout_session_id: id })
-    // A replayed create returns its original response, so read the current state.
-    const session = await sessions.retrieve(id, { expand: ['line_items'] }, limits)
-    if (session.status === 'open') {
-      if (planForPrice(session.line_items?.data[0]?.price?.id ?? null) === 'studio') return
-      // Stripe atomically refuses expiry if payment won the race.
-      const expired = await sessions.expire(id, {}, limits)
-      if (expired.status !== 'expired') throw new Error('Checkout is updating')
-    } else if (session.status !== 'expired') return
-    await save({ checkout_attempt: randomUUID(), checkout_session_id: null, checkout_payload: null })
-  } catch (error) {
-    console.error('Closing Pro Checkout deferred to the next billing summary', (error as Error).message)
-  }
+  const session = await sessions.retrieve(id, { expand: ['line_items'] }, limits).catch(error => {
+    if (error.code === 'resource_missing') return null
+    throw error
+  })
+  if (!session || session.status === 'complete' || session.status === 'expired' || planForPrice(session.line_items?.data[0]?.price?.id ?? null) === 'studio') return
+  // Stripe refuses to expire a session that was just paid, so read it again.
+  const closed = await sessions.expire(id, {}, limits).catch(() => sessions.retrieve(id, {}, limits))
+  if (closed.status === 'complete') return
+  if (closed.status !== 'expired') throw new Error('Checkout is still open')
+  await save({ checkout_attempt: randomUUID(), checkout_session_id: null, checkout_payload: null })
 }
 
 export async function billingSummary(userId: string) {
@@ -100,10 +92,7 @@ export async function billingSummary(userId: string) {
   const account = await getAccount(userId)
   // Refresh from Stripe on return, including when a webhook is delayed. The
   // redirect query string itself never determines payment or access state.
-  if (account?.customer_id) await withAccount(userId, async (locked, save) => {
-    await synchronize(stripeClient(), locked, save)
-    if (isCloud() && locked.included_pro) await closeProCheckout(locked, save)
-  })
+  if (account?.customer_id) await withAccount(userId, (locked, save) => synchronize(stripeClient(), locked, save))
   const latest = account?.customer_id ? await getAccount(userId) : account
   const pendingPrice = latest?.checkout_payload?.line_items?.[0]?.price
   const existing = latest?.subscription_status && !terminal.has(latest.subscription_status)
@@ -152,8 +141,6 @@ export async function checkout(user: AuthenticatedUser, plan: CloudPlan = 'pro',
     if (subscription && !terminal.has(subscription.status)) {
       return { url: (await portalSession(stripe, account, customerId, config.returnUrl)).url }
     }
-    // A Studio upgrade must not replay an earlier Pro attempt.
-    if (cloud && account.included_pro) await closeProCheckout(account, save)
     // Inspect the saved session directly. An open session can complete on Stripe
     // at any time, so never infer expiry from its absence in an open-session list.
     // Include completed sessions when recovering a create whose DB save failed.
