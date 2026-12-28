@@ -48,7 +48,8 @@ jobs:
         if: github.event_name == 'push'
         run: |
           python3 scripts/chrome-store.py validate-tag
-          git merge-base --is-ancestor "$GITHUB_SHA" origin/trunk
+          # The full name, so that only the branch can match.
+          git merge-base --is-ancestor "$GITHUB_SHA" refs/remotes/origin/trunk
       - uses: oven-sh/setup-bun@v2
         with:
           bun-version: latest
@@ -77,8 +78,9 @@ jobs:
     if: >-
       always() && !cancelled() &&
       ((github.event_name == 'workflow_dispatch' && inputs.check_store_access &&
-        (github.ref == 'refs/heads/trunk' || github.ref == 'refs/heads/feat/chrome-store-publishing')) ||
+        github.ref == 'refs/heads/trunk') ||
        (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/extension-v') && needs.package.result == 'success'))
+    environment: chrome-web-store
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
@@ -99,7 +101,7 @@ jobs:
           : "${CWS_PUBLISHER_ID:?Set CWS_PUBLISHER_ID in Actions variables}"
           : "${CWS_EXTENSION_ID:?Set CWS_EXTENSION_ID in Actions variables}"
           : "${CWS_SERVICE_ACCOUNT:?Set CWS_SERVICE_ACCOUNT in Actions variables}"
-          : "${CWS_SERVICE_ACCOUNT_KEY:?Set CWS_SERVICE_ACCOUNT_KEY in Actions secrets}"
+          : "${CWS_SERVICE_ACCOUNT_KEY:?Set CWS_SERVICE_ACCOUNT_KEY in the chrome-web-store environment}"
       - uses: actions/download-artifact@v8
         if: github.event_name == 'push'
         with:

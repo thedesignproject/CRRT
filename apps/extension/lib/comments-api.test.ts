@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 const sendMessage = vi.hoisted(() => vi.fn())
 vi.mock('wxt/browser', () => ({ browser: { runtime: { sendMessage } } }))
 
-import { importLocalProject, createPageComment, deletePageComment, getExternalWorkDraft, listExtensionProjects, listPageComments, listProjectComments, sendExternalWork, updatePageComment } from './comments-api'
+import { importLocalProject, createPageComment, deletePageComment, extensionOwner, getExternalWorkDraft, listExtensionProjects, listPageComments, listProjectComments, sendExternalWork, updatePageComment } from './comments-api'
 
 const comment = { id: 'a/b', projectId: null, pageUrl: 'https://example.com', pageHostname: 'example.com', x: 1, y: 2, selector: '#x', body: 'Hi', screenshotUrl: null, authorName: 'u@example.com', createdAt: 'now', updatedAt: 'now' }
 
@@ -94,9 +94,33 @@ it.each([{accessToken:'other',email:'other@example.com'},null])('never sends imp
  await expect(importLocalProject('chosen','Local',[],'token')).rejects.toThrow('Sign-in changed; import stopped')
  expect(fetch).not.toHaveBeenCalled()
 })
+it('sends nothing for the widget once another account is signed in', async () => {
+  const fetch = vi.spyOn(globalThis, 'fetch').mockImplementation(async () => Response.json({}))
+  const draft = { title: 'T', body: 'B' }
+  const requests = (userId: string) => [
+    () => listExtensionProjects(userId), () => listPageComments(comment.pageUrl, 1, 'p', userId), () => listProjectComments('p', 1, userId),
+    () => createPageComment({ projectId: 'p', pageUrl: comment.pageUrl, selector: '#x', x: 1, y: 2, body: 'Hi', screenshot: null }, userId),
+    () => updatePageComment('c', 'Hi', userId), () => deletePageComment('c', userId),
+    () => getExternalWorkDraft('c', 'github', userId), () => sendExternalWork('c', 'github', draft, userId),
+  ]
+  sendMessage.mockResolvedValue({ ok: true, data: { accessToken: 'token', email: 'u@example.com', userId: 'bea' } })
+  for (const send of requests('ada')) await expect(send()).rejects.toThrow('account changed')
+  expect(fetch).not.toHaveBeenCalled()
+  for (const send of requests('bea')) await send()
+  expect(fetch).toHaveBeenCalledTimes(8)
+})
 it('pins import authorization to the initiating session and forwards cancellation',async()=>{
  const controller=new AbortController()
  const fetch=vi.spyOn(globalThis,'fetch').mockResolvedValue(new Response(JSON.stringify({projectId:'chosen',imported:1}),{status:200}))
  await importLocalProject('chosen','Local',[],'token',controller.signal)
  expect(fetch).toHaveBeenCalledWith(expect.any(String),expect.objectContaining({headers:expect.objectContaining({Authorization:'Bearer token'}),signal:controller.signal}))
+})
+
+it('asks who is signed in and reports when that is unavailable', async () => {
+  sendMessage.mockResolvedValueOnce({ ok: true, data: 'owner' })
+  await expect(extensionOwner()).resolves.toBe('owner')
+  expect(sendMessage).toHaveBeenCalledWith({ type: 'auth:owner' })
+  sendMessage.mockResolvedValueOnce({ ok: false, error: 'in progress' }).mockResolvedValueOnce(undefined)
+  await expect(extensionOwner()).rejects.toThrow('in progress')
+  await expect(extensionOwner()).rejects.toThrow('unavailable')
 })

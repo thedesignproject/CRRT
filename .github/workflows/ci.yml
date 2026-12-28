@@ -44,6 +44,9 @@ jobs:
             "react-dom@$REACT_MAJOR" \
             "@types/react@$REACT_MAJOR" \
             "@types/react-dom@$REACT_MAJOR"
+      - name: Verify workflow secret boundaries
+        if: matrix.react == '19'
+        run: bun test ./scripts/workflow-secret-boundaries.bun-test.mjs
       - run: bun run typecheck
       - run: bun run test:coverage
       - name: Enforce 100% diff coverage

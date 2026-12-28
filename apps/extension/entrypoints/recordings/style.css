@@ -29,6 +29,13 @@ header kbd { margin-left: 7px; padding: 3px 5px; border: 1px solid rgba(255,255,
 .filters button { min-height: 30px; padding: 0 12px; border: 1px solid rgba(255,255,255,.1); border-radius: 999px; background: transparent; color: #73737a; font-size: 10px; font-weight: 650 }
 .filters button.active { border-color: #fff; background: #fff; color: #0b0b0c }
 .library h2 { margin: 28px 0 13px; font-size: 13px; letter-spacing: -.01em }
+.unlinked { margin-top: var(--crrt-space-7); color: var(--crrt-ink-faint); font-size: var(--crrt-text-caption) }
+.unlinked p { margin: 0 }
+.unlinked ul { max-width: 480px; margin: 0; padding: 0; list-style: none }
+.unlinked li { display: flex; align-items: center; justify-content: space-between; gap: var(--crrt-space-4); padding: var(--crrt-space-3) 0; border-bottom: 1px solid var(--crrt-rule-dark) }
+.unlinked button { display: inline-flex; align-items: center; gap: var(--crrt-space-2); min-height: 32px; padding: var(--crrt-space-2); border: 0; border-radius: var(--crrt-radius-md); background: transparent; color: var(--crrt-white) }
+.unlinked button:hover { background: var(--crrt-bg-deep-soft) }
+.unlinked button:focus-visible { outline: 2px solid var(--crrt-carrot); outline-offset: 2px }
 .section-heading { display: flex; align-items: center; justify-content: space-between }
 .section-heading span { color: #58585e; font: 9px var(--crrt-font-mono) }
 .grid { display: grid; grid-template-columns: repeat(3, minmax(210px, 1fr)); gap: 15px }

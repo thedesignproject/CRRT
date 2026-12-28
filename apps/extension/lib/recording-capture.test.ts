@@ -1,6 +1,6 @@
 import { afterEach, expect, it, vi } from 'vitest'
-import { startRecordingCapture } from './recording-capture'
-afterEach(() => vi.useRealTimers())
+import { isCapturingRecording, startRecordingCapture } from './recording-capture'
+afterEach(() => { vi.useRealTimers(); Reflect.deleteProperty(navigator, 'locks') })
 
 it('pauses the actual encoder at five minutes and asks the owner to save', async () => {
   vi.useFakeTimers()
@@ -333,4 +333,24 @@ it('does not resume encoders when a late pause discovers the expired capture lim
   expect(resumed).not.toHaveBeenCalled()
   await capture.stop()
   now.mockRestore(); resumed.mockRestore()
+})
+
+it('tells other extension pages that a capture is running until it stops', async () => {
+  expect(await isCapturingRecording()).toBe(false)
+  const held: { name: string }[] = [{ name: 'other' }]
+  Object.defineProperty(navigator, 'locks', { configurable: true, value: {
+    query: async () => ({ held }),
+    request: async (name: string, _options: unknown, hold: () => Promise<void>) => { held.push({ name }); await hold(); held.pop() },
+  } })
+  expect(await isCapturingRecording()).toBe(false)
+  class Audio { createMediaStreamDestination() { return { stream: stream() } } close = vi.fn() }
+  const capture = await startRecordingCapture({ source: 'window', cameraEnabled: false, microphoneEnabled: false }, {
+    mediaDevices: { getDisplayMedia: vi.fn().mockResolvedValue(stream(0, 1)) } as unknown as MediaDevices,
+    MediaRecorder: FakeRecorder as unknown as typeof MediaRecorder,
+    AudioContext: Audio as unknown as typeof AudioContext,
+    MediaStream: FakeMediaStream as unknown as typeof MediaStream,
+  })
+  expect(await isCapturingRecording()).toBe(true)
+  await capture.stop()
+  expect(await isCapturingRecording()).toBe(false)
 })

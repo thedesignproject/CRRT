@@ -5,7 +5,7 @@ import { transcribeRecording } from './recording-transcription-api'
 import { withRecordingTranscript } from './recording-transcription'
 import type { LocalRecording } from './recording'
 
-const recording = (audioBlob?: Blob): LocalRecording => ({
+const recording = (audioBlob?: Blob): LocalRecording => ({ ownerId: 'owner',
   id: 'r', title: 'Review', source: 'tab', status: 'processing', durationMs: 1_000,
   createdAt: 'now', authorName: 'Tomás', marks: [], transcript: [], transcriptionStatus: 'processing', audioBlob,
 })

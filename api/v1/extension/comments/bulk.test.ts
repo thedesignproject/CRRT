@@ -56,7 +56,8 @@ describe('extension comments bulk endpoint', () => {
     vi.mocked(requireProjectCapability).mockResolvedValueOnce({ role: 'guest' })
     response = res()
     await call({ method: 'POST', headers: {}, body: { operation: 'assign', selection, projectId: 'project', visibility: 'internal' } }, response)
-    expect(bulkAssignExtensionCommentsToProject).toHaveBeenLastCalledWith('u', selection, 'project', 'shared')
+    expect(response.statusCode).toBe(403)
+    expect(bulkAssignExtensionCommentsToProject).toHaveBeenCalledTimes(1)
 
     vi.mocked(requireProjectCapability).mockResolvedValueOnce(null)
     response = res()

@@ -22,6 +22,8 @@ const setProjectForPage = vi.hoisted(() => vi.fn())
 const matchingProjects = vi.hoisted(() => vi.fn())
 vi.mock('../lib/comments-api', () => ({ listExtensionProjects }))
 vi.mock('../lib/project-context', () => ({ getCurrentTabUrl, matchingProjects, resolveProjectForPage, setActiveProject, setProjectForPage }))
+const isCapturingRecording = vi.hoisted(() => vi.fn())
+vi.mock('../lib/recording-capture', () => ({ isCapturingRecording }))
 const acceptDisclosure = vi.hoisted(() => vi.fn())
 const hasAcceptedDisclosure = vi.hoisted(() => vi.fn())
 vi.mock('../lib/disclosure', () => ({
@@ -40,6 +42,7 @@ act(() => bootstrap.root!.unmount())
 
 beforeEach(() => {
   sendMessage.mockReset()
+  isCapturingRecording.mockReset().mockResolvedValue(false)
   listExtensionProjects.mockReset().mockResolvedValue([])
   getCurrentTabUrl.mockReset().mockResolvedValue('https://store.example.com/products')
   resolveProjectForPage.mockReset().mockResolvedValue(null)
@@ -51,7 +54,7 @@ beforeEach(() => {
   document.body.innerHTML = ''
   vi.stubEnv('WXT_DASHBOARD_URL', 'http://127.0.0.1:5173/dashboard/')
 })
-afterEach(() => { vi.restoreAllMocks(); vi.unstubAllEnvs() })
+afterEach(() => { vi.restoreAllMocks(); vi.unstubAllEnvs(); vi.unstubAllGlobals() })
 
 describe('extension popup', () => {
   it('requires versioned disclosure before reading auth or page context', async () => {
@@ -267,26 +270,50 @@ it('starts the local widget without signing in',async()=>{
  await waitFor(()=>expect(sendMessage).toHaveBeenCalledWith({type:'comment:activate'}))
 })
 
-it('opens CRRT Record without requiring sign-in',async()=>{
- sendMessage.mockResolvedValue({ok:true,data:null})
+it('asks signed-out people to sign in before recording, then lets them start',async()=>{
+ sendMessage.mockResolvedValueOnce({ok:true,data:null})
  const close=vi.spyOn(window,'close').mockImplementation(()=>{})
  render(<Popup />)
- const button=await screen.findByRole('button',{name:/Try CRRT Record/})
+ const button=await screen.findByRole('button',{name:/Try CRRT Record.*Free with an account/})
+ sendMessage.mockResolvedValue({ok:true,data:{email:'u@example.com',accessToken:'t'}})
  fireEvent.click(button)
+ const record=await screen.findByRole('button',{name:/Record.*Screen, voice and marks/})
+ expect(sendMessage).toHaveBeenLastCalledWith({type:'auth:hosted-sign-in',intent:'signin'})
+ await waitFor(()=>expect(record).not.toBeDisabled())
+ fireEvent.click(record)
  await waitFor(()=>expect(sendMessage).toHaveBeenCalledWith({type:'record:open'}))
  expect(close).toHaveBeenCalled()
 })
 
 it('reports CRRT Record launch failures',async()=>{
- sendMessage.mockResolvedValueOnce({ok:true,data:null}).mockRejectedValueOnce(new Error('Recorder unavailable'))
+ sendMessage.mockResolvedValueOnce({ok:true,data:{email:'u@example.com',accessToken:'t'}}).mockRejectedValueOnce(new Error('Recorder unavailable'))
  render(<Popup />)
- const record=await screen.findByRole('button',{name:/Try CRRT Record/})
+ const record=await screen.findByRole('button',{name:/Record.*Screen, voice and marks/})
+ await waitFor(()=>expect(record).not.toBeDisabled())
  fireEvent.click(record)
  expect(await screen.findByRole('alert')).toHaveTextContent('Recorder unavailable')
  await waitFor(()=>expect(record).not.toBeDisabled())
  sendMessage.mockRejectedValueOnce('offline')
- fireEvent.click(screen.getByRole('button',{name:/Try CRRT Record/}))
+ fireEvent.click(record)
  await waitFor(()=>expect(screen.getByRole('alert')).toHaveTextContent('Could not open CRRT Record'))
+})
+
+it('warns once before signing out discards a recording in progress',async()=>{
+ isCapturingRecording.mockResolvedValue(true)
+ const confirm=vi.fn().mockReturnValueOnce(false).mockReturnValueOnce(true)
+ vi.stubGlobal('confirm',confirm)
+ sendMessage.mockResolvedValue({ok:true,data:{email:'u@example.com',accessToken:'t'}})
+ render(<Popup />)
+ const signOut=await screen.findByRole('button',{name:'Sign out'})
+ await waitFor(()=>expect(signOut).not.toBeDisabled())
+ fireEvent.click(signOut)
+ await waitFor(()=>expect(confirm).toHaveBeenCalledWith('Signing out discards the recording in progress. Sign out anyway?'))
+ await waitFor(()=>expect(signOut).not.toBeDisabled())
+ expect(sendMessage).not.toHaveBeenCalledWith({type:'auth:sign-out'})
+ fireEvent.click(signOut)
+ await screen.findByText('Sign in to CRRT')
+ expect(sendMessage).toHaveBeenCalledWith({type:'auth:sign-out'})
+ expect(confirm).toHaveBeenCalledTimes(2)
 })
 
 it.each(['https://crrt.ai/dashboard','https://crrt.ai/dashboard/'])('resolves billing beneath the configured dashboard base %s',async base=>{
