@@ -530,6 +530,12 @@ export default defineBackground(() => {
     return client ??= createExtensionSupabase()
   }
   let recordingAuth = new AbortController()
+  function clearRecordingWhen(applies: (current: RecordingSessionDescriptor) => boolean) {
+    void withTabOperation(-1, async () => {
+      const current = await recordingSession()
+      if (current && applies(current)) await clearIntegratedRecording(current)
+    }).catch(() => undefined)
+  }
   // Registered before the account watcher, so it has already run for the same change.
   // Only a missing old value proves that nobody was signed in; a damaged one does not.
   const accountKey = extensionAuthStorageKey(import.meta.env.WXT_SUPABASE_URL)
@@ -540,22 +546,15 @@ export default defineBackground(() => {
     // The auth library removes a damaged session before it stores the next one. The watcher
     // sees no account in either step, so clear an unused setup while the evidence is here.
     if (!change || firstSignIn || change.newValue !== undefined || storedUserId(change.oldValue)) return
-    void withTabOperation(-1, async () => {
-      const current = await recordingSession()
-      if (current && !current.ownerId) await clearIntegratedRecording(current)
-    }).catch(() => undefined)
+    clearRecordingWhen((current) => !current.ownerId)
   })
   watchExtensionAccount(() => {
     const keepSetup = firstSignIn
     recordingAuth.abort()
     recordingAuth = new AbortController()
     void browser.runtime.sendMessage({ type: 'record:offscreen-account-invalidated', target: 'offscreen' }).catch(() => undefined)
-    void withTabOperation(-1, async () => {
-      const current = await recordingSession()
-      // Start stores the owner before anything is captured, so this setup has never been used.
-      if (keepSetup && current && !current.ownerId && current.snapshot.status === 'setup') return
-      if (current) await clearIntegratedRecording(current)
-    }).catch(() => undefined)
+    // Start stores the owner before anything is captured, so a setup without one has never been used.
+    clearRecordingWhen((current) => !keepSetup || Boolean(current.ownerId) || current.snapshot.status !== 'setup')
   })
 
   async function requireRecordingOwner(current: RecordingSessionDescriptor) {
