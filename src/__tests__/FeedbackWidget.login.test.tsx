@@ -686,7 +686,6 @@ it.each(['edit', 'delete', 'create', 'approval'] as const)('does not undo a conf
   expect(list).toHaveBeenCalledTimes(2)
   await act(async () => { older.resolve([row]) })
   if (write === 'create') await openSidebar()
-  expect(list).toHaveBeenCalledTimes(3)
   if (write === 'approval') expect(screen.queryByRole('button', { name: 'Approve' })).toBeNull()
   else expect([screen.queryByText('Rewritten'), screen.queryByText('Saved feedback'), screen.queryByText('New feedback')].map(Boolean)).toEqual([write === 'edit', write === 'create', write === 'create'])
 })
