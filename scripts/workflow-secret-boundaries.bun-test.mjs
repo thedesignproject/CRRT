@@ -34,6 +34,7 @@ test('visual checks run on every PR without any secret', () => {
   expect(JSON.stringify(config)).not.toMatch(/secrets\b/)
   expect(visual.name).toBe('Visual screens')
   const capture = visual.steps.find(step => step.run === 'bun run test:visual')
+  expect(capture).toBeDefined()
   for (const blocking of [visual, capture]) {
     expect(blocking).not.toHaveProperty('if')
     expect(blocking).not.toHaveProperty('continue-on-error')
