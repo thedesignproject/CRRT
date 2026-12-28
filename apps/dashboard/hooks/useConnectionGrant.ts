@@ -1,4 +1,4 @@
-import { useEffect, useRef, type RefObject } from 'react'
+import { useEffect, useRef, type MutableRefObject } from 'react'
 import type { ConnectionGrant, ExternalWorkProvider } from '../api'
 
 /**
@@ -7,7 +7,7 @@ import type { ConnectionGrant, ExternalWorkProvider } from '../api'
  */
 export function useConnectionGrant(
   provider: ExternalWorkProvider,
-  popup: RefObject<Window | null>,
+  popup: MutableRefObject<Window | null>,
   onGrant: (grant: ConnectionGrant) => void,
 ) {
   const latest = useRef(onGrant)
