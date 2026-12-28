@@ -7,11 +7,13 @@ export function widgetSessionKey(apiBase: string, projectKey: string) {
 }
 export function readWidgetSession(key: string): WidgetLoginSession | null {
   try {
-    const value = JSON.parse(localStorage.getItem(key) || 'null')
+    const raw = localStorage.getItem(key)
+    if (raw === null || raw === EXPIRED_SESSION) return null
+    const value = JSON.parse(raw)
     if (value && /^crrt_widget_[A-Za-z0-9_-]{43}$/.test(value.accessToken)
       && typeof value.displayName === 'string' && value.displayName
       && typeof value.expiresAt === 'string' && Date.parse(value.expiresAt) > Date.now()) return value
-    localStorage.removeItem(key)
+    expireWidgetSession(key)
   } catch { /* unavailable storage or corrupt data must not prevent sign-in */ }
   return null
 }
@@ -19,6 +21,14 @@ export function writeWidgetSession(key: string, value: WidgetLoginSession | null
   try {
     if (value) localStorage.setItem(key, JSON.stringify(value))
     else localStorage.removeItem(key)
+  } catch { /* private/embedded browsers may deny persistence */ }
+}
+// Written just before removal, so other tabs can tell an expired or refused session from a sign-out.
+export const EXPIRED_SESSION = '"expired"'
+export function expireWidgetSession(key: string) {
+  try {
+    localStorage.setItem(key, EXPIRED_SESSION)
+    localStorage.removeItem(key)
   } catch { /* private/embedded browsers may deny persistence */ }
 }
 export const WIDGET_SESSION_REJECTED = 'crrt:widget-session-rejected'

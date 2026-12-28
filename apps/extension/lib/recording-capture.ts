@@ -20,6 +20,14 @@ export type RecordingCapture = {
   stop: () => Promise<{ screenBlob: Blob; cameraBlob?: Blob; audioBlob?: Blob }>
 }
 
+// Held while anything is being captured, in whichever extension page does it.
+const CAPTURE_LOCK = 'crrt-recording-capture'
+
+export async function isCapturingRecording() {
+  const locks = await navigator.locks?.query()
+  return Boolean(locks?.held?.some(lock => lock.name === CAPTURE_LOCK))
+}
+
 type CaptureEnvironment = {
   mediaDevices: MediaDevices
   MediaRecorder: typeof MediaRecorder
@@ -157,6 +165,9 @@ export async function startRecordingCapture(
       options.onLimitReached?.()
     })
     if (!options.deferRecording) deadline.resume()
+    let release!: () => void
+    const released = new Promise<void>(resolve => { release = resolve })
+    void navigator.locks?.request(CAPTURE_LOCK, { mode: 'shared' }, () => released)
 
     return {
       screenStream,
@@ -176,6 +187,7 @@ export async function startRecordingCapture(
           if (!screenBlob.size) throw new Error('No video was captured. Start a new recording and keep the selected window visible.')
           return { screenBlob, ...(cameraBlob ? { cameraBlob } : {}), ...(audioBlob?.size ? { audioBlob } : {}) }
         } finally {
+          release()
           await cleanup()
         }
       })(),

@@ -40,7 +40,7 @@ export function RecordingLibrary({ load, href, actions, remove }: { load: (befor
   }
   useEffect(() => {
     let disposed = false
-    load().then(page => { if (!disposed) { setRows(page.recordings); setNext(page.next) } }).catch(error => { if (!disposed) setError(error.message) }).finally(() => { if (!disposed) setBusy(false) })
+    load().then(page => { if (!disposed) { setRows(page.recordings); setNext(page.next); setError('') } }).catch(error => { if (!disposed) setError(error.message) }).finally(() => { if (!disposed) setBusy(false) })
     return () => { disposed = true }
   }, [load])
   async function more() {

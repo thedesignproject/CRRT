@@ -19,6 +19,15 @@ const waitForCapture = () => waitFor(()=>expect(screen.getByRole('menuitem',{nam
 const page = (fields:object={}) => ({ document:doc,feedback:[],nextOffset:null,...fields })
 beforeEach(()=>{vi.stubGlobal('fetch',fetcher);fetcher.mockReset(); Range.prototype.getClientRects=()=>[] as unknown as DOMRectList;Range.prototype.getBoundingClientRect=()=>({width:0,height:0,left:0,top:0}) as DOMRect})
 afterEach(()=>{cleanup();vi.unstubAllGlobals();window.getSelection()?.removeAllRanges()})
+it('keeps an unsent note through a token refresh and drops it when the signed-in reader changes',async()=>{
+  fetcher.mockImplementation(()=>response(page()))
+  const reader=(person:string,token=person)=>documentRoute(`/doc/${id}`,'/api',token,person,`${person}@local.test`)
+  const view=render(reader('ada'));await screen.findByRole('button',{name:'Open CRRT menu'})
+  await waitFor(()=>expect(feedbackField()).toBeEnabled());fireEvent.change(feedbackField(),{target:{value:'Ada note'}})
+  view.rerender(reader('ada','ada-refreshed'));await waitFor(()=>expect(feedbackField()).toHaveValue('Ada note'))
+  view.rerender(reader('bea'));expect(screen.queryByDisplayValue('Ada note')).not.toBeInTheDocument()
+  await screen.findByRole('button',{name:'Open CRRT menu'});await waitFor(()=>expect(feedbackField()).toHaveValue(''))
+})
 it('uses the signed-in identity when an anonymous reader signs in before leaving feedback',async()=>{
   fetcher.mockImplementation(()=>response(page()))
   const view=render(documentRoute(`/doc/${id}`,'/api'))

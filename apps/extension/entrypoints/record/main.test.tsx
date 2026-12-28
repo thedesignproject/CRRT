@@ -9,12 +9,23 @@ const mocks = vi.hoisted(() => ({
   saveRecording: vi.fn(),
   play: vi.fn().mockResolvedValue(undefined),
   pause: vi.fn(),
+  load: vi.fn(),
   requestPermission: vi.fn(),
   withTranscript: vi.fn(),
   listeners: new Set<(message: unknown) => unknown>(),
 }))
 
-vi.mock('wxt/browser', () => ({ browser: { runtime: {
+const authStorage = vi.hoisted(() => ({
+  listeners: new Set<(changes: Record<string, unknown>, area: string) => void>(),
+  session: vi.fn(),
+}))
+vi.hoisted(() => vi.stubEnv('WXT_SUPABASE_URL', 'https://project.supabase.test'))
+vi.mock('../../lib/comments-api', () => ({ extensionOwner: async () => (await authStorage.session())?.userId ?? null }))
+
+vi.mock('wxt/browser', () => ({ browser: { storage: { onChanged: {
+    addListener: (listener: (changes: Record<string, unknown>, area: string) => void) => authStorage.listeners.add(listener),
+    removeListener: (listener: (changes: Record<string, unknown>, area: string) => void) => authStorage.listeners.delete(listener),
+  } }, runtime: {
   sendMessage: mocks.sendMessage,
   getURL: (path: string) => `chrome-extension://test${path}`,
   onMessage: { addListener: (listener: any) => mocks.listeners.add(listener), removeListener: (listener: any) => mocks.listeners.delete(listener) },
@@ -49,6 +60,9 @@ async function load(search = '?tabId=7&pageUrl=https%3A%2F%2Facme.test%2Fcheckou
 }
 
 beforeEach(() => {
+  authStorage.listeners.clear()
+  authStorage.session.mockReset().mockResolvedValue({ userId: 'owner', accessToken: 'owner-token', email: 'owner@example.test' })
+  vi.stubEnv('WXT_SUPABASE_URL', 'https://project.supabase.test')
   vi.resetModules()
   vi.clearAllMocks()
   mocks.listeners.clear()
@@ -68,6 +82,7 @@ beforeEach(() => {
   }))
   Object.defineProperty(HTMLMediaElement.prototype, 'play', { configurable: true, value: mocks.play })
   Object.defineProperty(HTMLMediaElement.prototype, 'pause', { configurable: true, value: mocks.pause })
+  Object.defineProperty(HTMLMediaElement.prototype, 'load', { configurable: true, value: mocks.load })
   Object.defineProperty(HTMLMediaElement.prototype, 'srcObject', { configurable: true, writable: true, value: null })
   Object.defineProperty(URL, 'createObjectURL', { configurable: true, value: vi.fn(() => 'blob:recording') })
   Object.defineProperty(URL, 'revokeObjectURL', { configurable: true, value: vi.fn() })
@@ -108,7 +123,7 @@ it('records, annotates, pauses, finishes, and exposes human and agent review', a
   expect(helpers.recordingTitle([], 'Checkout')).toBe('Checkout')
   expect(helpers.recordingTitle([{ id: 'note', type: 'text', atMs: 0, points: [], text: 'Title note' }], 'Checkout')).toBe('Title note')
   const legacyRecording = {
-    id: 'legacy', title: 'Legacy', source: 'tab' as const, status: 'ready' as const, durationMs: 1_000,
+    ownerId: 'owner', id: 'legacy', title: 'Legacy', source: 'tab' as const, status: 'ready' as const, durationMs: 1_000,
     createdAt: '2026-10-24T00:00:00Z', authorName: 'Tomás', marks: [], transcript: [],
   }
   expect(helpers.normalizeStoredRecording(legacyRecording).transcriptionStatus).toBe('failed')
@@ -274,6 +289,49 @@ it('restarts an active recording and handles a share ending during countdown', a
   await act(async () => { await vi.advanceTimersByTimeAsync(3_100) })
   fireEvent.click(screen.getByRole('button', { name: 'Restart' }))
   expect(await screen.findByRole('heading', { name: /Show it once/ })).toBeInTheDocument()
+})
+
+it('records and saves a retry started right after sharing ended during the countdown', async () => {
+  const first = capture(), second = capture(), kept = new Blob(['second take'])
+  vi.mocked(first.stop).mockRejectedValue(new Error('No video was captured.'))
+  vi.mocked(second.stop).mockResolvedValue({ screenBlob: kept })
+  mocks.startCapture.mockResolvedValueOnce(first).mockResolvedValueOnce(second)
+  await load('?')
+  fireEvent.click(screen.getByRole('button', { name: /Start recording/ }))
+  await act(async () => { await vi.advanceTimersByTimeAsync(750) })
+  const ended = vi.mocked(first.screenStream.getVideoTracks()[0]!.addEventListener).mock.calls[0]![1] as () => void
+  await act(async () => { ended() })
+  fireEvent.click(screen.getByRole('button', { name: /Start recording/ }))
+  await act(async () => { await vi.advanceTimersByTimeAsync(3_200) })
+  expect(first.resume).not.toHaveBeenCalled()
+  expect(second.resume).toHaveBeenCalledOnce()
+  fireEvent.click(screen.getByRole('button', { name: 'Done' }))
+  await waitFor(() => expect(mocks.saveRecording).toHaveBeenLastCalledWith(expect.objectContaining({ status: 'ready', screenBlob: kept })))
+})
+
+it('drops the old countdown when a restart is followed by a new start', async () => {
+  const first = capture(), second = capture()
+  mocks.startCapture.mockResolvedValueOnce(first).mockResolvedValueOnce(second)
+  await load()
+  fireEvent.click(screen.getByRole('button', { name: /Start recording/ }))
+  await act(async () => { await vi.advanceTimersByTimeAsync(750) })
+  const { sessionId } = mocks.sendMessage.mock.calls.find(([message]) => message.type === 'record:session-create')![0]
+  await act(async () => { for (const listener of mocks.listeners) listener({ type: 'record:controller-command', sessionId, command: { kind: 'restart' } }) })
+  fireEvent.click(await screen.findByRole('button', { name: /Start recording/ }))
+  await act(async () => { await vi.advanceTimersByTimeAsync(3_200) })
+  expect(first.resume).not.toHaveBeenCalled()
+  expect(second.resume).toHaveBeenCalledOnce()
+})
+
+it('reports a recorder that cannot start when the countdown ends', async () => {
+  const broken = capture()
+  vi.mocked(broken.resume).mockImplementation(() => { throw new Error('Track ended') })
+  mocks.startCapture.mockResolvedValueOnce(broken)
+  await load('?')
+  fireEvent.click(screen.getByRole('button', { name: /Start recording/ }))
+  await act(async () => { await vi.advanceTimersByTimeAsync(3_200) })
+  expect(screen.getByRole('alert')).toHaveTextContent('Could not start recording.')
+  expect(broken.stop).toHaveBeenCalledOnce()
 })
 
 it('finishes automatically when the shared surface ends after recording starts', async () => {
@@ -484,6 +542,162 @@ it.each([false, true])('retries cloud transcription through the owner endpoint a
   await import('./main')
   if (failure) mocks.withTranscript.mockRejectedValueOnce(new Error('Stage retry failed'))
   fireEvent.click(await screen.findByRole('button', { name: 'Retry transcription' }))
-  await waitFor(() => expect(mocks.withTranscript).toHaveBeenCalledWith('recordings/remote/retry', { stage: 'transcription' }))
+  await waitFor(() => expect(mocks.withTranscript).toHaveBeenCalledWith('recordings/remote/retry', { stage: 'transcription' }, undefined, 'owner'))
   if (failure) expect(await screen.findByText('Stage retry failed')).toBeInTheDocument()
+})
+
+function signOutRecorder() {
+  authStorage.session.mockResolvedValue(null)
+  for (const listener of authStorage.listeners) {
+    listener({ 'sb-project-auth-token': { oldValue: JSON.stringify({ user: { id: 'owner' } }) } }, 'local')
+  }
+}
+
+it('removes loaded media and revokes its blob URL on sign-out', async () => {
+  const original = { ownerId: 'owner', id: 'local', title: 'Private recording', source: 'window', status: 'ready',
+    createdAt: '2026-12-27', durationMs: 1000, authorName: 'Owner', marks: [], transcript: [], transcriptionStatus: 'ready',
+    screenBlob: new Blob(['screen']), cameraBlob: new Blob(['camera']) }
+  mocks.getRecording.mockResolvedValue(original)
+  history.replaceState(null, '', '/record.html?recording=local')
+  document.body.innerHTML = '<div id="root"></div>'
+  await import('./main')
+  expect(await screen.findByText('Private recording')).toBeInTheDocument()
+  expect(mocks.getRecording).toHaveBeenCalledWith('owner', 'local')
+
+  await act(async () => signOutRecorder())
+  expect(screen.queryByText('Private recording')).toBeNull()
+  expect(document.querySelector('video')).toBeNull()
+  expect(URL.revokeObjectURL).toHaveBeenCalledWith('blob:recording')
+  expect(screen.getByRole('button', { name: 'Sign in to CRRT' })).toBeInTheDocument()
+})
+
+it.each(['normal', 'strict'])('empties the player and its camera only when the account changes, in %s mode', async (mode) => {
+  if (mode === 'strict') vi.doMock('react-dom/client', async (original) => {
+    const client = await original<typeof import('react-dom/client')>()
+    const { createElement, StrictMode } = await import('react')
+    return { ...client, createRoot: (element: Element) => {
+      const root = client.createRoot(element)
+      return { ...root, render: (node: React.ReactNode) => root.render(createElement(StrictMode, null, node)) }
+    } }
+  })
+  mocks.getRecording.mockResolvedValue({ ownerId: 'owner', id: 'local', title: 'Private recording', source: 'window', status: 'ready',
+    createdAt: '2026-12-27', durationMs: 1000, authorName: 'Owner', marks: [], transcript: [], transcriptionStatus: 'ready',
+    screenBlob: new Blob(['screen']), cameraBlob: new Blob(['camera']) })
+  history.replaceState(null, '', '/record.html?recording=local')
+  document.body.innerHTML = '<div id="root"></div>'
+  await import('./main')
+  await screen.findByText('Private recording')
+  const videos = [...document.querySelectorAll('video')]
+  expect(videos).toHaveLength(2)
+
+  fireEvent.click(screen.getByRole('button', { name: 'For agents' }))
+  fireEvent.timeUpdate(videos[0]!)
+  expect([...document.querySelectorAll('video')]).toEqual(videos)
+  expect(videos.map(video => video.getAttribute('src'))).toEqual(['blob:recording', 'blob:recording'])
+  expect(mocks.load).not.toHaveBeenCalled()
+
+  // Chrome can still float the removed elements, so they must hold nothing.
+  await act(async () => signOutRecorder())
+  expect(videos.map(video => video.hasAttribute('src'))).toEqual([false, false])
+  expect(mocks.load.mock.contexts).toEqual(videos)
+  vi.doUnmock('react-dom/client')
+})
+
+it('drops a delayed recording read when the account changes', async () => {
+  let finish!: (recording: unknown) => void
+  mocks.getRecording.mockReturnValueOnce(new Promise(resolve => { finish = resolve }))
+  await load('?recording=local')
+  await act(async () => signOutRecorder())
+  await act(async () => finish({ id: 'local', title: 'Late capture', marks: [], transcript: [], transcriptionStatus: 'ready', screenBlob: new Blob(['old']), cameraBlob: new Blob(['old']) }))
+  expect(URL.createObjectURL).not.toHaveBeenCalled()
+  expect(screen.queryByText('Late capture')).toBeNull()
+})
+
+it('stops a just-acquired recorder after the owner signs out', async () => {
+  let acquired!: (value: RecordingCapture) => void
+  mocks.startCapture.mockReturnValueOnce(new Promise(resolve => { acquired = resolve }))
+  await load('?')
+  fireEvent.click(screen.getByRole('button', { name: /Start recording/ }))
+  await waitFor(() => expect(mocks.startCapture).toHaveBeenCalled())
+  await act(async () => signOutRecorder())
+  const old = capture()
+  await act(async () => acquired(old))
+  expect(old.stop).toHaveBeenCalledOnce()
+  expect(mocks.saveRecording).not.toHaveBeenCalled()
+})
+
+it('clears an active standalone tab recording when its owner signs out', async () => {
+  const active = capture()
+  mocks.startCapture.mockResolvedValue(active)
+  await load()
+  fireEvent.click(screen.getByRole('button', { name: /Start recording/ }))
+  await act(async () => { await vi.advanceTimersByTimeAsync(3_200) })
+  const creation = mocks.sendMessage.mock.calls.find(([message]) => message.type === 'record:session-create')?.[0]
+  expect(creation).toBeDefined()
+  await act(async () => signOutRecorder())
+  expect(active.stop).toHaveBeenCalled()
+  expect(mocks.sendMessage).toHaveBeenCalledWith({ type: 'record:session-stop', sessionId: creation.sessionId })
+})
+
+it('stops the overlay if its creation completed after sign-out', async () => {
+  let complete!: () => void
+  const previous = mocks.sendMessage.getMockImplementation()!
+  mocks.sendMessage.mockImplementation(async (message) => message.type === 'record:session-create'
+    ? new Promise(resolve => { complete = () => resolve({ ok: true }) })
+    : previous(message))
+  await load()
+  fireEvent.click(screen.getByRole('button', { name: /Start recording/ }))
+  await waitFor(() => expect(complete).toBeTypeOf('function'))
+  const creation = mocks.sendMessage.mock.calls.find(([message]) => message.type === 'record:session-create')![0]
+  await act(async () => signOutRecorder())
+  await act(async () => complete())
+  expect(mocks.sendMessage).toHaveBeenCalledWith({ type: 'record:session-stop', sessionId: creation.sessionId })
+})
+
+it.each(['encoding', 'saving'])('drops a finished take when its owner signs out while it is %s', async (stage) => {
+  const active = capture()
+  let release!: () => void
+  mocks.startCapture.mockResolvedValue(active)
+  if (stage === 'encoding') vi.mocked(active.stop).mockReturnValue(new Promise(resolve => { release = () => resolve({ screenBlob: new Blob(['screen']) }) }))
+  else mocks.saveRecording.mockReturnValue(new Promise(resolve => { release = () => resolve('saved') }))
+  await load('?')
+  fireEvent.click(screen.getByRole('button', { name: /Start recording/ }))
+  await act(async () => { await vi.advanceTimersByTimeAsync(3_200) })
+  fireEvent.click(screen.getByRole('button', { name: 'Done' }))
+  await waitFor(() => expect(release).toBeTypeOf('function'))
+  if (stage === 'saving') await waitFor(() => expect(mocks.saveRecording).toHaveBeenCalled())
+  await act(async () => signOutRecorder())
+  await act(async () => release())
+  if (stage === 'encoding') expect(mocks.saveRecording).not.toHaveBeenCalled()
+  expect(URL.createObjectURL).not.toHaveBeenCalled()
+  expect(location.search).toBe('')
+})
+
+it('does not start encoding when the owner signs out during the countdown', async () => {
+  const active = capture()
+  mocks.startCapture.mockResolvedValue(active)
+  await load('?')
+  fireEvent.click(screen.getByRole('button', { name: /Start recording/ }))
+  await act(async () => { await vi.advanceTimersByTimeAsync(1_200) })
+  await act(async () => signOutRecorder())
+  await act(async () => { await vi.advanceTimersByTimeAsync(5_000) })
+  expect(active.stop).toHaveBeenCalled()
+  expect(active.resume).not.toHaveBeenCalled()
+})
+
+it('silences and closes picture-in-picture when the owner signs out', async () => {
+  const exit = vi.fn().mockRejectedValue(new Error('No picture-in-picture window'))
+  Object.defineProperty(document, 'exitPictureInPicture', { configurable: true, value: exit })
+  try {
+    await load('?')
+    expect(exit).not.toHaveBeenCalled()
+    const floating = { pause: vi.fn() }
+    Object.defineProperty(document, 'pictureInPictureElement', { configurable: true, value: floating })
+    await act(async () => signOutRecorder())
+    expect(exit).toHaveBeenCalledOnce()
+    expect(floating.pause).toHaveBeenCalledBefore(exit)
+  } finally {
+    Reflect.deleteProperty(document, 'exitPictureInPicture')
+    Reflect.deleteProperty(document, 'pictureInPictureElement')
+  }
 })

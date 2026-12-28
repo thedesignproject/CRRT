@@ -15,6 +15,7 @@ permissions:
 jobs:
   cancel-review:
     if: github.ref == 'refs/heads/trunk'
+    environment: chrome-web-store
     runs-on: ubuntu-latest
     timeout-minutes: 5
     concurrency:

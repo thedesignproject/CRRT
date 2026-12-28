@@ -2,11 +2,13 @@ import { browser } from 'wxt/browser'
 import { startRecordingCapture, type RecordingCapture } from '../../lib/recording-capture'
 import { captureRecordingTitle, initialRecorderState, recorderReducer, type LocalRecording, type RecorderState } from '../../lib/recording'
 import { saveLocalRecording } from '../../lib/recording-store'
+import { extensionOwner } from '../../lib/comments-api'
 import { sessionSnapshot, type RecordingSessionSnapshot, type RecordingSurfaceCommand } from '../../lib/recording-session'
 import { hasRecordingPermissions } from '../../lib/recording-permissions'
 
 type Active = {
   sessionId: string
+  ownerId: string
   pageUrl?: string
   pageTitle?: string
   state: RecorderState
@@ -17,6 +19,7 @@ type Active = {
 
 let active: Active | null = null
 let generation = 0
+let captureSessionId: string | null = null
 
 function title(state: RecorderState, pageTitle?: string) {
   /* v8 ignore next -- fallbacks protect imported captures without page metadata */
@@ -36,6 +39,10 @@ function clearTimer(session: Active) {
 async function begin(message: any) {
   if (active) return false
   const startingGeneration = ++generation
+  captureSessionId = message.sessionId
+  const ownerId = await extensionOwner()
+  if (generation !== startingGeneration) return false
+  if (!ownerId || ownerId !== message.ownerId) throw new Error('Sign in to the account that started this recording.')
   const initial = { ...initialRecorderState, ...message.snapshot } as RecorderState
   const capture = await startRecordingCapture({
     source: initial.source,
@@ -53,15 +60,16 @@ async function begin(message: any) {
   }
   capture.pause()
   let state = recorderReducer(initial, { type: 'countdown.started' })
-  active = { sessionId: message.sessionId, pageUrl: message.pageUrl, pageTitle: message.pageTitle, state, capture }
+  active = { sessionId: message.sessionId, ownerId, pageUrl: message.pageUrl, pageTitle: message.pageTitle, state, capture }
   const session = active
   for (const track of capture.screenStream.getVideoTracks()) track.addEventListener('ended', () => {
     if (active !== session) return
     if (session.state.status === 'countdown') void fail(session.sessionId, new Error('Screen sharing ended before recording started.'))
     else void finish(session).catch((error) => fail(session.sessionId, error))
   }, { once: true })
-  await emit(active.sessionId, sessionSnapshot(state))
-  active.timer = window.setInterval(() => {
+  await emit(session.sessionId, sessionSnapshot(state))
+  if (active !== session) return false
+  session.timer = window.setInterval(() => {
     /* v8 ignore next -- stale timer callbacks are ignored after disposal */
     if (!active || active.sessionId !== message.sessionId) return
     active.state = recorderReducer(active.state, { type: 'countdown.ticked' })
@@ -84,9 +92,9 @@ async function begin(message: any) {
 
 async function discard(session: Active) {
   clearTimer(session)
-  await session.capture.stop().catch(() => undefined)
   /* v8 ignore next -- callers may dispose a session already superseded by another */
   if (active === session) active = null
+  await session.capture.stop().catch(() => undefined)
 }
 
 async function fail(sessionId: string, error: unknown) {
@@ -105,9 +113,11 @@ async function saveFinishedRecording(session: Active) {
   session.state = recorderReducer(session.state, { type: 'recording.finished', now: performance.now() })
   await emit(session.sessionId, sessionSnapshot(session.state))
   const blobs = await session.capture.stop()
+  if (active !== session) return
   const durationMs = Math.max(session.state.durationMs, 1_000)
   const recording: LocalRecording = {
     id: crypto.randomUUID(),
+    ownerId: session.ownerId,
     title: title(session.state, session.pageTitle),
     source: session.state.source,
     status: 'ready',
@@ -125,21 +135,43 @@ async function saveFinishedRecording(session: Active) {
     audioBlob: blobs.audioBlob,
   }
   await saveLocalRecording(recording)
-  if (active === session) active = null
+  if (active !== session) return
+  active = null
   await browser.runtime.sendMessage({ type: 'record:offscreen-finished', target: 'background', sessionId: session.sessionId, recordingId: recording.id })
 }
 
-async function applyCommand(command: RecordingSurfaceCommand) {
-  if (command.kind === 'cancel') generation += 1
+async function invalidateRecording() {
+  generation++
+  captureSessionId = null
+  if (active) await discard(active)
+}
+
+// Closing the recorded tab ends the capture like Done does. Only a capture with
+// nothing to keep yet, or one that never showed that tab, is thrown away.
+async function closeTab(sessionId: string) {
+  if (sessionId !== captureSessionId) return
+  const session = active
+  if (session?.finishing || (session?.state.source === 'tab' && session.state.status !== 'countdown')) {
+    await finish(session).catch(error => fail(sessionId, error))
+  } else await invalidateRecording()
+}
+
+async function applyCommand(sessionId: string, command: RecordingSurfaceCommand) {
+  if (command.kind === 'finish' && active?.sessionId !== sessionId) throw new Error('Nothing is being recorded. Start a new recording.')
+  if (sessionId !== captureSessionId) return
+  if (command.kind === 'cancel') { await invalidateRecording(); return }
   const session = active
   /* v8 ignore next -- commands arriving after disposal are intentionally ignored */
   if (!session) return
-  if (command.kind === 'cancel') { await discard(session); return }
   if (command.kind === 'finish') { await finish(session); return }
   if (command.kind === 'restart') {
-    const restart = { ...session, state: recorderReducer(session.state, { type: 'recording.restarted' }) }
+    const restartingGeneration = generation
     await discard(session)
-    await browser.runtime.sendMessage({ type: 'record:offscreen-restart', target: 'background', sessionId: restart.sessionId })
+    if (generation !== restartingGeneration) return
+    // The old take is gone, so stop showing it as recording while the new one is set up.
+    await emit(sessionId, sessionSnapshot(recorderReducer(recorderReducer(session.state, { type: 'recording.restarted' }), { type: 'countdown.started' })))
+    const restarted = await browser.runtime.sendMessage({ type: 'record:offscreen-restart', target: 'background', sessionId, ownerId: session.ownerId })
+    if (!restarted?.ok) throw new Error(restarted?.error || 'Could not restart this recording. Try again.')
     return
   }
   if (command.kind === 'pause.toggle') {
@@ -160,6 +192,14 @@ async function applyCommand(command: RecordingSurfaceCommand) {
 
 browser.runtime.onMessage.addListener((message: any, _sender, respond) => {
   if (message?.target !== 'offscreen') return
+  if (message.type === 'record:offscreen-account-invalidated') {
+    void invalidateRecording()
+    return
+  }
+  if (message.type === 'record:offscreen-tab-closed') {
+    void closeTab(message.sessionId)
+    return
+  }
   if (message.type === 'record:permissions-check') {
     void hasRecordingPermissions(message.devices).then((granted) => respond({ granted }), () => respond({ granted: false }))
     return true
@@ -171,7 +211,7 @@ browser.runtime.onMessage.addListener((message: any, _sender, respond) => {
     return true
   }
   if (message.type === 'record:offscreen-command') {
-    void applyCommand(message.command).then(() => respond({ ok: true }), async (error) => respond(await fail(message.sessionId, error)))
+    void applyCommand(message.sessionId, message.command).then(() => respond({ ok: true }), async (error) => respond(await fail(message.sessionId, error)))
     return true
   }
 })

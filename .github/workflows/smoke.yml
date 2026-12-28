@@ -1,44 +1,44 @@
 name: Smoke
 
 on:
-  deployment_status:
+  workflow_run:
+    workflows: ['Vercel Deploy']
+    types: [completed]
+    branches: [trunk]
+
+permissions: {}
+
+concurrency:
+  group: production-smoke
+  cancel-in-progress: false
 
 jobs:
   round-trip:
-    # environment_url is the deployed app URL (e.g. https://...vercel.app).
-    # target_url is the provider's status/log page and MUST NOT be used as the
-    # probe target — curl'ing it will not exercise the app.
     if: >-
-      github.event.deployment_status.state == 'success' &&
-      github.event.deployment.environment == 'Production' &&
-      github.event.deployment_status.environment_url != ''
+      github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.event == 'push' &&
+      github.event.workflow_run.head_branch == 'trunk' &&
+      github.event.workflow_run.head_repository.full_name == github.repository &&
+      github.event.workflow_run.path == '.github/workflows/vercel-deploy.yml'
+    environment: production-smoke
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     steps:
       - name: POST + GET round trip, then clean up
         env:
-          DEPLOY_URL: ${{ github.event.deployment_status.environment_url }}
+          COMMENTS_URL: https://crrt.ai/api/v1/public/comments
           PROJECT_KEY: ${{ secrets.SMOKE_PROJECT_KEY }}
           CLEANUP_TOKEN: ${{ secrets.SMOKE_CLEANUP_TOKEN }}
-          BYPASS_TOKEN: ${{ secrets.VERCEL_AUTOMATION_BYPASS_SECRET }}
-          GITHUB_SHA: ${{ github.sha }}
+          DEPLOY_SHA: ${{ github.event.workflow_run.head_sha }}
         run: |
           set -euo pipefail
-
-          # Vercel Deployment Protection gates the per-deployment URL behind
-          # SSO. The smoke job can't authenticate, so we pass the project's
-          # "Protection Bypass for Automation" token on every request via the
-          # x-vercel-protection-bypass header.
-          if [ -z "${BYPASS_TOKEN:-}" ]; then
-            echo "::error::VERCEL_AUTOMATION_BYPASS_SECRET not set — the smoke probe URL is SSO-gated and will 401 without it"
-            exit 1
-          fi
 
           # The API requires projectKey to reference a real row in the
           # projects table. Use a dedicated smoke project (seeded once in the
           # DB, public_key stored as SMOKE_PROJECT_KEY secret) and identify
           # each run by a unique marker in the comment body.
           if [ -z "${PROJECT_KEY:-}" ]; then
-            echo "::error::SMOKE_PROJECT_KEY not set — seed a smoke project in the DB and store its public_key as a GH secret"
+            echo "::error::SMOKE_PROJECT_KEY not set — seed a smoke project in the DB and store its public_key as an environment secret"
             exit 1
           fi
           if [ -z "${CLEANUP_TOKEN:-}" ]; then
@@ -46,40 +46,43 @@ jobs:
             exit 1
           fi
 
-          MARKER="smoke-$(date +%s)-${GITHUB_SHA:0:7}"
-          echo "Probing $DEPLOY_URL/api/comments with projectKey=$PROJECT_KEY (marker=$MARKER)"
+          MARKER="smoke-$(date +%s)-${DEPLOY_SHA:0:7}"
+          echo "Probing the production comments API (marker=$MARKER)"
 
+          # Disable curl configuration files and leave redirects disabled.
           cleanup() {
-            curl -sS -o /dev/null -w "cleanup: %{http_code}\n" \
-              -X DELETE "$DEPLOY_URL/api/comments?projectKey=$PROJECT_KEY" \
-              -H "x-vercel-protection-bypass: $BYPASS_TOKEN" \
-              -H "x-smoke-cleanup-token: $CLEANUP_TOKEN" || true
+            local result=$? code
+            code=$(curl -q --proto '=https' -sS -o /dev/null -w "%{http_code}" \
+              -X DELETE -G --data-urlencode "projectKey=$PROJECT_KEY" "$COMMENTS_URL" \
+              -H "x-smoke-cleanup-token: $CLEANUP_TOKEN") || true
+            echo "cleanup: $code"
+            if [ "$code" != "204" ]; then
+              echo "::error::Smoke cleanup returned $code. The marked comment may still be there."
+              [ "$result" -ne 0 ] || result=1
+            fi
+            exit "$result"
           }
           trap cleanup EXIT
 
-          POST_RES=$(curl -sS -o /tmp/post.json -w "%{http_code}" \
-            -X POST "$DEPLOY_URL/api/comments" \
-            -H 'Content-Type: application/json' \
-            -H "x-vercel-protection-bypass: $BYPASS_TOKEN" \
-            --data "{\"projectKey\":\"$PROJECT_KEY\",\"url\":\"https://smoke\",\"x\":1,\"y\":1,\"element\":\"body\",\"comment\":\"$MARKER\"}")
+          PAYLOAD=$(jq -cn --arg projectKey "$PROJECT_KEY" --arg body "$MARKER" \
+            '{projectKey: $projectKey, pageUrl: "https://crrt.ai/", x: 1, y: 1, selector: "body", body: $body}')
+          POST_RES=$(curl -q --proto '=https' -sS -o /dev/null -w "%{http_code}" \
+            -X POST "$COMMENTS_URL" -H 'Content-Type: application/json' \
+            -H 'Origin: https://crrt.ai' --data "$PAYLOAD")
           if [ "$POST_RES" != "201" ]; then
-            echo "::error::POST returned $POST_RES: $(cat /tmp/post.json)"
+            echo "::error::Smoke POST returned $POST_RES"
             exit 1
           fi
 
-          GET_RES=$(curl -sS -o /tmp/get.json -w "%{http_code}" \
-            -H "x-vercel-protection-bypass: $BYPASS_TOKEN" \
-            "$DEPLOY_URL/api/comments?projectKey=$PROJECT_KEY")
+          GET_RES=$(curl -q --proto '=https' -sS -o "$RUNNER_TEMP/smoke-comments.json" -w "%{http_code}" \
+            -G --data-urlencode "projectKey=$PROJECT_KEY" "$COMMENTS_URL")
           if [ "$GET_RES" != "200" ]; then
-            echo "::error::GET returned $GET_RES: $(cat /tmp/get.json)"
+            echo "::error::Smoke GET returned $GET_RES"
             exit 1
           fi
 
-          # Match on the unique per-run marker so a stale row from a previous
-          # cleanup failure can't false-positive this run.
-          if ! grep -F -q -- "$MARKER" /tmp/get.json; then
-            echo "::error::Round-trip failed — POSTed row (marker=$MARKER) not returned by GET"
-            cat /tmp/get.json
+          if ! grep -F -q -- "$MARKER" "$RUNNER_TEMP/smoke-comments.json"; then
+            echo "::error::Round-trip failed. Smoke marker not found."
             exit 1
           fi
 
