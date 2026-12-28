@@ -5154,3 +5154,158 @@ GRANT EXECUTE ON FUNCTION public.delete_owned_project(text, uuid) TO service_rol
 --> statement-breakpoint
 NOTIFY pgrst, 'reload schema';
 `
+
+// Public project keys identify existing rows and do not grant ownership.
+export const widgetProjectClaimGuardSql = `
+CREATE OR REPLACE FUNCTION public.claim_project(
+  p_user_id uuid,
+  p_project_key text,
+  p_name text
+)
+RETURNS jsonb
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = ''
+AS $$
+DECLARE
+  v_project public.projects%ROWTYPE;
+BEGIN
+  IF p_user_id IS NULL OR p_project_key IS NULL OR p_project_key = '' THEN
+    RETURN jsonb_build_object('status', 'invalid_input');
+  END IF;
+
+  PERFORM pg_advisory_xact_lock(hashtextextended('crrt-project-claim:' || p_project_key, 0));
+
+  IF EXISTS (SELECT 1 FROM public.projects WHERE public_key = p_project_key) THEN
+    RETURN jsonb_build_object('status', 'already_claimed');
+  END IF;
+
+  IF p_name IS NULL THEN
+    RETURN jsonb_build_object('status', 'not_found');
+  END IF;
+
+  INSERT INTO public.projects (public_key, slug, name, allowed_origins, claimable)
+  VALUES (p_project_key, p_project_key, p_name, '{}', false)
+  ON CONFLICT DO NOTHING
+  RETURNING * INTO v_project;
+
+  IF NOT FOUND THEN
+    RETURN jsonb_build_object('status', 'already_claimed');
+  END IF;
+
+  INSERT INTO public.project_repo_configs (project_key, default_branch)
+  VALUES (p_project_key, 'main')
+  ON CONFLICT (project_key) DO NOTHING;
+
+  INSERT INTO public.project_members (project_key, user_id, role, is_owner)
+  VALUES (p_project_key, p_user_id, 'admin', true);
+
+  RETURN jsonb_build_object(
+    'status', 'claimed',
+    'project', jsonb_build_object(
+      'public_key', v_project.public_key,
+      'slug', v_project.slug,
+      'name', v_project.name,
+      'allowed_origins', v_project.allowed_origins,
+      'created_at', v_project.created_at,
+      'updated_at', v_project.updated_at
+    )
+  );
+END;
+$$;
+`
+
+export const widgetProjectClaimGrantsSql = `
+REVOKE ALL ON FUNCTION public.claim_project(uuid, text, text) FROM PUBLIC, anon, authenticated;
+--> statement-breakpoint
+GRANT EXECUTE ON FUNCTION public.claim_project(uuid, text, text) TO service_role;
+`
+
+// Bind invite acceptance to the recipient's verified identity and current project authority.
+export const inviteAcceptanceGuardSql = `
+CREATE OR REPLACE FUNCTION public.accept_project_invite_with_seat(p_user uuid, p_email text, p_project text)
+RETURNS uuid LANGUAGE plpgsql SECURITY DEFINER SET search_path = '' AS $$
+DECLARE
+  v_email text;
+  v_invite public.project_invites%ROWTYPE;
+BEGIN
+  -- Serialize with role changes and removals while allowing invite foreign-key checks.
+  PERFORM 1 FROM public.projects p WHERE p.public_key = p_project FOR NO KEY UPDATE;
+  IF NOT FOUND THEN RAISE EXCEPTION 'not_found'; END IF;
+
+  SELECT lower(u.email) INTO v_email FROM auth.users u
+    WHERE u.id = p_user AND u.email_confirmed_at IS NOT NULL
+      AND lower(u.email) = lower(trim(p_email))
+    FOR SHARE;
+  IF NOT FOUND THEN RAISE EXCEPTION 'not_found'; END IF;
+
+  SELECT i.* INTO v_invite FROM public.project_invites i
+    WHERE i.project_key = p_project AND i.email = v_email FOR UPDATE;
+  IF NOT FOUND THEN
+    IF EXISTS (SELECT 1 FROM public.project_members m WHERE m.project_key = p_project AND m.user_id = p_user) THEN
+      RETURN null;
+    END IF;
+    RAISE EXCEPTION 'not_found';
+  END IF;
+
+  IF v_invite.expires_at <= now() OR NOT EXISTS (
+    SELECT 1 FROM public.project_members m
+    WHERE m.project_key = p_project AND m.user_id = v_invite.invited_by AND m.role = 'admin'
+  ) THEN
+    RAISE EXCEPTION 'not_found';
+  END IF;
+
+  DELETE FROM public.project_invites i WHERE i.project_key = v_invite.project_key AND i.email = v_invite.email;
+  INSERT INTO public.project_members (project_key, user_id, role)
+    VALUES (v_invite.project_key, p_user, v_invite.role) ON CONFLICT DO NOTHING;
+  RETURN v_invite.invited_by;
+END;
+$$;
+--> statement-breakpoint
+REVOKE ALL ON FUNCTION public.accept_project_invite_with_seat(uuid, text, text) FROM PUBLIC, anon, authenticated;
+--> statement-breakpoint
+GRANT EXECUTE ON FUNCTION public.accept_project_invite_with_seat(uuid, text, text) TO service_role;
+`
+
+// Resolve widget credentials against the current Auth account in the database.
+export const widgetSessionAccountGuardSql = `
+CREATE FUNCTION public.exchange_widget_handoff(
+  p_code_hash text, p_state_hash text, p_pkce_challenge text, p_project text,
+  p_origin text, p_connection uuid, p_token_hash text
+)
+RETURNS TABLE (user_id uuid, project_key text, origin text, display_name text, expires_at timestamptz)
+LANGUAGE sql SECURITY DEFINER SET search_path = '' AS $$
+  -- Hold the Auth row through consumption so a concurrent account update is serialized.
+  WITH active_account AS MATERIALIZED (
+    SELECT u.id FROM auth.users u
+    JOIN public.widget_auth_sessions s ON s.user_id = u.id
+    WHERE s.code_hash = p_code_hash AND s.token_hash IS NULL
+      AND u.deleted_at IS NULL AND (u.banned_until IS NULL OR u.banned_until <= clock_timestamp())
+    FOR SHARE OF u
+  )
+  UPDATE public.widget_auth_sessions s SET token_hash = p_token_hash
+  FROM active_account a
+  WHERE s.user_id = a.id AND s.code_hash = p_code_hash AND s.state_hash = p_state_hash
+    AND s.pkce_challenge = p_pkce_challenge AND s.project_key = p_project AND s.origin = p_origin
+    AND s.storybook_connection_id IS NOT DISTINCT FROM p_connection
+    AND s.token_hash IS NULL AND s.handoff_expires_at > clock_timestamp()
+  RETURNING s.user_id, s.project_key, s.origin, s.display_name, s.expires_at;
+$$;
+--> statement-breakpoint
+CREATE FUNCTION public.read_widget_session(p_token_hash text, p_origin text, p_connection uuid)
+RETURNS TABLE (user_id uuid, project_key text, origin text, display_name text, expires_at timestamptz)
+LANGUAGE sql SECURITY DEFINER SET search_path = '' AS $$
+  SELECT s.user_id, s.project_key, s.origin, s.display_name, s.expires_at
+  FROM public.widget_auth_sessions s
+  JOIN auth.users u ON u.id = s.user_id
+  WHERE s.token_hash = p_token_hash AND s.origin = p_origin AND s.expires_at > clock_timestamp()
+    AND s.storybook_connection_id IS NOT DISTINCT FROM p_connection
+    AND u.deleted_at IS NULL AND (u.banned_until IS NULL OR u.banned_until <= clock_timestamp());
+$$;
+--> statement-breakpoint
+REVOKE ALL ON FUNCTION public.exchange_widget_handoff(text, text, text, text, text, uuid, text),
+  public.read_widget_session(text, text, uuid) FROM PUBLIC, anon, authenticated;
+--> statement-breakpoint
+GRANT EXECUTE ON FUNCTION public.exchange_widget_handoff(text, text, text, text, text, uuid, text),
+  public.read_widget_session(text, text, uuid) TO service_role;
+`
