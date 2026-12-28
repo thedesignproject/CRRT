@@ -39,11 +39,21 @@ export async function extensionSession() {
   return response.data
 }
 
-async function request<T>(path: string, init?: RequestInit, expected: { accessToken?: string; userId?: string } = {}): Promise<T> {
+async function request<T>(path: string, init?: RequestInit, expectedAccessToken?: string): Promise<T> {
   const session = await extensionSession()
-  if(expected.accessToken !== undefined && session?.accessToken !== expected.accessToken)throw new Error('Sign-in changed; import stopped. Your local feedback is retained.')
+  if(expectedAccessToken !== undefined && session?.accessToken !== expectedAccessToken)throw new Error('Sign-in changed; import stopped. Your local feedback is retained.')
+  return send<T>(session, path, init)
+}
+
+/** Ties a widget request to the person who opened it: once another account is signed in, nothing is sent. */
+async function requestAs<T>(userId: string | undefined, path: string, init?: RequestInit): Promise<T> {
+  const session = await extensionSession()
+  if (session && userId !== undefined && session.userId !== userId) throw new Error('Your CRRT account changed. Nothing was sent.')
+  return send<T>(session, path, init)
+}
+
+async function send<T>(session: SessionSummary | null, path: string, init?: RequestInit): Promise<T> {
   if (!session) throw new Error('Sign in to CRRT from the extension')
-  if (expected.userId !== undefined && session.userId !== expected.userId) throw new Error('Your CRRT account changed. Nothing was sent.')
   const response = await fetch(`${import.meta.env.WXT_API_BASE.replace(/\/$/, '')}${path}`, {
     ...init,
     headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${session.accessToken}`, ...init?.headers },
@@ -55,43 +65,42 @@ async function request<T>(path: string, init?: RequestInit, expected: { accessTo
   return response.status === 204 ? undefined as T : response.json() as Promise<T>
 }
 
-// `userId` ties a request to the person who opened the widget: another account sends nothing.
 export async function listExtensionProjects(userId?: string) {
-  return request<ExtensionProject[]>('/v1/projects', undefined, { userId })
+  return requestAs<ExtensionProject[]>(userId, '/v1/projects')
 }
 
 export async function listPageComments(pageUrl: string, page = 1, projectId?: string, userId?: string) {
   const query = new URLSearchParams({ pageUrl, limit: '50', page: String(page), elementPointAnchors: '1' })
   if (projectId) query.set('projectId', projectId)
-  return request<{ items: ExtensionComment[]; total: number }>(`/v1/extension/comments?${query}`, undefined, { userId })
+  return requestAs<{ items: ExtensionComment[]; total: number }>(userId, `/v1/extension/comments?${query}`)
 }
 
 export async function listProjectComments(projectId: string, page = 1, userId?: string) {
   const query = new URLSearchParams({ projectId, limit: '50', page: String(page), elementPointAnchors: '1' })
-  return request<{ items: ExtensionComment[]; total: number }>(`/v1/extension/comments?${query}`, undefined, { userId })
+  return requestAs<{ items: ExtensionComment[]; total: number }>(userId, `/v1/extension/comments?${query}`)
 }
 
 export function createPageComment(input: { projectId?: string; pageUrl: string; selector: string; x: number; y: number; body: string; visibility?: 'shared' | 'internal'; targetType?: WireComment['targetType']; anchor?: WireComment['anchor']; screenshot: { base64: string; mimeType: string } | null }, userId?: string) {
-  return request<ExtensionComment>('/v1/extension/comments', { method: 'POST', body: JSON.stringify(input) }, { userId })
+  return requestAs<ExtensionComment>(userId, '/v1/extension/comments', { method: 'POST', body: JSON.stringify(input) })
 }
 
 export function updatePageComment(id: string, body: string, userId?: string) {
-  return request<ExtensionComment>(`/v1/extension/comments/${encodeURIComponent(id)}`, { method: 'PATCH', body: JSON.stringify({ body }) }, { userId })
+  return requestAs<ExtensionComment>(userId, `/v1/extension/comments/${encodeURIComponent(id)}`, { method: 'PATCH', body: JSON.stringify({ body }) })
 }
 
 export function deletePageComment(id: string, userId?: string) {
-  return request<void>(`/v1/extension/comments/${encodeURIComponent(id)}`, { method: 'DELETE' }, { userId })
+  return requestAs<void>(userId, `/v1/extension/comments/${encodeURIComponent(id)}`, { method: 'DELETE' })
 }
 
 export function getExternalWorkDraft(commentId: string, provider: 'github' | 'linear' | 'jira' = 'github', userId?: string) {
-  return request<ExternalWorkDraft>(`/v1/comments/${encodeURIComponent(commentId)}/external-work?provider=${provider}`, undefined, { userId })
+  return requestAs<ExternalWorkDraft>(userId, `/v1/comments/${encodeURIComponent(commentId)}/external-work?provider=${provider}`)
 }
 
 export function sendExternalWork(commentId: string, provider: 'github' | 'linear' | 'jira', draft: { title: string; body: string }, userId?: string) {
-  return request<{ issueNumber?: number; issueUrl?: string; externalUrl?: string; createdAt: string; created: boolean }>(
+  return requestAs<{ issueNumber?: number; issueUrl?: string; externalUrl?: string; createdAt: string; created: boolean }>(
+    userId,
     `/v1/comments/${encodeURIComponent(commentId)}/external-work`,
     { method: 'POST', body: JSON.stringify({ provider, draft }) },
-    { userId },
   )
 }
 
@@ -99,5 +108,5 @@ export function sendExternalWork(commentId: string, provider: 'github' | 'linear
 export function importLocalProject(projectId: string, name: string, comments: WireComment[], expectedAccessToken:string, signal?:AbortSignal) {
   return request<{ projectId: string; imported: number }>('/v1/extension/import', {
     method: 'POST', body: JSON.stringify({ projectId, name, comments }),signal,
-  },{accessToken:expectedAccessToken})
+  },expectedAccessToken)
 }
