@@ -37,7 +37,7 @@ afterEach(async () => {
   vi.useRealTimers(); vi.unstubAllGlobals(); vi.unstubAllEnvs()
 })
 
-it.each([429, 500, 503])('keeps the person signed in when a refresh is answered with %i', async (status) => {
+it.each([408, 429, 500, 503])('keeps the person signed in when a refresh is answered with %i', async (status) => {
   answer(status)
   client = createExtensionSupabase()
   expect(await settle(handleAuthMessage(client, { type: 'auth:get' }))).toEqual({ error: new Error('CRRT could not refresh your sign-in. Check your connection and try again.') })

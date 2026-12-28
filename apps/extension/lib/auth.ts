@@ -43,11 +43,11 @@ function summarize(session: Session | null): SessionSummary | null {
 let signingOut = false
 
 // The auth library ends the session for any refresh answer it does not know as
-// temporary, including 429 and 500. Report those as the 503 it retries with its
+// temporary, including 408, 429 and 500. Report those as the 503 it retries with its
 // own backoff. A refused token still ends the session, and sign-out is unchanged.
 async function refreshFetch(input: RequestInfo | URL, init?: RequestInit) {
   const response = await fetch(input, init)
-  const temporary = response.status === 429 || response.status >= 500
+  const temporary = [408, 429].includes(response.status) || response.status >= 500
   return temporary && !signingOut && String(input).includes('grant_type=refresh_token') ? new Response(null, { status: 503 }) : response
 }
 

@@ -506,6 +506,12 @@ function Review({ cloud, recording, screenUrl, cameraUrl, cameraSize, tab, setTa
   retryTranscript: () => Promise<void>
 }) {
   const player = useRef<HTMLVideoElement>(null)
+  useEffect(() => {
+    const shell = player.current!.parentElement!
+    // A picture-in-picture request still in progress would otherwise open after the
+    // player has gone and could play the recording again.
+    return () => shell.querySelectorAll('video').forEach((video) => { video.removeAttribute('src'); video.load() })
+  }, [])
   function syncCamera() {
     const screen = player.current, camera = cameraRef.current
     /* v8 ignore next -- the callback can race either video ref during teardown */

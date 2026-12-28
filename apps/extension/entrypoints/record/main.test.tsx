@@ -9,6 +9,7 @@ const mocks = vi.hoisted(() => ({
   saveRecording: vi.fn(),
   play: vi.fn().mockResolvedValue(undefined),
   pause: vi.fn(),
+  load: vi.fn(),
   requestPermission: vi.fn(),
   withTranscript: vi.fn(),
   listeners: new Set<(message: unknown) => unknown>(),
@@ -81,6 +82,7 @@ beforeEach(() => {
   }))
   Object.defineProperty(HTMLMediaElement.prototype, 'play', { configurable: true, value: mocks.play })
   Object.defineProperty(HTMLMediaElement.prototype, 'pause', { configurable: true, value: mocks.pause })
+  Object.defineProperty(HTMLMediaElement.prototype, 'load', { configurable: true, value: mocks.load })
   Object.defineProperty(HTMLMediaElement.prototype, 'srcObject', { configurable: true, writable: true, value: null })
   Object.defineProperty(URL, 'createObjectURL', { configurable: true, value: vi.fn(() => 'blob:recording') })
   Object.defineProperty(URL, 'revokeObjectURL', { configurable: true, value: vi.fn() })
@@ -567,6 +569,29 @@ it('removes loaded media and revokes its blob URL on sign-out', async () => {
   expect(document.querySelector('video')).toBeNull()
   expect(URL.revokeObjectURL).toHaveBeenCalledWith('blob:recording')
   expect(screen.getByRole('button', { name: 'Sign in to CRRT' })).toBeInTheDocument()
+})
+
+it('empties the player and its camera only when the account changes', async () => {
+  mocks.getRecording.mockResolvedValue({ ownerId: 'owner', id: 'local', title: 'Private recording', source: 'window', status: 'ready',
+    createdAt: '2026-12-27', durationMs: 1000, authorName: 'Owner', marks: [], transcript: [], transcriptionStatus: 'ready',
+    screenBlob: new Blob(['screen']), cameraBlob: new Blob(['camera']) })
+  history.replaceState(null, '', '/record.html?recording=local')
+  document.body.innerHTML = '<div id="root"></div>'
+  await import('./main')
+  await screen.findByText('Private recording')
+  const videos = [...document.querySelectorAll('video')]
+  expect(videos).toHaveLength(2)
+
+  fireEvent.click(screen.getByRole('button', { name: 'For agents' }))
+  fireEvent.timeUpdate(videos[0]!)
+  expect([...document.querySelectorAll('video')]).toEqual(videos)
+  expect(videos.map(video => video.getAttribute('src'))).toEqual(['blob:recording', 'blob:recording'])
+  expect(mocks.load).not.toHaveBeenCalled()
+
+  // Chrome can still float the removed elements, so they must hold nothing.
+  await act(async () => signOutRecorder())
+  expect(videos.map(video => video.hasAttribute('src'))).toEqual([false, false])
+  expect(mocks.load.mock.contexts).toEqual(videos)
 })
 
 it('drops a delayed recording read when the account changes', async () => {

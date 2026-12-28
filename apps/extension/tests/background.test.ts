@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 const state = vi.hoisted(() => ({
   changed: undefined as ((changes: Record<string, unknown>, area: string) => void) | undefined,
+  watchers: [] as ((changes: Record<string, unknown>, area: string) => void)[],
   listener: undefined as ((message: unknown, sender: unknown, respond: (response: unknown) => void) => boolean) | undefined,
   removed: undefined as ((tabId: number) => void) | undefined,
   activated: undefined as ((info: { windowId: number }) => void) | undefined,
@@ -24,7 +25,7 @@ const browser = vi.hoisted(() => ({
     onRemoved: { addListener: vi.fn((value) => { state.removed = value }) },
     onUpdated: { addListener: vi.fn((value) => { state.updated = value }) },
   },
-  storage: { onChanged: { addListener: vi.fn((listener) => { state.changed = listener }), removeListener: vi.fn() }, session: {
+  storage: { onChanged: { addListener: vi.fn((listener) => { state.watchers.push(listener) }), removeListener: vi.fn() }, session: {
     get: vi.fn(async (key: string) => ({ [key]: state.session[key] })),
     set: vi.fn(async (values: Record<string, unknown>) => { Object.assign(state.session, values) }),
     remove: vi.fn(async (key: string) => { delete state.session[key] }),
@@ -57,6 +58,8 @@ import { startHostedSignIn } from '../lib/hosted-auth'
 
 beforeEach(() => {
   vi.clearAllMocks(); state.listener = undefined; state.removed = undefined; state.updated = undefined; state.command = undefined; state.session = {}
+  // Chrome tells every listener about a change, in the order they were added.
+  state.watchers = []; state.changed = (changes, area) => state.watchers.forEach(listener => listener(changes, area))
   browser.tabs.get.mockImplementation(async (tabId: number) => ({ id: tabId, url: 'https://example.com' }))
   browser.tabs.sendMessage.mockResolvedValue({ ok: true })
   browser.tabs.update.mockResolvedValue(undefined)
@@ -723,6 +726,78 @@ it('relays auth invalidation and clears the integrated descriptor and overlay', 
   await vi.waitFor(() => expect(browser.tabs.sendMessage).toHaveBeenCalledWith(7, { type: 'record:overlay-remove', sessionId: 'active' }, { frameId: 0 }))
   expect(browser.windows.remove).toHaveBeenCalledWith(9)
   expect(state.session['crrt:recording-session']).toBeUndefined()
+})
+
+const setupSurface = { url: 'https://example.com', tab: { id: 7 }, frameId: 0 }
+const setupCommand = (command: unknown) => send({ type: 'record:surface-command', sessionId: recordingDescriptor()?.sessionId, command }, setupSurface)
+const recordingDescriptor = () => state.session['crrt:recording-session'] as { sessionId: string; ownerId?: string; snapshot: Record<string, unknown> } | undefined
+const chosen = { source: 'window', cameraEnabled: false, microphoneEnabled: false, status: 'setup' }
+const account = (id: string) => JSON.stringify({ user: { id } })
+
+// Opens the in-page recorder and changes every choice from its default.
+async function chooseRecorderSetup() {
+  ;(background as unknown as () => void)()
+  vi.mocked(isAuthMessage).mockReturnValue(false)
+  browser.tabs.query.mockResolvedValue([{ id: 7, url: 'https://example.com' }])
+  await send({ type: 'record:open' })
+  await send({ type: 'record:surface-ready', sessionId: recordingDescriptor()!.sessionId }, setupSurface)
+  await setupCommand({ kind: 'source.changed', source: 'window' })
+  await setupCommand({ kind: 'camera.toggled' })
+  await setupCommand({ kind: 'microphone.toggled' })
+  expect(recordingDescriptor()!.snapshot).toMatchObject(chosen)
+}
+
+// Leaves out the side Chrome leaves out when the key was missing, then waits for the queue to empty.
+async function changeAccount(oldValue?: unknown, newValue?: unknown, area = 'local') {
+  state.changed!({ 'sb-project-auth-token': { ...(oldValue === undefined ? {} : { oldValue }), ...(newValue === undefined ? {} : { newValue }) } }, area)
+  await send({ type: 'record:surface-ready', sessionId: 'none' }, setupSurface)
+}
+
+it.each(['running', 'restarted'])('keeps an open recorder and its choices on a first sign-in with the worker %s, and still checks the owner at Start', async (worker) => {
+  await chooseRecorderSetup()
+  if (worker === 'restarted') {
+    state.watchers = []
+    vi.resetModules()
+    ;((await import('../entrypoints/background')).default as unknown as () => void)()
+    vi.mocked((await import('../lib/auth')).isAuthMessage).mockReturnValue(false)
+  }
+  await changeAccount(undefined, account('owner'))
+  expect(recordingDescriptor()).toMatchObject({ snapshot: chosen })
+  expect(browser.tabs.sendMessage).not.toHaveBeenCalledWith(7, expect.objectContaining({ type: 'record:overlay-remove' }), expect.anything())
+
+  const auth = vi.mocked((await import('../lib/auth')).handleAuthMessage)
+  auth.mockResolvedValue(null)
+  await expect(setupCommand({ kind: 'start' })).resolves.toMatchObject({ ok: false, error: 'Sign in to CRRT to record.' })
+  expect(browser.offscreen.createDocument).not.toHaveBeenCalled()
+  auth.mockResolvedValue({ userId: 'owner', email: 'owner@example.test', accessToken: 'owner-token' })
+  await expect(setupCommand({ kind: 'start' })).resolves.toMatchObject({ ok: true })
+  expect(browser.runtime.sendMessage).toHaveBeenCalledWith(expect.objectContaining({ type: 'record:offscreen-start', ownerId: 'owner', snapshot: expect.objectContaining(chosen) }))
+})
+
+it.each([
+  ['someone signs out', [[account('owner')]]],
+  ['someone signs out and the next person signs in', [[account('owner')], [undefined, account('next')]]],
+  ['one account replaces another', [[account('owner'), account('next')]]],
+  ['the account changes right after a first sign-in', [[undefined, account('owner')], [account('owner'), account('next')]]],
+  ['the stored session was damaged', [['{', account('next')]]],
+  ['the stored session was empty', [[null, account('next')]]],
+])('clears an open recorder when %s', async (_, changes) => {
+  await chooseRecorderSetup()
+  for (const [before, after] of changes) await changeAccount(before, after)
+  expect(recordingDescriptor()).toBeUndefined()
+  expect(browser.tabs.sendMessage).toHaveBeenCalledWith(7, expect.objectContaining({ type: 'record:overlay-remove' }), { frameId: 0 })
+})
+
+it.each([
+  ['a recording is running', { ownerId: 'owner', snapshot: { ...chosen, status: 'recording' } }],
+  ['the setup already has an owner', { ownerId: 'owner', snapshot: chosen }],
+  ['the recorder is past setup without an owner', { snapshot: { ...chosen, status: 'recording' } }],
+])('clears on a sign-in while %s', async (_, descriptor) => {
+  await chooseRecorderSetup()
+  Object.assign(recordingDescriptor()!, descriptor)
+  await changeAccount(undefined, account('owner'))
+  expect(recordingDescriptor()).toBeUndefined()
+  expect(browser.runtime.sendMessage).toHaveBeenCalledWith({ type: 'record:offscreen-account-invalidated', target: 'offscreen' })
 })
 
 it('rejects an offscreen restart for an unrelated or changed account, or after the descriptor is cleared', async () => {

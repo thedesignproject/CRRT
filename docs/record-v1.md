@@ -33,7 +33,8 @@ Signing out or switching accounts closes the previous account’s review and
 library views, including a picture-in-picture window, and discards any
 unfinished capture. The popup asks before its Sign out button does that.
 An expired session or a connection problem is not a sign-out: local recordings
-stay available and capture continues.
+stay available and capture continues. When nobody was signed in, signing in keeps
+an open recorder and its source, camera and microphone choices.
 
 Closing the recorded tab ends the capture and saves it without opening the
 player. Restart checks the account before it discards the current take. If the

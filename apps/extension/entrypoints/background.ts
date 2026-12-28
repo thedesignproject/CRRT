@@ -1,7 +1,7 @@
 import { browser } from 'wxt/browser'
 import { defineBackground } from 'wxt/utils/define-background'
 import { createExtensionSupabase, handleAuthMessage, isAuthMessage, signedInOwner } from '../lib/auth'
-import { watchExtensionAccount } from '../lib/auth-storage'
+import { extensionAuthStorageKey, watchExtensionAccount } from '../lib/auth-storage'
 import { relayFrameMessage } from '../lib/frame-channel'
 import { startHostedSignIn, type HostedAuthMessage } from '../lib/hosted-auth'
 import { hasAcceptedDisclosure } from '../lib/disclosure'
@@ -530,12 +530,22 @@ export default defineBackground(() => {
     return client ??= createExtensionSupabase()
   }
   let recordingAuth = new AbortController()
+  // Registered before the account watcher, so it has already run for the same change.
+  // Only a missing old value proves that nobody was signed in; a damaged one does not.
+  const accountKey = extensionAuthStorageKey(import.meta.env.WXT_SUPABASE_URL)
+  let firstSignIn = false
+  browser.storage.onChanged.addListener((changes, area) => {
+    firstSignIn = area === 'local' && accountKey in changes && changes[accountKey]!.oldValue === undefined
+  })
   watchExtensionAccount(() => {
+    const keepSetup = firstSignIn
     recordingAuth.abort()
     recordingAuth = new AbortController()
     void browser.runtime.sendMessage({ type: 'record:offscreen-account-invalidated', target: 'offscreen' }).catch(() => undefined)
     void withTabOperation(-1, async () => {
       const current = await recordingSession()
+      // Start stores the owner before anything is captured, so this setup has never been used.
+      if (keepSetup && current && !current.ownerId && current.snapshot.status === 'setup') return
       if (current) await clearIntegratedRecording(current)
     }).catch(() => undefined)
   })
