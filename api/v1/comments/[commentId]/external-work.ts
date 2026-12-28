@@ -6,6 +6,7 @@ import { requireProjectCapability, requireProjectCommentCapability, requireUser 
 import { createDefaultCommentIssueContent } from '../../../_lib/comment-issue-content.js'
 import { isGitHubInstallationActive } from '../../../_lib/github-app.js'
 import { formatGithubIssueBody } from '../../../_lib/github-issues.js'
+import { sameConnection } from '../../../_lib/integration-connection.js'
 import { getJiraAccessToken } from '../../../_lib/jira-connection.js'
 import { createJiraIssue, getJiraDestinations } from '../../../_lib/jira.js'
 import { getLinearAccessToken } from '../../../_lib/linear-connection.js'
@@ -130,6 +131,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
             await releaseCommentExternalWork(claim.id, leaseToken)
             return
           }
+          if (!sameConnection(integration, await getProjectIntegration(publicComment.projectId, provider))) throw new Error('integration_changed')
           if (!(await beginTrackerDispatch(publicComment.projectId, commentId, user.userId, leaseToken, claim.id))) throw new Error(`${provider}_issue_creation_in_progress`)
           dispatchStarted = true
           const result = provider === 'linear'
@@ -192,6 +194,9 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
   } catch (error) {
     const code = error instanceof Error ? error.message : ''
     if (code === 'forbidden') return jsonError(req, res, 403, 'Forbidden', error)
+    if (code === 'integration_changed') {
+      return jsonError(req, res, 409, 'This connection was changed or disconnected in the meantime, so nothing was sent. Check it in Project settings, then try again.')
+    }
     const status = code.includes('recovery_pending') || code.includes('creation_in_progress')
       ? 409
       : code.startsWith('linear_') || code.startsWith('jira_') ? 502 : 500

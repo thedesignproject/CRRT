@@ -160,6 +160,15 @@ describe('Jira project integration API', () => {
     expect(res.body).toMatchObject({ connected: false, workspace: 'Acme Jira', selectedDestinationId: null })
   })
 
+  it('asks for a reload when the connection changes while its token is prepared', async () => {
+    vi.mocked(getProjectIntegration).mockResolvedValue(integration as never)
+    vi.mocked(getJiraAccessToken).mockRejectedValueOnce(new Error('integration_changed'))
+    const res = mockRes()
+    await call({ method: 'GET', query: { projectId: 'p' }, headers: {} }, res)
+    expect(res.statusCode).toBe(409)
+    expect(res.body).toEqual({ error: expect.stringContaining('Reload it') })
+  })
+
   it('maps known setup errors to conflicts and unknown failures to a safe gateway error', async () => {
     for (const message of ['missing_jira_oauth_credentials', 'jira_reauthorization_required']) {
       vi.mocked(getProjectMember).mockRejectedValueOnce(new Error(message))
