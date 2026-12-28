@@ -41,7 +41,11 @@ export function ConnectPage({ apiBase, accessToken, email }: { apiBase: string; 
       // Loading the page again here would stop the dashboard from recognizing this window.
       timer = window.setTimeout(() => setError('This connection may not have finished. Check Project settings in CRRT, and start again if it is not connected there.'), HANDOFF_MS)
     }
-    let timer = window.setTimeout(() => setHandingOff(false), HANDOFF_MS)
+    let timer = window.setTimeout(() => {
+      // Stop here rather than in the cleanup, which can run later: from now on the review owns the result.
+      window.removeEventListener('message', onMessage)
+      setHandingOff(false)
+    }, HANDOFF_MS)
     window.addEventListener('message', onMessage)
     opener.postMessage({ type: 'crrt:connect-ready', provider, attempt }, window.location.origin)
     return () => {

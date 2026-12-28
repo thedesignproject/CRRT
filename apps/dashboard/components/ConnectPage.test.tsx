@@ -226,6 +226,20 @@ it.each([[0, true], [1_400, true], [1_600, false]])('redeems the code once when 
   expect(screen.queryAllByRole('button', { name: 'Connect Linear' })).toHaveLength(handedOver ? 0 : 1)
 })
 
+it('keeps the result for its own review when a request arrives right as the time ends', async () => {
+  const { settings, received, pass } = openFromSettings({ delay: 1_600 })
+  await act(async () => {
+    vi.advanceTimersByTime(1_500)
+    // Still inside act, so the page has not rendered or cleaned up yet.
+    window.dispatchEvent(new MessageEvent('message', { origin: window.location.origin, source: settings as unknown as Window, data: { type: 'crrt:connect-request', attempt: 'mine' } }))
+  })
+  expect(settings.postMessage.mock.calls.map(([message]) => message.type)).toEqual(['crrt:connect-ready'])
+  expect(screen.getByRole('button', { name: 'Connect Linear' })).toBeInTheDocument()
+  expect(await pass(4_000)).toEqual([])
+  expect(received).not.toHaveBeenCalled()
+  expect(fetcher).toHaveBeenCalledOnce()
+})
+
 it.each([
   ['the settings page leaves', () => {}],
   ['the settings window closes', () => { Object.defineProperty(window, 'opener', { configurable: true, value: null }) }],
