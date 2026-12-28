@@ -192,6 +192,8 @@ POST /api/v1/audits/:auditId/cancel
 
 Creation requires `Idempotency-Key`. Project runs use a Supabase bearer token and `projectKey`. Anonymous runs use the returned signed `X-Audit-Session` value for subsequent creation and the per-audit `X-Audit-Token` for reads or cancellation; tokens are never placed in URLs. The server stores hashes only.
 
+Anonymous audits are limited per client address. Hosted Vercel production and preview read it from `X-Forwarded-For`; everywhere else it is the connecting socket's address, so behind a reverse proxy all visitors share one anonymous allowance. If no valid address is available, creation returns 503.
+
 Set `AUDIT_FEATURE_ENABLED=true`, `AUDIT_ANONYMOUS_ENABLED=true`, and a random `AUDIT_TOKEN_SECRET` of at least 32 characters. The exact demo host `demo.crrt.ai` uses deterministic evidence without DNS or AI; every other URL must resolve publicly and uses the Vercel Workflow/Sandbox environment plus `AI_API_BASE_URL`, `AI_API_KEY`, and `AI_MODEL`. Set `AI_CRITIC_MODEL` to use a separate, faster Critic model; it falls back to `AI_MODEL` when omitted. Gateway 429 responses release the stage lease, back off durably, and finish as a partial zero-finding report if capacity remains unavailable. Never commit real secrets.
 
 `bun run local:dev` runs live audit stages inline because its custom Bun API server does not expose Workflow SDK queue handlers. URL exploration still runs in an isolated `node:24-alpine` Docker container; pull that image before the first live local audit. The server binds only to loopback and lets unexpired anonymous reports reopen across local browser profiles without a capability token. Production always requires capability headers and uses Vercel Workflow and Vercel Sandbox.
