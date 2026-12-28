@@ -26,6 +26,18 @@ import { SpeechInputButton } from './voice'
 import { SelectorFrame } from './SelectorFrame'
 import { ConversationDetails, conversationComments, conversationSelector, conversationTarget, hostedComments, positionAt, savedPosition } from './conversation'
 
+function openHttpUrl(value: string) {
+  let url: URL
+  try {
+    url = new URL(value)
+  } catch {
+    return
+  }
+  if (url.protocol !== 'https:' && url.protocol !== 'http:') return
+  const opened = window.open(url.href, '_blank', 'noopener,noreferrer')
+  if (opened) opened.opener = null
+}
+
 function clearNativeSelection() {
   window.getSelection()?.removeAllRanges()
 }
@@ -1121,8 +1133,7 @@ function FeedbackWidgetInner({
     try {
       const prepared = await personalComments.externalWork.prepare(provider, commentId)
       if (prepared.existingUrl) {
-        const opened = window.open(prepared.existingUrl, '_blank', 'noopener,noreferrer')
-        if (opened) opened.opener = null
+        openHttpUrl(prepared.existingUrl)
         return
       }
       setExternalWork({ provider, commentId, destination: prepared.destination, title: prepared.title, body: prepared.body, busy: false, error: '' })
@@ -1141,8 +1152,7 @@ function FeedbackWidgetInner({
     try {
       const result = await personalComments.externalWork.send(request.provider, request.commentId, { title: request.title.trim(), body: request.body.trim() })
       setExternalWork(null)
-      const opened = window.open(result.issueUrl, '_blank', 'noopener,noreferrer')
-      if (opened) opened.opener = null
+      openHttpUrl(result.issueUrl)
     } catch (error) {
       setExternalWork({
         ...request,
@@ -2112,7 +2122,7 @@ function FeedbackWidgetInner({
                   onClick={() => {
                     if (isEditing || isMenuOpen) return
                     if (isCurrentPage) { setSelectedPin(c.id); highlightElement(c.selector) }
-                    else window.open(c.pageUrl, '_blank', 'noopener,noreferrer')
+                    else openHttpUrl(c.pageUrl)
                   }}
                   style={{
                     padding: '14px 16px',
