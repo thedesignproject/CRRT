@@ -1,12 +1,16 @@
 import type { VercelRequest, VercelResponse } from '@vercel/node'
 import { getRepoConfig } from '../../../_lib/store.js'
 import { buildGitHubAuthorizeUrl, createWidgetGithubState } from '../../../_lib/widget-github-auth.js'
+import { isWidgetGithubOriginAllowed } from '../../../_lib/widget-github-origin.js'
+import { widgetOrigin } from '../../../../src/lib/widgetAuthContract.js'
 import { getStringQuery, handleOptions, jsonError, methodNotAllowed } from '../../../_lib/http.js'
 
 function parseOrigin(value: string | undefined) {
   if (!value) return null
   try {
-    return new URL(value).origin
+    const url = new URL(value)
+    if (url.protocol !== 'https:' && url.protocol !== 'http:') return null
+    return widgetOrigin(url.origin)
   } catch {
     return null
   }
@@ -22,6 +26,9 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
   if (!origin) return jsonError(req, res, 400, 'Missing or invalid origin')
 
   try {
+    if (!await isWidgetGithubOriginAllowed(projectKey, origin)) {
+      return jsonError(req, res, 403, 'Website is not allowed for this project')
+    }
     const config = await getRepoConfig(projectKey)
     if (!config?.githubOwner || !config.githubRepo) {
       return jsonError(req, res, 409, 'GitHub repo is not configured')
