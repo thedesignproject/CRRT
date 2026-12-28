@@ -1,7 +1,6 @@
 import { createHmac } from 'node:crypto'
-import { isIP } from 'node:net'
-import ipaddr from 'ipaddr.js'
 import type { VercelRequest } from '@vercel/node'
+import { trustedClientIp } from './client-ip.js'
 import { getServiceSupabase } from './supabase.js'
 
 export class TranscriptionLimitError extends Error {
@@ -14,11 +13,9 @@ function limit(name: string, fallback: number, max = Number.MAX_SAFE_INTEGER) {
   return value
 }
 export async function reserveTranscription(req: VercelRequest, bytes: number) {
-  // Vercel overwrites X-Forwarded-For at ingress. Other runtimes must use
-  // their socket peer; arbitrary forwarding headers/Origin are not identity.
-  const address = process.env.VERCEL === '1' ? req.headers['x-forwarded-for'] : req.socket?.remoteAddress
-  if (typeof address !== 'string' || !isIP(address.trim()) || address.includes('%')) throw unavailable()
-  return reserveIdentity(ipaddr.process(address.trim()).toNormalizedString(), bytes)
+  const address = trustedClientIp(req)
+  if (address === null) throw unavailable()
+  return reserveIdentity(address, bytes)
 }
 // Owners cannot reset their allowance by creating or retrying recordings.
 // Both entry points share the same atomic global budget in the existing RPC.
