@@ -107,6 +107,7 @@ it('keeps polling for signed state and stops after unmount', async () => {
   const { unmount } = render(<RecordingCloud signal={new AbortController().signal} recording={recording(true)} changed={vi.fn()} />)
   await act(async () => { await vi.advanceTimersByTimeAsync(10_000) })
   expect(mocks.playback).toHaveBeenCalledTimes(2)
+  expect(mocks.playback).toHaveBeenLastCalledWith('remote', 'owner')
   unmount(); await act(async () => { await vi.advanceTimersByTimeAsync(10_000) })
   expect(mocks.playback).toHaveBeenCalledTimes(2)
 })
