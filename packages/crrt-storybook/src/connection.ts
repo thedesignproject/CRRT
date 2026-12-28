@@ -67,7 +67,8 @@ export async function fetchConnectionState(
     const token = getScopedToken(input);
     const response = await fetchImpl(
       `${apiBase}/v1/storybook/connections/${encodeURIComponent(input.connectionId)}/eligibility`,
-      { credentials: "omit", headers: token ? { Authorization: `Bearer ${token}` } : {} },
+      // Browsers queue same-URL requests behind an unanswered cacheable one, which would stall the check after sign-out.
+      { cache: "no-store", credentials: "omit", headers: token ? { Authorization: `Bearer ${token}` } : {} },
     );
     const data = (await response.json().catch(() => null)) as {
       state?: string;

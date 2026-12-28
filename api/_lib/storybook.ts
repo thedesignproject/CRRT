@@ -7,7 +7,7 @@ import { getServiceSupabase } from './supabase.js'
 import { mapComment, getProject, getProjectMember } from './store.js'
 import { resolveWidgetAgentAccess } from './billing/agent-entitlement.js'
 import { parsePlanFailure, PLAN_MESSAGES } from './billing/plan-errors.js'
-import { assertWidgetPage, assertWidgetProject, createWidgetHandoff, exchangeWidgetHandoff, requireWidgetSession, WidgetSessionError } from './widget-session.js'
+import { assertWidgetPage, assertWidgetProject, createWidgetHandoff, exchangeWidgetHandoff, requireWidgetSession, revokeWidgetSession, WidgetSessionError } from './widget-session.js'
 import { widgetOrigin } from '../../src/lib/widgetAuthContract.js'
 import { notifyProjectMembersOfCommentActivityInBackground, sendCommentActivityEmailInBackground } from './comment-activity.js'
 
@@ -230,7 +230,7 @@ const operations = {
   validate: { methods: ['POST'], authenticated: false, run: (req: VercelRequest) => pairing(req, false), status: 200 },
   claim: { methods: ['POST'], authenticated: false, run: (req: VercelRequest) => pairing(req, true), status: 200 },
   handoff: { methods: ['POST'], authenticated: true, run: handoff, status: 201 },
-  exchange: { methods: ['POST'], authenticated: false, run: exchange, status: 200 },
+  exchange: { methods: ['POST', 'DELETE'], authenticated: false, run: exchange, status: 200 },
   eligibility: { methods: ['GET'], authenticated: false, run: eligibility, status: 200 },
   comments: { methods: ['POST'], authenticated: false, run: comments, status: 201 },
   manage: { methods: ['GET', 'DELETE'], authenticated: true, run: manage, status: 200 },
@@ -251,6 +251,10 @@ export function storybookHandler(operation: keyof typeof operations) {
       if (['eligibility', 'comments', 'exchange'].includes(operation) && !origin) throw new StorybookError(403, 'access_denied', 'A browser origin is required')
       if (req.method === 'OPTIONS') return res.status(204).end()
       if (!(config.methods as readonly string[]).includes(req.method!)) return res.status(405).json({ code: 'method_not_allowed', message: 'Method not allowed' })
+      if (operation === 'exchange' && req.method === 'DELETE') {
+        await revokeWidgetSession(req, parse(id, req.query.connectionId))
+        return res.status(204).end()
+      }
       let user: AuthenticatedUser | null = null
       if (config.authenticated) {
         // Preserve exact-origin CORS even when requireUser writes an error.
