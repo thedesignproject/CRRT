@@ -180,3 +180,26 @@ describe('<GitHubRepositorySettings />', () => {
     expect(fetchMock).toHaveBeenCalledTimes(2)
   })
 })
+
+it.each([['reads the connection again', 1], ['requests nothing more once the panel is closed', 0]])('after a failed connect, %s', async (_name, reads) => {
+  let fail!: (response: Response) => void
+  const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
+    if (init?.method === 'PATCH') return new Promise<Response>((resolve) => { fail = resolve })
+    return json(url.endsWith('/repo-config') ? repoConfig('disconnected') : { installUrl: 'https://github.com/apps/crrt/installations/new', installations: [] })
+  })
+  vi.stubGlobal('fetch', fetchMock)
+  const popup = { closed: false } as Window
+  vi.spyOn(window, 'open').mockReturnValue(popup)
+  const view = render(<GitHubRepositorySettings {...props} />)
+  fireEvent.click(await screen.findByRole('button', { name: 'Connect GitHub' }))
+  fireEvent.click(await screen.findByRole('button', { name: 'Install the CRRT GitHub App' }))
+  act(() => { window.dispatchEvent(new MessageEvent('message', { origin: API, source: popup, data: installMessage() })) })
+  fireEvent.click(await screen.findByRole('button', { name: 'Connect repository' }))
+  await waitFor(() => expect(fail).toBeDefined())
+  if (reads === 0) view.unmount()
+  const seen = fetchMock.mock.calls.length
+  await act(async () => { fail(json({ error: 'GitHub is down' }, 502)) })
+  await act(async () => {})
+  expect(fetchMock.mock.calls.length - seen).toBe(reads)
+  if (reads) expect(await screen.findByText('GitHub is down')).toBeInTheDocument()
+})

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { listComments, type CommentRecord } from '../api'
 import { getMockComments, mocksEnabled } from '../lib/mocks'
+import { useMounted } from './useMounted'
 
 export interface UseCommentsResult {
   comments: CommentRecord[]
@@ -22,8 +23,10 @@ export function useComments(apiBase: string, accessToken: string, projectId: str
   const [error, setError] = useState<string | null>(null)
   const activeProjectRef = useRef<string | null>(null)
   const refreshSequence = useRef(0)
+  const mounted = useMounted()
 
   const loadComments = useCallback(async (background = false, canApply: () => boolean = () => true) => {
+    if (!mounted.current) return
     const sequence = ++refreshSequence.current
     activeProjectRef.current = projectId
 
