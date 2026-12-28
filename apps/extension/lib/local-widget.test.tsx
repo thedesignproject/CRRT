@@ -1,5 +1,6 @@
 import {act,cleanup,render,screen,waitFor}from'@testing-library/react'
 import {afterEach,expect,it,vi}from'vitest'
+vi.hoisted(()=>vi.stubEnv('WXT_SUPABASE_URL','https://project.supabase.test'))
 const rendered=vi.hoisted(()=>vi.fn())
 const sendMessage=vi.hoisted(()=>vi.fn())
 const changed=vi.hoisted(()=>vi.fn())
@@ -49,6 +50,5 @@ it.each(['slow','failed'])('removes the previous account’s widget during a %s 
  await refresh();expect(screen.getByText('Widget')).toBeInTheDocument()
  rendered.mockClear();vi.mocked(extensionSession).mockResolvedValue(account('bea@example.test'))
  await refresh()
- if(kind==='slow'){expect(screen.queryByText('Widget')).toBeNull();expect(rendered).not.toHaveBeenCalled()}
- else expect(rendered).toHaveBeenLastCalledWith(expect.objectContaining({projectId:'',personalComments:localComments}))
+ expect(screen.queryByText('Widget')).toBeNull();expect(rendered).not.toHaveBeenCalled()
 })

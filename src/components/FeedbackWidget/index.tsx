@@ -648,11 +648,14 @@ function FeedbackWidgetInner({
     if (samePerson && previous.accessToken === accessToken) return
     // Signing in as a guest, or having a session refused, keeps the draft and any send already started.
     shown.current = { person, accessToken, draft: samePerson ? previous.draft : {} }
+    // An open edit stays with its comment, unless signing in reveals a comment that guests could not see.
+    if (!samePerson || !editingId || (accessToken && !comments.some((item) => item.id === editingId))) {
+      setSelectedPin(null)
+      setEditingId(null)
+      setEditText('')
+    }
     setComments([])
-    setSelectedPin(null)
     setHoveredPin(null)
-    setEditingId(null)
-    setEditText('')
     setMenuOpenId(null)
     externalWorkRequestRef.current = false
     setExternalWork(null)
@@ -700,6 +703,8 @@ function FeedbackWidgetInner({
   }, [Boolean(conversation), Boolean(comment)])
 
   const refreshFeedback = useRef<(() => void) | null>(null)
+  /** Moves with every change shown on screen. A list requested before that is out of date. */
+  const writes = useRef(0)
   useEffect(() => {
     if (conversation) return
     let cancelled = false
@@ -707,12 +712,14 @@ function FeedbackWidgetInner({
     let displayed = 0
     const refresh = async () => {
       const version = ++requested
+      const written = writes.current
       const isCurrent = () => !cancelled && version > displayed
       try {
         const fresh = await (personalComments
           ? personalComments.list(currentUrl)
           : fetchProjectComments(apiBase, projectId, (required) => { if (isCurrent()) setPrivateProject(required) }))
         if (!isCurrent()) return
+        if (written !== writes.current) { void refresh(); return }
         displayed = version
         setComments(fresh.map(normalizeCommentAnchor))
       } catch (error) {
@@ -949,6 +956,7 @@ function FeedbackWidgetInner({
         setPrivateProject(true); setShowNameModal(true); pendingSendAfterName.current = true
       }))
       if (!data || !sameDraft()) return
+      writes.current++
 
       const newComment: Comment = {
         id: data.id ?? crypto.randomUUID(),
@@ -1146,10 +1154,12 @@ function FeedbackWidgetInner({
   // Optimistic: show the new status now, roll back and explain if the server refuses.
   async function updateStatus(commentId: string, reviewStatus: ReviewStatus, previous: ReviewStatus) {
     const started = shown.current
+    writes.current++
     setComments((prev) => prev.map((c) => c.id === commentId ? { ...c, reviewStatus } : c))
     try {
       await apiPatchReviewStatus(apiBase, commentId, reviewStatus)
       if (shown.current !== started) return
+      writes.current++
       setApiError('')
     } catch (error) {
       if (shown.current !== started) return
@@ -1164,6 +1174,7 @@ function FeedbackWidgetInner({
       if (personalComments) await personalComments.remove(commentId)
       else await apiDeleteComment(apiBase, commentId, projectId)
       if (shown.current !== started) return
+      writes.current++
       setApiError('')
       setComments((prev) => prev.filter((c) => c.id !== commentId))
     } catch (error) {
@@ -1175,15 +1186,16 @@ function FeedbackWidgetInner({
     if (!editText.trim()) return
     const text = editText.trim()
     const started = shown.current
-    if (personalComments) {
-      try {
-        await personalComments.update(commentId, text)
-        if (shown.current !== started) return
-        setApiError('')
-      } catch (error) {
-        if (shown.current === started) setApiError((error as Error).message)
-        return
-      }
+    // Only a refused session leaves an edit open without an account to save it.
+    if (!personalComments) { setApiError(new WidgetRequestError(401).message); return }
+    try {
+      await personalComments.update(commentId, text)
+      if (shown.current !== started) return
+      writes.current++
+      setApiError('')
+    } catch (error) {
+      if (shown.current === started) setApiError((error as Error).message)
+      return
     }
     setComments((prev) => prev.map((c) => c.id === commentId ? { ...c, body: text } : c))
     setEditingId(null)

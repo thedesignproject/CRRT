@@ -18,6 +18,7 @@ vi.mock('../lib/local-feedback', async () => {
     update: api.updatePageComment, remove: api.deletePageComment,
   } }
 })
+vi.hoisted(() => vi.stubEnv('WXT_SUPABASE_URL', 'https://project.supabase.test'))
 const storage = vi.hoisted(() => ({ addListener: vi.fn(), removeListener: vi.fn() }))
 const sendMessage = vi.hoisted(() => vi.fn())
 const disconnectPageHost = vi.hoisted(() => vi.fn())
@@ -141,14 +142,14 @@ it('uses the selected project for authenticated extension comments', async () =>
   expect(extensionComments({ publicKey: 'legacy', name: 'Legacy project' }).audience)
     .toMatchObject({ canChoose: false })
   await expect(adapter.list(location.href.split('#')[0])).resolves.toHaveLength(1)
-  expect(listProjectComments).toHaveBeenCalledWith('project', 1)
+  expect(listProjectComments).toHaveBeenCalledWith('project', 1, undefined)
   await adapter.create({
     projectId: 'project', pageUrl: location.href.split('#')[0], selector: '#target', x: 1, y: 2,
     body: 'Project feedback', targetType: 'element_point', anchor: null,
   })
   expect(createPageComment).toHaveBeenCalledWith(expect.objectContaining({
     projectId: 'project', body: 'Project feedback', visibility: 'internal',
-  }))
+  }), undefined)
   expect(adapter.externalWork).toBeUndefined()
 
   const tracker = extensionComments({
@@ -179,7 +180,7 @@ it('uses the selected project for authenticated extension comments', async () =>
   await guest.create({
     pageUrl: location.href, selector: '#target', x: 1, y: 2, body: 'Guest feedback',
   })
-  expect(createPageComment).toHaveBeenLastCalledWith(expect.objectContaining({ visibility: 'shared' }))
+  expect(createPageComment).toHaveBeenLastCalledWith(expect.objectContaining({ visibility: 'shared' }), undefined)
 })
 
 it('renders selectable member and locked guest audiences in the composer', async () => {
@@ -199,7 +200,7 @@ it('renders selectable member and locked guest audiences in the composer', async
   expect(changeAudience).toHaveBeenCalledWith('shared')
   fireEvent.change(memberComposer, { target: { value: 'Internal note' } })
   fireEvent.click(view.getByRole('button', { name: 'Send' }))
-  await waitFor(() => expect(createPageComment).toHaveBeenCalledWith(expect.objectContaining({ visibility: 'internal' })))
+  await waitFor(() => expect(createPageComment).toHaveBeenCalledWith(expect.objectContaining({ visibility: 'internal' }), undefined))
   view.unmount()
 
   const guest = extensionComments({
@@ -308,7 +309,7 @@ it('lets internal members edit and confirm a manual GitHub handoff from the exte
   fireEvent.change(title, { target: { value: 'Edited title' } })
   fireEvent.change(view.ui.getByRole('textbox', { name: 'External work description' }), { target: { value: 'Edited body' } })
   fireEvent.click(view.ui.getByRole('button', { name: 'Create issue' }))
-  await waitFor(() => expect(sendExternalWork).toHaveBeenCalledWith('c1', 'github', { title: 'Edited title', body: 'Edited body' }))
+  await waitFor(() => expect(sendExternalWork).toHaveBeenCalledWith('c1', 'github', { title: 'Edited title', body: 'Edited body' }, 'user-1'))
   expect(open).toHaveBeenCalledWith('https://github.com/acme/store/issues/1', '_blank', 'noopener,noreferrer')
 })
 
@@ -335,13 +336,13 @@ it('cancels the provider picker safely and prepares Linear and Jira handoffs', a
   await openPicker()
   fireEvent.click(view.ui.getByRole('button', { name: 'Linear' }))
   expect(await view.ui.findByRole('dialog')).toHaveTextContent('Send to Linear')
-  expect(getExternalWorkDraft).toHaveBeenCalledWith('c1', 'linear')
+  expect(getExternalWorkDraft).toHaveBeenCalledWith('c1', 'linear', 'user-1')
   fireEvent.click(view.ui.getByRole('button', { name: 'Cancel' }))
   vi.mocked(getExternalWorkDraft).mockResolvedValueOnce({ provider: 'jira', connected: true, destination: 'WEB · Website', existing: null, draft: { title: 'Jira title', body: 'Jira body' } })
   await openPicker()
   fireEvent.click(view.ui.getByRole('button', { name: 'Jira' }))
   expect(await view.ui.findByRole('dialog')).toHaveTextContent('Send to Jira')
-  expect(getExternalWorkDraft).toHaveBeenCalledWith('c1', 'jira')
+  expect(getExternalWorkDraft).toHaveBeenCalledWith('c1', 'jira', 'user-1')
 })
 
 it('opens an existing handoff safely and hides handoff actions for rejected feedback', async () => {
@@ -525,13 +526,13 @@ it('preserves a draft and screenshot when tokens refresh for the same account', 
   const textarea = await selectTarget(view)
   fireEvent.change(textarea, { target: { value: 'Do not lose this draft' } })
   vi.mocked(extensionSession).mockResolvedValue({ email: 'user@example.com', accessToken: 'refreshed-token', userId: 'user-1' })
-  await act(async () => { storage.addListener.mock.calls[0][0]() })
+  await act(async () => { storage.addListener.mock.calls[1][0]() })
   expect(view.ui.getByPlaceholderText('Leave your comment…')).toBe(textarea)
   expect(textarea).toHaveValue('Do not lose this draft')
   expect(view.ui.getByRole('button', { name: 'Remove screenshot' })).toBeInTheDocument()
   expect(view.ui.getByTitle('Signed in as user@example.com')).toHaveTextContent('U')
   vi.mocked(extensionSession).mockRejectedValueOnce(new Error('refresh offline'))
-  await act(async () => { storage.addListener.mock.calls[0][0]() })
+  await act(async () => { storage.addListener.mock.calls[1][0]() })
   expect(textarea).toHaveValue('Do not lose this draft')
 })
 
@@ -549,14 +550,14 @@ it('ignores stale account refreshes and failures after unmount, and handles init
   let resolve!: (session: any) => void, reject!: (error: Error) => void
   vi.mocked(extensionSession).mockReturnValueOnce(new Promise((done) => { resolve = done }))
   const view = setup()
-  await act(async () => { storage.addListener.mock.calls[0][0]() })
+  await act(async () => { storage.addListener.mock.calls[1][0]() })
   await act(async () => resolve(null))
   expect(view.ui.getByRole('button', { name: 'Open CRRT menu' })).toBeInTheDocument()
   vi.mocked(extensionSession).mockReturnValueOnce(new Promise((_, fail) => { reject = fail }))
-  await act(async () => { storage.addListener.mock.calls[0][0](); storage.addListener.mock.calls[0][0]() })
+  await act(async () => { storage.addListener.mock.calls[1][0](); storage.addListener.mock.calls[1][0]() })
   await act(async () => reject(new Error('stale failure')))
   vi.mocked(extensionSession).mockReturnValueOnce(new Promise((_, fail) => { reject = fail }))
-  await act(async () => { storage.addListener.mock.calls[0][0]() })
+  await act(async () => { storage.addListener.mock.calls[1][0]() })
   view.unmount(); await act(async () => reject(new Error('late failure')))
   vi.mocked(extensionSession).mockRejectedValueOnce(new Error('initial failure'))
   const another = setup(); await act(async () => {})
@@ -638,7 +639,7 @@ it('opens the local carrot without requiring sign-in and preserves feedback acro
   await view.ui.findByRole('menuitem', { name: /Drop comment/ })
   expect(sendMessage).not.toHaveBeenCalled()
   vi.mocked(extensionSession).mockResolvedValue({ email: 'user@example.com', accessToken: 'token', userId: 'user-1' })
-  await act(async () => { storage.addListener.mock.calls[0][0]() })
+  await act(async () => { storage.addListener.mock.calls[1][0]() })
   await waitFor(() => expect(view.container.querySelector('[data-fw-pin]')).not.toBeNull())
   expect(globalThis.fetch).not.toHaveBeenCalled()
 })
@@ -691,11 +692,11 @@ it('shows load and submit errors; clearing auth removes private pins', async () 
   vi.mocked(createPageComment).mockRejectedValueOnce(new Error('Sign in from the extension'))
   fireEvent.click(view.ui.getByRole('button', { name: 'Send' })); await view.ui.findByText('Sign in from the extension')
   expect(createPageComment).toHaveBeenLastCalledWith(expect.objectContaining({ screenshot: null }))
-  vi.mocked(extensionSession).mockResolvedValue({ email: 'another@example.com', accessToken: 'other', userId: 'user-1' })
-  await act(async () => { storage.addListener.mock.calls[0][0]() })
+  vi.mocked(extensionSession).mockResolvedValue({ email: 'another@example.com', accessToken: 'other', userId: 'user-2' })
+  await act(async () => { storage.addListener.mock.calls[1][0]() })
   await waitFor(() => expect(view.container.querySelector('[data-fw-pin]')).not.toBeNull())
   vi.mocked(extensionSession).mockResolvedValue(null)
-  await act(async () => { storage.addListener.mock.calls[0][0]() })
+  await act(async () => { storage.addListener.mock.calls[1][0]() })
   expect(view.container.querySelector('[data-fw-pin]')).not.toBeNull()
   expect(view.ui.queryByRole('textbox')).toBeNull()
   view.unmount(); expect(storage.removeListener).toHaveBeenCalled()
@@ -705,11 +706,11 @@ it('paginates personal pins, preserves text anchors, and refreshes on SPA naviga
   const anchor = { kind: 'text_range', selectedText: 'quote' } as const
   vi.mocked(listPageComments).mockResolvedValueOnce({ items: [comment], total: 2 }).mockResolvedValueOnce({ items: [{ ...comment, id: 'c2' }], total: 2 })
   expect(await personalComments.list(location.href)).toHaveLength(2)
-  expect(listPageComments).toHaveBeenLastCalledWith(location.href, 2)
+  expect(listPageComments).toHaveBeenLastCalledWith(location.href, 2, undefined, undefined)
   vi.mocked(listPageComments).mockResolvedValueOnce({ items: [], total: 2 })
   expect(await personalComments.list(location.href)).toEqual([])
   await personalComments.create({ pageUrl: location.href, body: 'quote', selector: '#target', x: 1, y: 2, targetType: 'text_range', anchor })
-  expect(createPageComment).toHaveBeenLastCalledWith(expect.objectContaining({ targetType: 'text_range', anchor, screenshot: null }))
+  expect(createPageComment).toHaveBeenLastCalledWith(expect.objectContaining({ targetType: 'text_range', anchor, screenshot: null }), undefined)
   const view = setup(true)
   await waitFor(() => expect(listPageComments).toHaveBeenCalled())
   const original = location.href

@@ -661,3 +661,68 @@ it('never posts a draft whose screenshot was still encoding when the viewer chan
   await act(async () => {})
   expect(adapter.create).not.toHaveBeenCalled()
 })
+
+it.each(['edit', 'delete', 'create', 'approval'] as const)('does not undo a confirmed %s with a list requested before it', async (write) => {
+  const row = savedFeedback('Saved feedback'), older = deferred<WireComment[]>()
+  const answer = write === 'edit' ? [{ ...row, body: 'Rewritten' }] : write === 'delete' ? [] : write === 'create' ? [{ ...row, id: 'new', body: 'New feedback' }, row] : [{ ...row, reviewStatus: 'accepted' as const }]
+  const list = vi.fn().mockResolvedValueOnce([row]).mockReturnValueOnce(older.promise).mockResolvedValue(answer)
+  const adapter = write === 'approval' ? undefined : { ...suppliedAdapter(), list, update: vi.fn(), remove: vi.fn(), create: vi.fn().mockResolvedValue({ id: 'new' }) }
+  vi.stubGlobal('fetch', vi.fn(async (_url: string, init?: RequestInit) => Response.json(init?.method ? {} : await list())))
+  window.localStorage.setItem('fw-crrt-author-name', 'Guest')
+  render(<FeedbackWidget projectId="p" personalComments={adapter} viewerEmail={adapter && viewer} />)
+  await openSidebar()
+  if (write === 'create') await composeDraft('New feedback')
+  await act(async () => { fireEvent.focus(window) })
+  if (write === 'create') await press('Send')
+  else if (write === 'approval') await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Approve' })) })
+  else {
+    fireEvent.click(screen.getByRole('button', { name: 'More' }))
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: write === 'edit' ? 'Edit' : 'Delete' })) })
+    if (write === 'edit') {
+      fireEvent.change(screen.getByRole('textbox'), { target: { value: 'Rewritten' } })
+      await act(async () => { fireEvent.click(screen.getByText('Save')) })
+    }
+  }
+  expect(list).toHaveBeenCalledTimes(2)
+  await act(async () => { older.resolve([row]) })
+  if (write === 'create') await openSidebar()
+  expect(list).toHaveBeenCalledTimes(3)
+  if (write === 'approval') expect(screen.queryByRole('button', { name: 'Approve' })).toBeNull()
+  else expect([screen.queryByText('Rewritten'), screen.queryByText('Saved feedback'), screen.queryByText('New feedback')].map(Boolean)).toEqual([write === 'edit', write === 'create', write === 'create'])
+})
+
+it.each(['public', 'private'] as const)('keeps an edit refused by an expired session while a %s comment is still shown', async (kind) => {
+  writeWidgetSession(widgetKey, session)
+  let refused = false
+  vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
+    if (url.includes('/agent/eligibility')) return Response.json({ state: 'ready', comments: [] })
+    const signedIn = init?.headers && 'Authorization' in init.headers
+    if (signedIn ? refused : kind === 'private') return new Response('{}', { status: 401 })
+    return Response.json(init?.method ? {} : [{ ...savedFeedback('Saved feedback'), editable: true }])
+  }))
+  render(<FeedbackWidget projectId="p" />)
+  await openSidebar()
+  fireEvent.click(screen.getByRole('button', { name: 'More' }))
+  fireEvent.click(screen.getByRole('button', { name: 'Edit' }))
+  fireEvent.change(screen.getByRole('textbox'), { target: { value: 'Long rewrite' } })
+  const save = () => act(async () => { fireEvent.click(screen.getByText('Save')) })
+  refused = true
+  await save()
+  expect(screen.getByRole('alert')).toHaveTextContent('Session expired. Log in to CRRT again.')
+  if (kind === 'public') {
+    expect(draftText()).toBe('Long rewrite')
+    await save()
+    expect(draftText()).toBe('Long rewrite')
+  } else expect(draftText()).toBeNull()
+
+  refused = false
+  await act(async () => { fireEvent.keyDown(window, { key: 'A', shiftKey: true }) })
+  await act(async () => { fireEvent.click(screen.getByText('Log in to CRRT')) })
+  await openSidebar()
+  expect(window.localStorage.getItem(widgetKey)).toContain('Ada')
+  expect(draftText()).toBe(kind === 'public' ? 'Long rewrite' : null)
+  if (kind === 'private') return
+  writeWidgetSession(widgetKey, null)
+  await otherTab()
+  expect(draftText()).toBeNull()
+})

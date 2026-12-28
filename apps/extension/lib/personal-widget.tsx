@@ -4,6 +4,7 @@ import { localComments } from './local-feedback'
 import { FeedbackWidget } from '../../../src/components/FeedbackWidget'
 import type { WireComment, PersonalComments, WidgetPage } from '../../../src/components/FeedbackWidget/types'
 import { createPageComment, deletePageComment, extensionSession, getExternalWorkDraft, listExtensionProjects, listPageComments, listProjectComments, sendExternalWork, updatePageComment, type ExtensionComment } from '../lib/comments-api'
+import { watchExtensionAccount } from './auth-storage'
 import { resolveProjectForPage, type ExtensionProjectSelection } from './project-context'
 
 function widgetComment(comment: ExtensionComment): WireComment {
@@ -22,6 +23,7 @@ export function extensionComments(
   onVisibilityChange?: (visibility: 'shared' | 'internal') => void,
   scope: 'page' | 'project' = 'page',
   onScopeChange?: (scope: 'page' | 'project') => void,
+  userId?: string,
 ): PersonalComments {
   const canChooseVisibility = project
     ? project.capabilities?.includes('feedback:manage')
@@ -39,7 +41,7 @@ export function extensionComments(
     externalWork: canSendExternalWork ? {
       providers: ['github', 'linear', 'jira'],
       async prepare(provider, commentId) {
-        const prepared = await getExternalWorkDraft(commentId, provider)
+        const prepared = await getExternalWorkDraft(commentId, provider, userId)
         if (!prepared.connected) throw new Error(`Connect ${provider === 'github' ? 'GitHub' : provider === 'linear' ? 'Linear' : 'Jira'} from Project Settings first.`)
         if (prepared.existing) return {
           destination: prepared.destination ?? provider, title: '', body: '', existingUrl: prepared.existing.externalUrl ?? prepared.existing.issueUrl,
@@ -47,7 +49,7 @@ export function extensionComments(
         return { destination: prepared.destination ?? provider, ...prepared.draft }
       },
       async send(provider, commentId, draft) {
-        const result = await sendExternalWork(commentId, provider, draft)
+        const result = await sendExternalWork(commentId, provider, draft, userId)
         const issueUrl = result.externalUrl ?? result.issueUrl
         if (!issueUrl) throw new Error('Tracker did not return an issue URL.')
         return { issueUrl }
@@ -66,8 +68,8 @@ export function extensionComments(
       let total: number
       do {
         const result = project
-          ? await listProjectComments(project.publicKey, page++)
-          : await listPageComments(pageUrl, page++)
+          ? await listProjectComments(project.publicKey, page++, userId)
+          : await listPageComments(pageUrl, page++, undefined, userId)
         items.push(...result.items.map(widgetComment)); total = result.total
         if (!result.items.length) break
       } while (items.length < total)
@@ -81,52 +83,68 @@ export function extensionComments(
         x: payload.x as number, y: payload.y as number, body: payload.body as string,
         targetType: payload.targetType as WireComment['targetType'], anchor: payload.anchor as WireComment['anchor'],
         screenshot: payload.imageBase64 ? { base64: payload.imageBase64 as string, mimeType: payload.imageMimeType as string } : null,
-      }))
+      }, userId))
     },
-    update: updatePageComment,
-    remove: deletePageComment,
+    update: (id, body) => updatePageComment(id, body, userId),
+    remove: (id) => deletePageComment(id, userId),
   }
 }
 
 export const personalComments = extensionComments()
 
 export function ExtensionWidget({ activate, page }: { activate: boolean; page?: WidgetPage }) {
-  const [identity, setIdentity] = useState<string | null | undefined>(undefined)
+  const [identity, setIdentity] = useState<{ userId: string; email: string } | null | undefined>(undefined)
   const [project, setProject] = useState<ExtensionProjectSelection | null>(null)
   const account = useRef<string | null | undefined>(undefined)
+  const accountLeft = useRef(false)
   const [visibility, setVisibility] = useState<'shared' | 'internal'>('shared')
   const [scope, setScope] = useState<'page' | 'project'>('page')
   useEffect(() => {
     let version = 0, alive = true
+    let retry: number | undefined
+    function leave() {
+      accountLeft.current = true
+      setIdentity(undefined)
+      setProject(null)
+    }
     const refresh = async () => {
+      window.clearTimeout(retry)
       const current = ++version
       try {
         const session = await extensionSession()
-        const email = session?.email ?? null
-        if (alive && current === version && account.current !== email) {
+        const userId = session?.userId ?? null
+        if (alive && current === version) {
           // Remove the previous account's widget now; the project lookup below can be slow or fail.
-          account.current = email
-          setIdentity(undefined)
-          setProject(null)
+          if (account.current !== undefined && account.current !== userId) leave()
+          account.current = userId
         }
         const activeProject = session && page?.url
-          ? await resolveProjectForPage(page.url, await listExtensionProjects())
+          ? await resolveProjectForPage(page.url, await listExtensionProjects(session.userId))
           : null
         if (alive && current === version) {
-          setIdentity(email)
+          accountLeft.current = false
+          // A changed email is still the same person, so it must not restart the widget.
+          setIdentity((previous) => previous && previous.userId === userId ? previous : session)
           setProject(activeProject)
           setVisibility('shared')
           setScope('page')
         }
-      } catch { if (alive && current === version) setIdentity((previous) => previous === undefined ? null : previous) }
+      } catch {
+        if (!alive || current !== version) return
+        // Sign-in and sign-out store the account before they finish, and refuse lookups until then.
+        if (accountLeft.current) retry = window.setTimeout(refresh, 2_000)
+        else setIdentity((previous) => previous === undefined ? null : previous)
+      }
     }
+    // The same storage event then reaches `refresh`, which finds the new account.
+    const unwatch = watchExtensionAccount(leave)
     browser.storage.onChanged.addListener(refresh)
     void refresh()
-    return () => { alive = false; browser.storage.onChanged.removeListener(refresh) }
+    return () => { alive = false; window.clearTimeout(retry); unwatch(); browser.storage.onChanged.removeListener(refresh) }
   }, [page?.url])
   const comments = useMemo(
-    () => project ? extensionComments(project, visibility, setVisibility, scope, setScope) : localComments,
-    [project, scope, visibility],
+    () => project ? extensionComments(project, visibility, setVisibility, scope, setScope, identity?.userId) : localComments,
+    [identity?.userId, project, scope, visibility],
   )
   const embeddedWidget = Boolean(
     project && page?.embeddedProjectIds?.includes(project.publicKey),
@@ -144,7 +162,7 @@ export function ExtensionWidget({ activate, page }: { activate: boolean; page?: 
   }, [activate, embeddedWidget, identity, page?.focusEmbedded, project?.publicKey])
   if (identity === undefined) return null
   if (embeddedWidget) return null
-  return <><style>{`button, textarea, input { font: inherit }`}</style><FeedbackWidget key={`${identity ?? 'signed-out'}:${project?.publicKey ?? 'private'}`} projectId={project?.publicKey ?? ''} personalComments={comments} viewerEmail={identity ?? undefined} page={page} onRecord={async () => {
+  return <><style>{`button, textarea, input { font: inherit }`}</style><FeedbackWidget key={`${identity?.userId ?? 'signed-out'}:${project?.publicKey ?? 'private'}`} projectId={project?.publicKey ?? ''} personalComments={comments} viewerEmail={identity?.email} page={page} onRecord={async () => {
     const response = await browser.runtime.sendMessage({ type: 'record:open' }) as { ok?: boolean; error?: string }
     if (!response?.ok) throw new Error(response?.error || 'Could not open CRRT Record')
   }} /></>
