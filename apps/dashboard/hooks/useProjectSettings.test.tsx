@@ -327,13 +327,17 @@ it('drops a save result after switching accounts on the same project', async () 
   expect(result.current.repoConfig).toBeNull()
 })
 
-it('keeps a newer refresh when two same-scope refreshes complete out of order', async () => {
+it.each(['fulfilled', 'rejected'])('keeps a newer refresh when an older one is %s after it', async (outcome) => {
   const old = deferred<ProjectMember[]>()
   vi.mocked(listProjectMembers).mockReturnValueOnce(old.promise).mockResolvedValueOnce([])
   const { result } = renderSettings()
   await act(() => result.current.refresh())
-  await act(async () => { old.resolve([admin('a')]); await old.promise })
-  expect(result.current).toMatchObject({ members: [], isAdmin: false, loading: false })
+  await act(async () => {
+    if (outcome === 'fulfilled') old.resolve([admin('a')])
+    else old.reject(new Error('offline'))
+    await old.promise.catch(() => {})
+  })
+  expect(result.current).toMatchObject({ members: [], isAdmin: false, loading: false, error: null })
 })
 
 it('does not request settings without a project', () => {
