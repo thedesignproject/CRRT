@@ -314,6 +314,70 @@ describe('<PremiumAgentBridge />', () => {
     expect(document.body.textContent).toContain('Billing unavailable')
   })
 
+  describe('after a checkout was opened', () => {
+    const popup = () => ({ opener: window as Window | null, location: { href: '' }, close: vi.fn() })
+    const tick = async (trigger: string) => act(async () => {
+      if (trigger === 'focus') window.dispatchEvent(new Event('focus'))
+      else await vi.advanceTimersByTimeAsync(5000)
+    })
+    async function openCheckout() {
+      apiMocks.eligibility.mockResolvedValue({ state: 'upgrade_required' })
+      vi.spyOn(window, 'open').mockImplementation(() => popup() as never)
+      const view = renderBridge()
+      await waitFor(() => expect(document.body.textContent).toContain('Agent is a premium feature'))
+      vi.useFakeTimers()
+      await act(async () => { fireEvent.click(button('Upgrade plan')) })
+      expect(document.querySelector('a[target="_blank"]')).not.toBeNull()
+      return view
+    }
+
+    it.each([
+      ['focus', 'failed', () => Promise.reject(new Error('Billing unavailable')), 'Billing unavailable'],
+      ['timer', 'failed', () => Promise.reject(new Error('Billing unavailable')), 'Billing unavailable'],
+      ['focus', 'refused', () => Promise.resolve({ url: 'https://evil.example/pay' }), 'Billing returned an invalid destination'],
+      ['timer', 'refused', () => Promise.resolve({ url: 'https://evil.example/pay' }), 'Billing returned an invalid destination'],
+    ] as const)('notices payment on %s after a %s retry, without a billing link', async (trigger, _outcome, retry, message) => {
+      await openCheckout()
+      apiMocks.upgrade.mockImplementationOnce(retry)
+      await act(async () => { fireEvent.click(button('Upgrade plan')) })
+      expect(document.body.textContent).toContain(message)
+      expect(document.querySelector('a[target="_blank"]')).toBeNull()
+
+      // Still unpaid: the recheck must not bring the earlier link back.
+      await tick(trigger)
+      expect(document.body.textContent).toContain('Agent is a premium feature')
+      expect(document.querySelector('a[target="_blank"]')).toBeNull()
+
+      apiMocks.eligibility.mockResolvedValue({ state: 'ready', comments })
+      await tick(trigger)
+      expect(document.body.textContent).toContain('Fix the headline')
+    })
+
+    it.each(['page', 'project', 'session'] as const)('stops rechecking when the %s changes', async (change) => {
+      const view = await openCheckout()
+      const overrides = change === 'page' ? { pageUrl: PAGE + '/new' } : change === 'project' ? { projectId: 'other' } : { widgetSession: { ...session, accessToken: 'new-token' } }
+      await act(async () => { view.rerender(<PremiumAgentBridge {...view.props} {...overrides} />) })
+      const calls = apiMocks.eligibility.mock.calls.length
+      await tick('focus')
+      await tick('timer')
+      expect(apiMocks.eligibility).toHaveBeenCalledTimes(calls)
+    })
+
+    it('keeps the handoff when a slow retry returns after access is ready', async () => {
+      await openCheckout()
+      const slow = deferred<{ url: string }>()
+      apiMocks.upgrade.mockReturnValueOnce(slow.promise)
+      await act(async () => { fireEvent.click(button('Upgrade plan')) })
+      apiMocks.eligibility.mockResolvedValue({ state: 'ready', comments })
+      await tick('focus')
+      await act(async () => { slow.resolve({ url: 'https://checkout.stripe.com/c/late' }) })
+      await act(async () => { fireEvent.click(button('Send to agent')) })
+      expect(document.body.textContent).toContain('Handoff ready')
+      await tick('timer')
+      expect(document.body.textContent).toContain('Handoff ready')
+    })
+  })
+
   it('uses the safe billing fallback for a non-Error failure', async () => {
     apiMocks.eligibility.mockResolvedValue({ state: 'upgrade_required' })
     apiMocks.upgrade.mockRejectedValue('billing')

@@ -54,6 +54,10 @@ vi.mock('./api', () => ({
   beginBillingCheckout: fixtures.beginCheckout,
   answerNextStepConflict: fixtures.answerConflict,
 }))
+vi.mock('./lib/billing-availability', () => ({
+  billingStatusOnce: async () => ({ enabled: false, trialAvailable: false, planRequired: false }),
+  trialOfferOnce: async () => false,
+}))
 vi.mock('./hooks/useProjectData', () => ({
   useNextSteps: (...args: unknown[]) => { fixtures.nextSteps(...args); return { data: null, error: null, reload: fixtures.reloadSteps } },
   useAgentRuns: (...args: unknown[]) => { fixtures.agentRuns(...args); return { data: [], error: null, reload: vi.fn() } },

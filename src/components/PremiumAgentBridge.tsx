@@ -89,6 +89,8 @@ export function PremiumAgentBridge({
   const [message, setMessage] = useState('')
   const [busy, setBusy] = useState(false)
   const [upgradeUrl, setUpgradeUrl] = useState('')
+  // Outlives upgradeUrl: an earlier billing window can still be paid after a failed retry.
+  const [checkoutOpened, setCheckoutOpened] = useState(false)
   const [share, setShare] = useState<ShareSession | null>(null)
   const [prompts, setPrompts] = useState<Record<Target, string>>(EMPTY_PROMPTS)
   const [copied, setCopied] = useState<Target | null>(null)
@@ -109,6 +111,7 @@ export function PremiumAgentBridge({
       setView(result.state)
       if (result.state !== 'ready') return
       setUpgradeUrl('')
+      setCheckoutOpened(false)
       const nextComments = result.comments ?? []
       setComments(nextComments)
       const shouldPreserveSelection = preserveSelection && selectionInitialized.current
@@ -140,6 +143,7 @@ export function PremiumAgentBridge({
     setShare(null)
     setPrompts(EMPTY_PROMPTS)
     setUpgradeUrl('')
+    setCheckoutOpened(false)
     void refreshAccess(false)
     return () => { generation.current++; contextGeneration.current++ }
   }, [refreshAccess])
@@ -172,12 +176,12 @@ export function PremiumAgentBridge({
   }, [onClose])
 
   useEffect(() => {
-    if (!upgradeUrl || view === 'ready') return
+    if (!checkoutOpened || view === 'ready' || view === 'handoff') return
     const retry = () => { void refreshAccess(true) }
     window.addEventListener('focus', retry)
     const timer = window.setInterval(retry, 5000)
     return () => { window.removeEventListener('focus', retry); window.clearInterval(timer) }
-  }, [refreshAccess, upgradeUrl, view])
+  }, [refreshAccess, checkoutOpened, view])
 
   useEffect(() => {
     if (view !== 'ready') return
@@ -265,6 +269,7 @@ export function PremiumAgentBridge({
       if (context !== contextGeneration.current) { popup?.close(); return }
       const destination = requireStripeBillingUrl(result.url)
       setUpgradeUrl(destination)
+      setCheckoutOpened(true)
       if (popup) popup.location.href = destination
       else setMessage('Your browser blocked the billing window. Use the link below to continue.')
     } catch (error) {
