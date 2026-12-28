@@ -33,11 +33,13 @@ interface ProjectSettingsProps {
   onProjectsChanged: () => void
   /** Open with the Storybook setup expanded, e.g. from the Get started checklist. */
   connectStorybook?: boolean
+  /** Counts sign-out attempts; each one drops a checkout that has not opened yet. */
+  signOutRequests?: number
   /** Runs after the owner deletes the project; the Danger zone shows only when set. */
   onDeleted?: () => void | Promise<void>
 }
 
-export function ProjectSettings({ project, apiBase, accessToken, currentUserId, onBack, onProjectsChanged, connectStorybook = false, onDeleted }: ProjectSettingsProps) {
+export function ProjectSettings({ project, apiBase, accessToken, currentUserId, onBack, onProjectsChanged, connectStorybook = false, signOutRequests, onDeleted }: ProjectSettingsProps) {
   const settings = useProjectSettings(apiBase, accessToken, project.publicKey, currentUserId, onProjectsChanged)
   const { members, invites, loading, error, isAdmin, isOwner } = settings
 
@@ -348,6 +350,7 @@ export function ProjectSettings({ project, apiBase, accessToken, currentUserId, 
                       apiBase={apiBase}
                       accessToken={accessToken}
                       projectKey={project.publicKey}
+                      signOutRequests={signOutRequests}
                       onConnectedChange={setStorybookLive}
                     />
                   )}

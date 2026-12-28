@@ -306,7 +306,10 @@ function AuthenticatedApp({ accessToken, user, onSignOut }: { accessToken: strin
   const [readyUndo, setReadyUndo] = useState<Array<Comment & { undoVersion: string; undoImplementation?: ImplStatus; undoToken?: string; undoAction?: 'reopen' | 'reject' }>>([])
   const [bulkActionBusy, setBulkActionBusy] = useState(false)
   const [bulkActionError, setBulkActionError] = useState<ReactNode>('')
+  // The message is about the project's selection, whichever way the project changes.
+  useEffect(() => { setBulkActionError('') }, [selectedProject])
   const [upgradeError, setUpgradeError] = useState('')
+  const [signOutRequests, setSignOutRequests] = useState(0)
   const [pendingBulkSelection, setPendingBulkSelection] = useState<{ projectKey: string; commentIds: string[] } | null>(null)
   const [bulkTransitionNotice, setBulkTransitionNotice] = useState('')
   const [addProjectError, setAddProjectError] = useState<string | null>(null)
@@ -952,8 +955,10 @@ function AuthenticatedApp({ accessToken, user, onSignOut }: { accessToken: strin
         toggleTheme={() => setTheme((t) => t === 'light' ? 'dark' : 'light')}
         user={user}
         onSignOut={() => {
-          // Signing out takes a request; leave the pages that start a checkout so a late reply can't open it.
-          if (view === 'settings' || agentView) setView('feedback')
+          // Signing out takes a request that can fail: drop a pending checkout but keep the page.
+          // Bulk actions on the feedback list share this counter and carry on.
+          if (view !== 'feedback') bulkGeneration.current++
+          setSignOutRequests((count) => count + 1)
           onSignOut()
         }}
         superadmin={superadmin}
@@ -1031,6 +1036,7 @@ function AuthenticatedApp({ accessToken, user, onSignOut }: { accessToken: strin
           onBack={() => { setConnectStorybook(false); setView('feedback') }}
           onProjectsChanged={refreshProjects}
           connectStorybook={connectStorybook}
+          signOutRequests={signOutRequests}
           // Refresh first so the auto-select never picks the deleted project; no projects left opens onboarding.
           onDeleted={async () => { await refreshProjects(); setSelectedCommentId(''); selectProject('') }}
         />

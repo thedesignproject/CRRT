@@ -23,6 +23,8 @@ interface StorybookIntegrationSettingsProps {
   appearance?: 'settings' | 'setup'
   canManage?: boolean
   navigateToCheckout?: (url: string) => void
+  /** Counts sign-out attempts; each one drops a checkout that has not opened yet. */
+  signOutRequests?: number
   /** Reports whether Storybook is connected each time that changes, e.g. after pairing. */
   onConnectedChange?: (connected: boolean) => void
 }
@@ -76,12 +78,14 @@ export function StorybookIntegrationSettings({
   appearance = 'settings',
   canManage = true,
   navigateToCheckout = (url) => window.location.assign(url),
+  signOutRequests,
   onConnectedChange,
 }: StorybookIntegrationSettingsProps) {
   const [integration, setIntegration] = useState<LocalState | null>(null)
   const [busy, setBusy] = useState(false)
   const [copyState, setCopyState] = useState<'idle' | 'copied' | 'error'>('idle')
   const sequence = useRef(0)
+  const checkoutRequest = useRef<number | null>(null)
   const currentIntegration = useRef<StorybookIntegration | null>(null)
 
   const load = useCallback(async (completeMockPairing = false) => {
@@ -174,8 +178,16 @@ export function StorybookIntegrationSettings({
     }
   }
 
+  useEffect(() => {
+    // Only a checkout is dropped; loading and pairing carry on.
+    if (checkoutRequest.current !== sequence.current) return
+    sequence.current += 1
+    setBusy(false)
+  }, [signOutRequests])
+
   async function upgrade() {
     const request = ++sequence.current
+    checkoutRequest.current = request
     setBusy(true)
     try {
       const checkout = await beginBillingCheckout(apiBase, accessToken)

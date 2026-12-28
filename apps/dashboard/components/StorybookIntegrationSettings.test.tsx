@@ -185,6 +185,14 @@ describe('StorybookIntegrationSettings', () => {
     if (change !== 'unmount') expect(screen.getByRole('button', { name: 'Connect Storybook' })).toBeEnabled()
   })
 
+  it('finishes loading and pairing when sign-out is requested meanwhile', async () => {
+    const view = render(<StorybookIntegrationSettings {...props} signOutRequests={0} />)
+    view.rerender(<StorybookIntegrationSettings {...props} signOutRequests={1} />)
+    fireEvent.click(await screen.findByRole('button', { name: 'Connect Storybook' }))
+    view.rerender(<StorybookIntegrationSettings {...props} signOutRequests={2} />)
+    expect(await screen.findByText('Run this in your Storybook project')).toBeInTheDocument()
+  })
+
   it('uses the default checkout navigation', async () => {
     const assign = vi.spyOn(window.location, 'assign').mockImplementation(() => undefined as never)
     vi.mocked(getStorybookIntegration).mockResolvedValue({ state: 'upgrade_required' })

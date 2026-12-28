@@ -7,6 +7,7 @@ const fixtures = vi.hoisted(() => ({
   session: null as null | { access_token: string },
   userId: 'user-1',
   signOut: vi.fn(),
+  activity: {} as { projectKey: string; latestCommentId?: string },
   account: {} as Record<string, unknown>,
   openPrice: '',
   expire: vi.fn(),
@@ -23,7 +24,8 @@ const refresh = vi.fn()
 
 vi.mock('../posthog', () => ({ default: { capture: vi.fn(), logger: { info: vi.fn() } } }))
 vi.mock('./lib/supabase', () => ({ supabase: {} }))
-vi.mock('./components/NotificationBell', () => ({ NotificationBell: () => null }))
+vi.mock('./components/NotificationBell', () => ({ NotificationBell: (props: { onOpenCommentActivity: (payload: object) => void }) =>
+  <button onClick={() => props.onOpenCommentActivity(fixtures.activity)}>Open activity</button> }))
 vi.mock('./components/LoginPage', () => ({ LoginPage: () => <div>sign in first</div> }))
 vi.mock('./hooks/useAuth', () => ({
   useAuth: () => ({ session: fixtures.session, user: fixtures.session && { id: fixtures.userId, email: 'ada@example.com' }, loading: false, signOut: fixtures.signOut }),
@@ -59,6 +61,8 @@ import { route } from './lib/routes'
 const billingPosts: unknown[] = []
 /** Set to hold a checkout reply until the test releases it. */
 let hold: Promise<Response> | null = null
+/** The same for a feedback export and a feedback update. */
+let holdWork: Promise<Response> | null = null
 let assign: ReturnType<typeof vi.spyOn>
 
 beforeEach(() => {
@@ -76,6 +80,7 @@ beforeEach(() => {
   })) vi.stubEnv(key, value)
   billingPosts.length = 0
   hold = null
+  holdWork = null
   vi.stubGlobal('fetch', vi.fn(async (input: string, init: { method?: string; headers?: Record<string, string>; body?: string } = {}) => {
     const url = new URL(input, 'http://localhost')
     if (url.pathname.endsWith('/v1/billing')) {
@@ -90,6 +95,8 @@ beforeEach(() => {
     if (/feedback-shares|storybook/.test(url.pathname)) return Response.json({ error: 'Upgrade the project plan to use Agent', code: 'upgrade_required' }, { status: 402 })
     if (url.pathname.endsWith('/members')) return Response.json([{ projectKey: 'project-1', userId: fixtures.userId, email: 'ada@example.com', role: 'owner', createdAt: '' }])
     if (url.pathname.endsWith('/invites')) return Response.json([])
+    if (url.pathname.endsWith('/repo-config')) return Response.json({ agentInstructions: 'saved instructions' })
+    if (holdWork && (url.pathname.endsWith('/export') || init.method === 'PATCH')) return holdWork
     return Response.json({ error: 'Not found' }, { status: 404 })
   }))
   assign = vi.spyOn(window.location, 'assign').mockImplementation(() => {})
@@ -196,11 +203,125 @@ it.each(flows.flatMap(([flow, start]) => Object.entries(departures).flatMap(([de
   expect(screen.queryByText('Late failure')).toBeNull()
 })
 
-it('stays on other pages while signing out', async () => {
-  render(<App />)
-  await click('Inbox')
+/** Presses Sign out and returns a way to finish the request; Supabase reports a failure without throwing. */
+async function pressSignOut(view: ReturnType<typeof render>) {
+  let finish!: () => void
+  fixtures.signOut.mockReturnValue(new Promise<void>((resolve) => { finish = resolve }))
   await click('Account menu')
   await click('Sign out')
   expect(fixtures.signOut).toHaveBeenCalledOnce()
-  expect(screen.getByRole('heading', { name: /^Inbox/ })).toBeInTheDocument()
+  return async (result: 'successful' | 'failed') => {
+    if (result === 'successful') fixtures.session = null
+    await act(async () => { finish() })
+    view.rerender(<App />)
+    if (result === 'successful') await screen.findByText('sign in first')
+  }
+}
+const lateReply = () => Response.json({ url: 'https://checkout.stripe.com/c/late' })
+
+it.each(flows.flatMap(([flow, start]) => (['successful', 'failed'] as const).flatMap((result) =>
+  (['before', 'after'] as const).map((moment) => ({ flow, start, result, moment })))),
+)('never opens a late $flow checkout that arrives $moment a $result sign-out', async ({ start, result, moment }) => {
+  let settle!: (response: Response) => void
+  hold = new Promise((resolve) => { settle = resolve })
+  const view = render(<App />)
+  await start()
+  await waitFor(() => expect(billingPosts).toHaveLength(1))
+  const finish = await pressSignOut(view)
+  if (moment === 'before') await act(async () => { settle(lateReply()) })
+  await finish(result)
+  if (moment === 'after') await act(async () => { settle(lateReply()) })
+  expect(assign).not.toHaveBeenCalled()
+})
+
+it.each(flows)('starts a new %s checkout after a failed sign-out, even while the old one is pending', async (flow, start) => {
+  let settle!: (response: Response) => void
+  hold = new Promise((resolve) => { settle = resolve })
+  const view = render(<App />)
+  await start()
+  await waitFor(() => expect(billingPosts).toHaveLength(1))
+  await (await pressSignOut(view))('failed')
+  hold = null
+  await click(flow === 'Agent' ? 'Upgrade plan' : 'Upgrade to Pro')
+  await waitFor(() => expect(assign).toHaveBeenCalledExactlyOnceWith('https://checkout.stripe.com/c/new'))
+  await act(async () => { settle(lateReply()) })
+  expect(assign).toHaveBeenCalledOnce()
+})
+
+it.each(['Next steps', 'Agent runs', 'Settings', 'Inbox'])('stays on %s when sign-out fails', async (page) => {
+  const view = render(<App />)
+  await click(new RegExp(`^${page}`))
+  const finish = await pressSignOut(view)
+  expect(screen.getByRole('heading', { name: new RegExp(`^${page}`) })).toBeInTheDocument()
+  await finish('failed')
+  expect(screen.getByRole('heading', { name: new RegExp(`^${page}`) })).toBeInTheDocument()
+})
+
+it('keeps unsaved Settings and a running export through a failed sign-out', async () => {
+  let settle!: (response: Response) => void
+  holdWork = new Promise((resolve) => { settle = resolve })
+  const createObjectURL = vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:export')
+  const downloads: string[] = []
+  const anchor = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function (this: HTMLAnchorElement) { downloads.push(this.download) })
+  try {
+    const view = render(<App />)
+    await click('Settings')
+    const instructions = await screen.findByDisplayValue('saved instructions')
+    fireEvent.change(instructions, { target: { value: 'draft instructions' } })
+    fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'draft name' } })
+    await click('Export project feedback')
+    const finish = await pressSignOut(view)
+    await act(async () => { settle(Response.json([])) })
+    await waitFor(() => expect(downloads).toEqual(['crrt-feedback.json']))
+    await finish('failed')
+    expect(screen.getByLabelText('Name')).toHaveValue('draft name')
+    expect(instructions).toBeInTheDocument()
+    expect(instructions).toHaveValue('draft instructions')
+  } finally {
+    createObjectURL.mockRestore()
+    anchor.mockRestore()
+  }
+})
+
+it('lets a running bulk action finish through a failed sign-out', async () => {
+  let settle!: (response: Response) => void
+  holdWork = new Promise((resolve) => { settle = resolve })
+  const view = render(<App />)
+  await click(/^All/, 'tab')
+  await click('Select')
+  fireEvent.click(await screen.findByRole('checkbox', { name: 'Select feedback: comment-1' }))
+  await click('Mark done')
+  expect(screen.getByRole('button', { name: 'Working…' })).toBeDisabled()
+  await (await pressSignOut(view))('failed')
+  await act(async () => { settle(Response.json({ ...comments[0], implementationStatus: 'done' })) })
+  await waitFor(() => expect(screen.queryByRole('button', { name: 'Working…' })).toBeNull())
+  expect(screen.getByText('1 marked done.')).toBeInTheDocument()
+})
+
+const planMessage = 'Agent needs a paid plan'
+it.each([
+  ['the bell', async () => { fixtures.activity = { projectKey: 'project-2' }; await click('Open activity') }],
+  ['a comment link in the bell', async () => { fixtures.activity = { projectKey: 'project-2', latestCommentId: 'comment-2' }; await click('Open activity') }],
+  ['the sidebar', async () => { await click(/^project-2/) }],
+])('removes the plan message after opening another project from %s', async (_route, open) => {
+  render(<App />)
+  await copyOneAsPrompt()
+  expect(await screen.findByText(planMessage, { exact: false })).toBeInTheDocument()
+  await open()
+  expect(screen.queryByText(planMessage, { exact: false })).toBeNull()
+  expect(screen.queryByRole('link', { name: /Choose a plan/ })).toBeNull()
+})
+
+it('keeps the plan message for the same project', async () => {
+  const view = render(<App />)
+  await copyOneAsPrompt()
+  await screen.findByText(planMessage, { exact: false })
+  fixtures.session = { access_token: 'refreshed-token' }
+  view.rerender(<App />)
+  await act(async () => {})
+  fixtures.activity = { projectKey: 'project-1', latestCommentId: 'comment-2' }
+  await click('Open activity')
+  expect(screen.getByRole('link', { name: 'Choose a plan (opens in a new tab)' })).toBeInTheDocument()
+  await click(/^All/, 'tab')
+  expect(selected()).toEqual(['Select feedback: comment-1'])
 })
