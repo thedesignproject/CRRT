@@ -260,7 +260,7 @@ it('ignores a previous viewer’s pending list and create after the supplied ide
   expect(screen.queryByText('Outdated list')).toBeNull()
 })
 
-it('ignores pending edits from the previous viewer, including edits to an ID shown to the next viewer', async () => {
+it.each(['saved', 'refused'])('ignores a pending edit %s for the previous viewer, including edits to an ID shown to the next viewer', async (outcome) => {
   const lateEdit = deferred<void>()
   const adapter = {
     list: vi.fn().mockResolvedValueOnce([savedFeedback('Original feedback')])
@@ -281,13 +281,16 @@ it('ignores pending edits from the previous viewer, including edits to an ID sho
   expect(adapter.update).toHaveBeenCalledTimes(2)
 
   rerender(<FeedbackWidget projectId="p" personalComments={adapter} viewerEmail="bea@example.test" />)
-  await act(async () => { lateEdit.resolve() })
+  await act(async () => { if (outcome === 'saved') lateEdit.resolve(); else lateEdit.reject(new Error('Late edit error')) })
+  expect(screen.queryByText('Late edit error')).toBeNull()
   expect(screen.getByText('Current feedback')).toBeInTheDocument()
   expect(screen.queryByText('Private edit')).toBeNull()
   expect(screen.queryByText('Edit unavailable')).toBeNull()
 })
 
-it.each(['prepare', 'send'] as const)('does not reopen a private handoff after switching accounts during %s', async (pending) => {
+it.each([['prepare', 'success'], ['prepare', 'failure'], ['send', 'success'], ['send', 'failure']] as const)('does not reopen a private handoff after switching accounts during %s, then %s', async (pending, outcome) => {
+  const open = vi.fn()
+  vi.stubGlobal('open', open)
   const draft = { destination: 'project', title: 'Private title', body: 'Private context' }
   const prepare = deferred<typeof draft>()
   const send = deferred<{ issueUrl: string }>()
@@ -313,11 +316,13 @@ it.each(['prepare', 'send'] as const)('does not reopen a private handoff after s
   rerender(<FeedbackWidget projectId="p" personalComments={adapter} viewerEmail="bea@example.test" />)
   expect(screen.queryByRole('dialog')).toBeNull()
   await act(async () => {
-    prepare.resolve(draft)
-    if (pending === 'send') send.reject(new Error('Previous account’s error'))
+    const late = pending === 'prepare' ? prepare : send
+    if (outcome === 'failure') late.reject(new Error('Previous account’s error'))
+    else { prepare.resolve(draft); send.resolve({ issueUrl: 'https://tracker.example.test/1' }) }
   })
   expect(screen.queryByRole('dialog')).toBeNull()
   expect(screen.queryByText('Previous account’s error')).toBeNull()
+  expect(open).not.toHaveBeenCalled()
 })
 
 it.each(['viewer', 'project'] as const)('clears an unsent draft when the %s changes', async (boundary) => {
@@ -645,4 +650,15 @@ it.each(['a send', 'a refresh', 'another tab'])('keeps the draft and asks to sig
 
   await otherTab()
   expect(draftText()).toBeNull()
+})
+
+it('never posts a draft whose screenshot was still encoding when the viewer changed', async () => {
+  const adapter = suppliedAdapter()
+  const { rerender } = render(<FeedbackWidget projectId="p" personalComments={adapter} viewerEmail={viewer} />)
+  await composeDraft('Previous draft')
+  await act(async () => {
+    fireEvent.click(screen.getByLabelText('Send'))
+    rerender(<FeedbackWidget projectId="p" personalComments={adapter} viewerEmail="bea@example.test" />)
+  })
+  expect(adapter.create).not.toHaveBeenCalled()
 })
