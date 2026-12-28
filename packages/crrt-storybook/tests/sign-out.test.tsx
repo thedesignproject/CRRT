@@ -90,7 +90,7 @@ it('waits for server revocation before signing out and refreshes eligibility wit
   await screen.findByRole('button', { name: 'Sign in to CRRT' });
   expect(getScopedToken(scope)).toBeUndefined();
   expect(screen.queryByRole('button', { name: /Sign out of this Storybook/ })).toBeNull();
-  expect(request).toHaveBeenLastCalledWith(expect.stringMatching(/\/eligibility$/), { credentials: 'omit', headers: {} });
+  expect(request).toHaveBeenLastCalledWith(expect.stringMatching(/\/eligibility$/), { cache: 'no-store', credentials: 'omit', headers: {} });
 });
 
 it.each(['network', 500, 405, 200])('offers a retry after %s even without eligible feedback', async (failure) => {

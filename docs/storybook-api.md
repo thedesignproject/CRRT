@@ -97,6 +97,8 @@ Do not put an account token, scoped token, verifier, or pairing code in `.storyb
 
 `DELETE /v1/storybook/auth/exchange?connectionId=<uuid>` uses the Storybook bearer token and its exact browser origin. It returns `204` after deleting the matching session or when that session is already absent. The add-on discards the local token after `204` or `401` and offers a retry if revocation fails.
 
+Custom integrations can call `signOutStorybook({ connectionId, apiBase })` from `@thedesignproject/crrt-storybook` for the same sign-out; it rejects and keeps the local token if revocation fails.
+
 ## Eligibility
 
 `GET /v1/storybook/connections/:connectionId/eligibility` requires the scoped browser token. A successful response is:

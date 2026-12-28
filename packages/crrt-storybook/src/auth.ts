@@ -11,7 +11,7 @@ const sessions = new Map<string, Session>();
 const listeners = new Set<() => void>();
 const proof = /^[A-Za-z0-9_-]{43}$/;
 type SessionScope = Pick<AuthConnection, "connectionId" | "apiBase">;
-const key = (input: SessionScope) =>
+export const key = (input: SessionScope) =>
   `${(input.apiBase ?? DEFAULT_API_BASE).replace(/\/+$/, "")}|${input.connectionId}`;
 function changed() { for (const listener of listeners) listener(); }
 export function subscribeScopedSessions(listener: () => void) {
