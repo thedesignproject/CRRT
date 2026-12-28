@@ -66,22 +66,11 @@ Every PR, including forks and Dependabot, runs local capture and replay in
 jobs report that local result. **PR comment** posts a summary only on
 same-repository PRs from contributors other than Dependabot. Use the
 **Visual screens** artifact to inspect PR reports and failure diagnostics.
-Chromatic cloud snapshot approval runs on `trunk`.
 
-A successful local run on a `trunk` push or a manual dispatch from `trunk`
-passes captures to **Chromatic cloud** in the same run. The cloud job checks
-out that run's commit and publishes the captures. A cloud failure or unavailable
-comparison leaves diagnostics in the run and does not replace the local check.
-
-Before merging, create the `chromatic-cloud` Actions environment with a selected
-deployment branch rule for `trunk` and no tag rules. Add
-`CHROMATIC_PROJECT_TOKEN` as an environment secret and remove the repository
-copy and any organization copy available to this repository. Rotate the token
-in Chromatic if replacing a credential previously available to branch workflows.
-Before changing branch protection, confirm the required visual contexts resolve
-to GitHub Actions checks. The checked-in contexts and live requirements can
-differ. After the merge, watch a `trunk` run and verify the upload from the
-existing CRRT Chromatic project. Baselines still require explicit approval in Chromatic.
+GitHub Actions never uploads to Chromatic and needs no Chromatic token. Upload by
+hand as described above when a cloud comparison is wanted. Before changing branch
+protection, confirm the required visual contexts resolve to GitHub Actions checks.
+The checked-in contexts and live requirements can differ.
 
 ## Verified cloud run
 

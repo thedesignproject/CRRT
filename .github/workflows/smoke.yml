@@ -51,9 +51,16 @@ jobs:
 
           # Disable curl configuration files and leave redirects disabled.
           cleanup() {
-            curl -q --proto '=https' -sS -o /dev/null -w "cleanup: %{http_code}\n" \
+            local result=$? code
+            code=$(curl -q --proto '=https' -sS -o /dev/null -w "%{http_code}" \
               -X DELETE -G --data-urlencode "projectKey=$PROJECT_KEY" "$COMMENTS_URL" \
-              -H "x-smoke-cleanup-token: $CLEANUP_TOKEN" || true
+              -H "x-smoke-cleanup-token: $CLEANUP_TOKEN") || true
+            echo "cleanup: $code"
+            if [ "$code" != "204" ]; then
+              echo "::error::Smoke cleanup returned $code. The marked comment may still be there."
+              result=1
+            fi
+            exit "$result"
           }
           trap cleanup EXIT
 

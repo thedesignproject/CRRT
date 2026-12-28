@@ -48,7 +48,8 @@ jobs:
         if: github.event_name == 'push'
         run: |
           python3 scripts/chrome-store.py validate-tag
-          git merge-base --is-ancestor "$GITHUB_SHA" origin/trunk
+          # The full name, so that only the branch can match.
+          git merge-base --is-ancestor "$GITHUB_SHA" refs/remotes/origin/trunk
       - uses: oven-sh/setup-bun@v2
         with:
           bun-version: latest

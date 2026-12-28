@@ -8,8 +8,6 @@ function workflow(name) {
   return Bun.YAML.parse(readFileSync(new URL(`../.github/workflows/${name}.yml`, import.meta.url), 'utf8'))
 }
 
-const trunkCloud = "github.ref == 'refs/heads/trunk' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')"
-
 test('Chrome Store credentials are available only to protected release, trunk access check, and cancellation jobs', () => {
   const extension = workflow('extension-package')
   const cancellation = workflow('extension-cancel-review')
@@ -17,7 +15,9 @@ test('Chrome Store credentials are available only to protected release, trunk ac
   expect(store.environment).toBe('chrome-web-store')
   expect(store.if.replace(/\s+/g, ' ')).toBe("always() && !cancelled() && ((github.event_name == 'workflow_dispatch' && inputs.check_store_access && github.ref == 'refs/heads/trunk') || (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/extension-v') && needs.package.result == 'success'))")
   expect(store.needs).toBe('package')
-  expect(packaging.steps.find(step => step.name === 'Verify extension release tag').run).toContain('git merge-base --is-ancestor "$GITHUB_SHA" origin/trunk')
+  const verifyTag = packaging.steps.find(step => step.name === 'Verify extension release tag')
+  expect(verifyTag.if).toBe("github.event_name == 'push'")
+  expect(verifyTag.run).toContain('git merge-base --is-ancestor "$GITHUB_SHA" refs/remotes/origin/trunk')
   expect(JSON.stringify(packaging)).not.toContain('CWS_SERVICE_ACCOUNT_KEY')
   expect(cancellation.jobs['cancel-review']).toMatchObject({
     environment: 'chrome-web-store',
@@ -25,43 +25,35 @@ test('Chrome Store credentials are available only to protected release, trunk ac
   })
 })
 
-test('Chromatic keeps PR checks local and requires the protected trunk environment for cloud uploads', () => {
-  const { visual, cloud, comment } = workflow('chromatic').jobs
-  expect(cloud).toMatchObject({ environment: 'chromatic-cloud', if: trunkCloud, needs: 'visual' })
-  expect(visual.steps.find(step => step.with?.name === 'chromatic-trunk-captures').if).toBe(trunkCloud)
-  expect(cloud.steps.find(step => step.with?.name === 'chromatic-trunk-captures').with.path).toBe('artifacts/chromatic-simple/captures/')
-  expect(cloud.steps.find(step => step.with?.ref).with.ref).toBe('${{ github.sha }}')
-  expect(JSON.stringify({ visual, comment })).not.toContain('CHROMATIC_PROJECT_TOKEN')
-  expect(comment).toMatchObject({
-    name: 'PR comment',
-    if: "always() && !cancelled() && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.actor != 'dependabot[bot]'",
-    permissions: { 'pull-requests': 'write' },
-  })
-  expect(comment.permissions).not.toHaveProperty('statuses')
-  expect(comment.steps[0].with.script).not.toContain('createCommitStatus')
+test('visual checks run on every PR without any secret', () => {
+  const config = workflow('chromatic')
+  const { visual, comment } = config.jobs
+  expect(config.on).toEqual({ pull_request: null, push: { branches: ['trunk'] }, workflow_dispatch: null })
+  expect(config.permissions).toEqual({ contents: 'read' })
+  expect(Object.keys(config.jobs)).toEqual(['visual', 'pr-results', 'comment'])
+  expect(JSON.stringify(config)).not.toMatch(/secrets\b/)
+  expect(visual.name).toBe('Visual screens')
+  const capture = visual.steps.find(step => step.run === 'bun run test:visual')
+  for (const blocking of [visual, capture]) {
+    expect(blocking).not.toHaveProperty('if')
+    expect(blocking).not.toHaveProperty('continue-on-error')
+  }
+  expect(comment.name).toBe('PR comment')
+  expect(comment.if).toBe("always() && !cancelled() && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.actor != 'dependabot[bot]'")
+  expect(comment.permissions).toEqual({ 'pull-requests': 'write' })
 })
 
-const prFixtures = [
-  { label: 'same-repository', event: 'pull_request', repo: 'example/project', actor: 'contributor' },
-  { label: 'fork', event: 'pull_request', repo: 'contributor/project', actor: 'contributor' },
-  { label: 'Dependabot', event: 'pull_request', repo: 'example/project', actor: 'dependabot[bot]' },
-]
-
-test.each(prFixtures)('required visual results propagate on $label PRs', fixture => {
-  const config = workflow('chromatic')
-  const gate = config.jobs['pr-results']
-  expect(config.on).toHaveProperty(fixture.event)
-  expect(gate.if).toBe(`always() && github.event_name == '${fixture.event}'`)
-  expect(gate.if).not.toContain('github.actor')
-  expect(gate.if).not.toContain('github.repository')
-  expect(gate).toMatchObject({ name: '${{ matrix.context }}', needs: 'visual', permissions: {} })
-  expect(gate.strategy.matrix.context).toEqual(['UI Tests', 'UI Review', 'PR result'])
+test('required PR contexts pass only when the visual checks passed', () => {
+  const gate = workflow('chromatic').jobs['pr-results']
+  expect(gate).toMatchObject({ name: '${{ matrix.context }}', needs: 'visual', if: "always() && github.event_name == 'pull_request'" })
+  expect(gate.permissions).toEqual({})
+  expect(gate.strategy).toEqual({ 'fail-fast': false, matrix: { context: ['UI Tests', 'UI Review', 'PR result'] } })
+  expect(gate).not.toHaveProperty('continue-on-error')
+  expect(gate.steps).toHaveLength(1)
+  expect(Object.keys(gate.steps[0])).toEqual(['name', 'env', 'run'])
   expect(gate.steps[0].env.VISUAL_RESULT).toBe('${{ needs.visual.result }}')
-  for (const result of ['success', 'failure', 'cancelled', 'skipped']) {
-    const run = spawnSync('bash', ['-c', gate.steps[0].run], {
-      encoding: 'utf8',
-      env: { VISUAL_RESULT: result, GITHUB_EVENT_NAME: fixture.event, GITHUB_REPOSITORY: 'example/project', GITHUB_HEAD_REPOSITORY: fixture.repo, GITHUB_ACTOR: fixture.actor },
-    })
+  for (const result of ['success', 'failure', 'cancelled', 'skipped', '']) {
+    const run = spawnSync('bash', ['-c', gate.steps[0].run], { env: { VISUAL_RESULT: result } })
     expect(run.status).toBe(result === 'success' ? 0 : 1)
   }
 })
@@ -75,7 +67,7 @@ test('smoke requires a successful push deployment of trunk by this repository', 
   })
 })
 
-test.each(['201', '302'])('smoke pins all requests to the production API when POST returns %s', postStatus => {
+test.each([['201', '204', 0], ['302', '204', 1], ['201', '401', 1]])('smoke pins all requests to the production API when POST returns %s and cleanup returns %s', (postStatus, deleteStatus, exitCode) => {
   const step = workflow('smoke').jobs['round-trip'].steps[0]
   const dir = mkdtempSync(join(tmpdir(), 'crrt-smoke-test-'))
   const log = join(dir, 'requests')
@@ -89,7 +81,7 @@ case " $* " in
       if [[ "$arg" == *'"body":'* ]]; then printf '%s' "$arg" > "$RUNNER_TEMP/payload"; fi
     done
     printf '%s' "$POST_STATUS" ;;
-  *' -X DELETE '*) printf '204' ;;
+  *' -X DELETE '*) printf '%s' "$DELETE_STATUS" ;;
   *) cp "$RUNNER_TEMP/payload" "$RUNNER_TEMP/smoke-comments.json"; printf '200' ;;
 esac
 `, { mode: 0o700 })
@@ -100,6 +92,7 @@ esac
         RUNNER_TEMP: dir,
         REQUEST_LOG: log,
         POST_STATUS: postStatus,
+        DELETE_STATUS: deleteStatus,
         COMMENTS_URL: step.env.COMMENTS_URL,
         DEPLOY_URL: 'https://preview.example.test',
         PROJECT_KEY: 'smoke-fixture',
@@ -107,7 +100,8 @@ esac
         DEPLOY_SHA: '1234567890',
       },
     })
-    expect(result.status, result.stderr).toBe(postStatus === '201' ? 0 : 1)
+    expect(result.status, result.stderr).toBe(exitCode)
+    expect(result.stdout).toContain(`cleanup: ${deleteStatus}`)
     const requests = readFileSync(log, 'utf8').trim().split('\n')
     expect(requests).toHaveLength(postStatus === '201' ? 3 : 2)
     for (const request of requests) {
@@ -115,6 +109,7 @@ esac
       expect(request).toContain('https://crrt.ai/api/v1/public/comments')
       expect(request).not.toMatch(/(?:--location|-L)(?: |$)|preview\.example\.test|x-vercel-protection-bypass/)
     }
+    expect(requests[0]).toContain('-H Origin: https://crrt.ai')
     expect(requests.filter(request => request.includes('x-smoke-cleanup-token'))).toEqual([requests.at(-1)])
     expect(requests.at(-1)).toContain('-X DELETE')
     expect(JSON.parse(readFileSync(join(dir, 'payload'), 'utf8'))).toMatchObject({

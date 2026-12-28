@@ -49,58 +49,6 @@ jobs:
             artifacts/chromatic-simple/replay-results/
           if-no-files-found: ignore
           retention-days: 7
-      - name: Save trunk captures for Chromatic
-        if: github.ref == 'refs/heads/trunk' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
-        uses: actions/upload-artifact@v7.0.2
-        with:
-          name: chromatic-trunk-captures
-          path: artifacts/chromatic-simple/captures/
-          include-hidden-files: true
-          if-no-files-found: error
-          retention-days: 1
-
-  cloud:
-    name: Chromatic cloud
-    needs: visual
-    if: github.ref == 'refs/heads/trunk' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
-    environment: chromatic-cloud
-    runs-on: ubuntu-24.04
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          ref: ${{ github.sha }}
-          fetch-depth: 0
-          persist-credentials: false
-      - uses: actions/setup-node@v7
-        with:
-          node-version-file: .nvmrc
-      - uses: oven-sh/setup-bun@v2
-        with:
-          bun-version: 1.4.4
-      - run: bun install --frozen-lockfile
-      - uses: actions/download-artifact@v8
-        with:
-          name: chromatic-trunk-captures
-          path: artifacts/chromatic-simple/captures/
-      - name: Publish and compare with Chromatic
-        continue-on-error: true
-        env:
-          CHROMATIC_PROJECT_TOKEN: ${{ secrets.CHROMATIC_PROJECT_TOKEN }}
-          CHROMATIC_SHA: ${{ github.sha }}
-          CHROMATIC_BRANCH: ${{ github.ref_name }}
-          CHROMATIC_SLUG: ${{ github.repository }}
-        run: |
-          : "${CHROMATIC_PROJECT_TOKEN:?Set the token in the chromatic-cloud environment}"
-          bun run chromatic --exit-zero-on-changes --force-rebuild
-      - name: Save cloud report
-        if: always()
-        uses: actions/upload-artifact@v7.0.2
-        with:
-          name: chromatic-cloud-report
-          path: artifacts/chromatic-simple/cloud.xml
-          if-no-files-found: ignore
-          retention-days: 7
 
   pr-results:
     name: ${{ matrix.context }}
@@ -149,7 +97,6 @@ jobs:
             const body = [marker, `### Chromatic — ${localPassed ? 'Passed locally' : 'Failed'}`,
               `Commit \`${sha.slice(0, 7)}\``,
               `Local capture/replay: **${localPassed ? 'passed' : 'failed or incomplete'}**.`,
-              'Chromatic cloud runs on trunk.',
               `[Workflow logs](${runUrl})`,
             ].join('\n\n');
             await core.summary.addRaw(body).write();
