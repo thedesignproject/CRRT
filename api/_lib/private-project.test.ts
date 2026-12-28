@@ -1,3 +1,4 @@
+import { createClient } from '@supabase/supabase-js'
 import { beforeEach, expect, it, vi } from 'vitest'
 vi.mock('./supabase.js', () => ({ getServiceSupabase: vi.fn() }))
 import { getServiceSupabase } from './supabase.js'
@@ -7,7 +8,7 @@ let db: any, storage: any, query: any
 beforeEach(() => {
   vi.stubEnv('SUPABASE_URL', 'https://local.test')
   query = { not: vi.fn().mockReturnThis(), order: vi.fn().mockReturnThis(), range: vi.fn().mockReturnThis(), select: vi.fn().mockReturnThis(), eq: vi.fn().mockReturnThis(), update: vi.fn().mockReturnThis(), then: (yes: any) => Promise.resolve({ data: [row], error: null }).then(yes) }
-  storage = { download: vi.fn().mockResolvedValue({ data: new Blob(['image'], { type: 'image/png' }), error: null }), upload: vi.fn().mockResolvedValue({ error: null }), remove: vi.fn().mockResolvedValue({ error: null }) }
+  storage = { download: vi.fn().mockResolvedValue({ data: new Blob(['image'], { type: 'image/png' }), error: null }), upload: vi.fn(async (path: string) => ({ data: { path }, error: null })), remove: vi.fn().mockResolvedValue({ error: null }) }
   db = { from: vi.fn(() => query), storage: { from: vi.fn(() => storage) } }
   vi.mocked(getServiceSupabase).mockReturnValue(db)
 })
@@ -17,6 +18,19 @@ it('copies old images, records recovery state, deletes public objects and clears
   expect(storage.remove).toHaveBeenCalledWith(['p/a.png'])
   expect(query.update).toHaveBeenCalledWith({ screenshot_storage_path: 'widget/p/c' })
   expect(query.update).toHaveBeenCalledWith({ image_url: null })
+})
+it('stores the path the file was uploaded to when the project key ends in a slash', async () => {
+  const uploads: string[] = []
+  const client = createClient('https://local.test', 'key', { global: { fetch: async (url, init) => {
+    const path = new URL(String(url)).pathname
+    if (init?.method === 'POST') uploads.push(path.replace('/storage/v1/object/extension-feedback-images/', ''))
+    return init?.method === 'GET' ? new Response('image', { headers: { 'content-type': 'image/png' } }) : Response.json({ Id: '1', Key: path })
+  } } })
+  db.storage = client.storage
+  query.then = (yes: any) => Promise.resolve({ data: [{ ...row, image_url: row.image_url.replace('/p/', '/acme//') }], error: null }).then(yes)
+  await protectProjectScreenshots('acme/')
+  expect(uploads).toEqual(['widget/acme/c'])
+  expect(query.update).toHaveBeenCalledWith({ screenshot_storage_path: uploads[0] })
 })
 it('retries removal without copying twice, and skips comments without images', async () => {
   query.then = (yes: any) => Promise.resolve({ data: [{ ...row, screenshot_storage_path: 'protected' }, { image_url: null }], error: null }).then(yes)

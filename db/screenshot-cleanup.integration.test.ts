@@ -23,7 +23,7 @@ import { processExtensionImageCleanup } from '../api/_lib/extension-image-cleanu
 import { deleteCommentById, deleteCommentsForProject, deleteOwnedProject } from '../api/_lib/store.js'
 import widgetComments from '../api/v1/widget/comments.js'
 
-it('ships the screenshot cleanup trigger from the schema source', () => {
+it('ships the screenshot cleanup from the schema source', () => {
   expect(readFileSync('db/migrations/0063_stored_screenshot_cleanup.sql', 'utf8').trim()).toBe(storedScreenshotCleanupSql.trim())
 })
 
@@ -73,8 +73,7 @@ describe.skipIf(!local)('stored screenshot cleanup on local Supabase', () => {
   }
 
   beforeEach(() => {
-    // Jobs from other tests stay queued.
-    remove.mockReset().mockImplementation(async (_bucket, [path]) => ({ error: paths.includes(path) ? null : { message: 'not this test' } }))
+    remove.mockReset().mockResolvedValue({ error: null })
     vi.spyOn(console, 'error').mockImplementation(() => {})
   })
   afterAll(async () => {
@@ -110,7 +109,10 @@ describe.skipIf(!local)('stored screenshot cleanup on local Supabase', () => {
     expect(await receipts(id)).toHaveLength(0)
   })
 
-  it('queues a Storybook screenshot', async () => {
+  it.each<[string, (input: Fixture, id: string) => Promise<unknown>, unknown]>([
+    ['the widget', widgetDelete, 204],
+    ['project deletion', ({ project, user }) => deleteOwnedProject(project, user), 'deleted'],
+  ])('queues a Storybook screenshot deleted through %s', async (_name, run, result) => {
     const { project, user } = await fixture()
     const connection = randomUUID(), token = hashProof(randomUUID()), path = `${user}/storybook/${randomUUID()}.png`
     paths.push(path)
@@ -120,8 +122,41 @@ describe.skipIf(!local)('stored screenshot cleanup on local Supabase', () => {
       values (${hashProof(token)}, ${hashProof('s')}, ${'p'.repeat(43)}, ${user}, ${project}, ${origin}, 'Test', now() + interval '5 minutes', ${token}, now() + interval '1 hour', ${connection})`
     const [{ id }] = await sql`select public.create_storybook_comment(${connection}, ${user}, ${origin}, ${token},
       ${sql.json({ pageUrl: `${origin}/page`, selector: 'storybook://button', x: 1, y: 1, body: 'Test', authorName: 'Test', screenshotStoragePath: path })}) as id`
-    expect(await widgetDelete({ project, user }, id)).toBe(204)
+    expect(await run({ project, user }, id)).toBe(result)
     expect(await jobs()).toContain(path)
+  })
+
+  it('finishes a widget deletion and a project deletion that overlap', async () => {
+    const input = await fixture()
+    const { project, user } = input
+    const contested = await comment(project, { user })
+    const extension = await comment(project, { user, source: 'extension' })
+    const holder = await sql.reserve()
+    try {
+      const [{ pid }] = await holder`select pg_backend_pid() as pid`
+      // Sessions waiting for the holder, directly or behind each other.
+      const waiting = (count: number) => vi.waitFor(async () => {
+        const [row] = await sql`with recursive waiting as (
+            select pid from pg_stat_activity where ${pid}::int = any(pg_blocking_pids(pid))
+            union select a.pid from pg_stat_activity a join waiting w on w.pid = any(pg_blocking_pids(a.pid))
+          ) select count(*)::int as count from waiting`
+        expect(row.count).toBe(count)
+      }, { timeout: 3000, interval: 10 })
+      await holder`begin`
+      await holder`select id from public.comments where id = ${contested.id} for update`
+      const deletions = [widgetDelete(input, contested.id)]
+      await waiting(1)
+      deletions.push(deleteOwnedProject(project, user).catch((error: Error) => error.message))
+      await waiting(2)
+      await holder`commit`
+      expect(await Promise.all(deletions)).toEqual([204, 'deleted'])
+    } finally {
+      await holder`rollback`
+      holder.release()
+    }
+    expect(await jobs()).toEqual(expect.arrayContaining([contested.path, extension.path]))
+    expect(await sql`select id from public.comments where project_id = ${project}`).toHaveLength(0)
+    expect(await sql`select public_key from public.projects where public_key = ${project}`).toHaveLength(0)
   })
 
   it('queues nothing without a screenshot, or when the deletion is refused or rolled back', async () => {
@@ -177,28 +212,37 @@ describe.skipIf(!local)('stored screenshot cleanup on local Supabase', () => {
   it('removes only the files of deleted comments and retries a failed removal', async () => {
     const { project } = await fixture()
     const [first, second, kept] = [await comment(project), await comment(project), await comment(project)]
+    const unrelated = `unrelated/${randomUUID()}.png`
+    paths.push(unrelated)
+    await sql`insert into public.extension_image_cleanup_jobs (storage_path, next_attempt_at) values (${unrelated}, now() - interval '2 hours')`
+    const job = async (path: string) => [...await sql`select attempts, next_attempt_at > now() as later from public.extension_image_cleanup_jobs where storage_path = ${path}`]
     await sql`delete from public.comments where id in (${first.id}, ${second.id})`
     remove.mockImplementation(async (_bucket, [path]) => ({ error: path === first.path ? null : { message: 'unavailable' } }))
 
-    await processExtensionImageCleanup()
+    // Name the paths, so jobs that belong to something else on this stack stay as they are.
+    await processExtensionImageCleanup([first.path, second.path])
     expect(remove).toHaveBeenCalledWith(bucket, [first.path])
     expect(remove).toHaveBeenCalledWith(bucket, [second.path])
     expect(await jobs()).not.toContain(first.path)
-    expect([...await sql`select attempts, next_attempt_at > now() as later from public.extension_image_cleanup_jobs where storage_path = ${second.path}`])
-      .toEqual([{ attempts: 1, later: true }])
+    expect(await job(second.path)).toEqual([{ attempts: 1, later: true }])
 
-    remove.mockImplementation(async (_bucket, [path]) => ({ error: path === second.path ? null : { message: 'not this test' } }))
-    await sql`update public.extension_image_cleanup_jobs set next_attempt_at = now() - interval '1 minute' where storage_path = ${second.path}`
-    await processExtensionImageCleanup()
+    remove.mockResolvedValue({ error: null })
+    await processExtensionImageCleanup([second.path])
     expect(await jobs()).not.toContain(second.path)
-    expect(remove.mock.calls.flatMap(([, removed]) => removed)).not.toContain(kept.path)
+    expect(await job(unrelated)).toEqual([{ attempts: 0, later: false }])
+    const removed = remove.mock.calls.flatMap(([, files]) => files)
+    expect(removed).not.toContain(kept.path)
+    expect(removed).not.toContain(unrelated)
     expect(await sql`select id from public.comments where id = ${kept.id}`).toHaveLength(1)
   })
 
-  it('has one enabled trigger whose function clients cannot execute', async () => {
+  it('has one enabled trigger and keeps both functions away from clients', async () => {
     expect([...await sql`select tgenabled as enabled, tgfoid::regprocedure::text as function,
         has_function_privilege('anon', tgfoid, 'EXECUTE') as anon, has_function_privilege('authenticated', tgfoid, 'EXECUTE') as authenticated
       from pg_trigger where tgrelid = 'public.comments'::regclass and tgname = 'comments_extension_image_cleanup'`])
       .toEqual([{ enabled: 'O', function: 'enqueue_extension_image_cleanup()', anon: false, authenticated: false }])
+    expect([...await sql`select role, has_function_privilege(role, 'public.delete_owned_project(text, uuid)', 'EXECUTE') as allowed
+      from unnest(array['anon', 'authenticated', 'service_role']) as role`])
+      .toEqual([{ role: 'anon', allowed: false }, { role: 'authenticated', allowed: false }, { role: 'service_role', allowed: true }])
   })
 })
