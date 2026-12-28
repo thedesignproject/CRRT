@@ -656,9 +656,8 @@ it('never posts a draft whose screenshot was still encoding when the viewer chan
   const adapter = suppliedAdapter()
   const { rerender } = render(<FeedbackWidget projectId="p" personalComments={adapter} viewerEmail={viewer} />)
   await composeDraft('Previous draft')
-  await act(async () => {
-    fireEvent.click(screen.getByLabelText('Send'))
-    rerender(<FeedbackWidget projectId="p" personalComments={adapter} viewerEmail="bea@example.test" />)
-  })
+  fireEvent.click(screen.getByLabelText('Send'))
+  rerender(<FeedbackWidget projectId="p" personalComments={adapter} viewerEmail="bea@example.test" />)
+  await act(async () => {})
   expect(adapter.create).not.toHaveBeenCalled()
 })
