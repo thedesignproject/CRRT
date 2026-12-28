@@ -11,7 +11,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Clear private feedback and unsent drafts when the widget account, project or API changes or the person signs out, and discard responses from the previous account.
 - Keep the list, unsent drafts and pending sends through adapter and session refreshes, page address changes in the npm widget and guest sign-in. An open edit of public feedback stays too if the guest list has loaded before sign-in. An expired session hides private feedback but keeps the draft. Apps that pass `personalComments` need to pass `viewerEmail` too, so a change of person is noticed.
 - If a session expires in a tab still running an older widget version, updated tabs on the same site clear their draft, because the older version reports it the same way as a sign-out.
-- In the browser extension, keep the Internal and list scope choices for the same person and project, and ask again before sending an Internal draft as Shared.
+- In the browser extension, keep the Internal and list scope choices for the same person and project. The audience shown is the one sent. If Internal is not allowed, nothing is sent and the draft stays.
 
 ## [0.3.30] - 2026-12-20
 

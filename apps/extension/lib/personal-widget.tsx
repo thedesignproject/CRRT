@@ -6,7 +6,7 @@ import { ViewerId } from '../../../src/components/FeedbackWidget/viewerId'
 import type { WireComment, PersonalComments, WidgetPage } from '../../../src/components/FeedbackWidget/types'
 import { createPageComment, deletePageComment, extensionSession, getExternalWorkDraft, listExtensionProjects, listPageComments, listProjectComments, sendExternalWork, updatePageComment, type ExtensionComment } from '../lib/comments-api'
 import { watchExtensionAccount } from './auth-storage'
-import { resolveProjectForPage, type ExtensionProject, type ExtensionProjectSelection } from './project-context'
+import { resolveProjectForPage, type ExtensionProjectSelection } from './project-context'
 
 function widgetComment(comment: ExtensionComment): WireComment {
   return {
@@ -18,13 +18,6 @@ function widgetComment(comment: ExtensionComment): WireComment {
   }
 }
 
-function canSendInternal(project?: Pick<ExtensionProject, 'capabilities' | 'role'> | null) {
-  return project
-    ? project.capabilities?.includes('feedback:manage')
-      ?? (project.role !== undefined && project.role !== 'guest')
-    : false
-}
-
 export function extensionComments(
   project: ExtensionProjectSelection | null = null,
   visibility: 'shared' | 'internal' = 'shared',
@@ -33,13 +26,17 @@ export function extensionComments(
   onScopeChange?: (scope: 'page' | 'project') => void,
   userId?: string,
 ): PersonalComments {
-  const canChooseVisibility = canSendInternal(project)
+  const canChooseVisibility = project
+    ? project.capabilities?.includes('feedback:manage')
+      ?? (project.role !== undefined && project.role !== 'guest')
+    : false
   const canSendExternalWork = Boolean(project?.capabilities?.includes('integrations:send'))
   return {
     label: project?.name ?? 'My extension comments',
     audience: project ? {
-      value: canChooseVisibility ? visibility : 'shared',
-      canChoose: canChooseVisibility,
+      value: visibility,
+      // Someone who lost the permission can still leave Internal; the server refuses it until they do.
+      canChoose: canChooseVisibility || visibility === 'internal',
       onChange: onVisibilityChange,
     } : undefined,
     scope: project && onScopeChange ? { value: scope, onChange: onScopeChange } : undefined,
@@ -81,13 +78,6 @@ export function extensionComments(
       return items
     },
     async create(payload) {
-      if (project && visibility === 'internal') {
-        const latest = (await listExtensionProjects(userId)).find(({ publicKey }) => publicKey === project.publicKey)
-        if (!canSendInternal(latest)) {
-          onVisibilityChange?.('shared')
-          throw new Error('You can no longer send Internal feedback here. Nothing was sent. Press Send again to send it as Shared.')
-        }
-      }
       return widgetComment(await createPageComment({
         ...(project ? { projectId: project.publicKey } : {}),
         ...(project ? { visibility } : {}),

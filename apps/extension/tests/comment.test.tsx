@@ -127,7 +127,6 @@ it('mounts the actual idle widget, highlights selection, and sends through the p
 })
 
 it('uses the selected project for authenticated extension comments', async () => {
-  vi.mocked(listExtensionProjects).mockResolvedValue([{ publicKey: 'project', name: 'Storefront', role: 'member', allowedOrigins: [] }])
   vi.mocked(listProjectComments).mockResolvedValue({ items: [{ ...comment, projectId: 'project' }], total: 1 })
   const changeAudience = vi.fn()
   const adapter = extensionComments({
@@ -181,18 +180,15 @@ it('uses the selected project for authenticated extension comments', async () =>
   const guest = extensionComments({
     publicKey: 'project', name: 'Storefront', role: 'guest', capabilities: ['feedback:read', 'feedback:create'],
   }, 'internal', changeAudience)
-  expect(guest.audience).toMatchObject({ value: 'shared', canChoose: false })
-  vi.mocked(listExtensionProjects).mockResolvedValue([{ publicKey: 'project', name: 'Storefront', role: 'guest', allowedOrigins: [] }])
-  vi.mocked(createPageComment).mockClear()
-  await expect(guest.create({
+  expect(guest.audience).toMatchObject({ value: 'internal', canChoose: true })
+  await guest.create({
     pageUrl: location.href, selector: '#target', x: 1, y: 2, body: 'Guest feedback',
-  })).rejects.toThrow('no longer send Internal')
-  expect(createPageComment).not.toHaveBeenCalled()
-  expect(changeAudience).toHaveBeenLastCalledWith('shared')
+  })
+  expect(createPageComment).toHaveBeenLastCalledWith(expect.objectContaining({ body: 'Guest feedback', visibility: 'internal' }), undefined)
+  expect(changeAudience).not.toHaveBeenCalled()
 })
 
 it('renders selectable member and locked guest audiences in the composer', async () => {
-  vi.mocked(listExtensionProjects).mockResolvedValue([{ publicKey: 'project', name: 'Storefront', role: 'member', allowedOrigins: [] }])
   const changeAudience = vi.fn()
   const member = extensionComments({
     publicKey: 'project', name: 'Storefront', role: 'member', capabilities: ['feedback:manage'],

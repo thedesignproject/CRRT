@@ -1665,7 +1665,8 @@ function FeedbackWidgetInner({
                   {conversation ? 'Discard feedback' : 'Cancel'}
                 </button>
                 <button
-                  onClick={handleSend}
+                  // A double click is one send, even when the first click is refused at once.
+                  onClick={(event) => { if (event.detail < 2) void handleSend() }}
                   disabled={sendDisabled}
                   aria-label={conversation ? (reply ? 'Send reply' : 'Add feedback') : 'Send'}
                   style={{

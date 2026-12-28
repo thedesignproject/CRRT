@@ -100,7 +100,7 @@ export interface WidgetPage {
 export interface PersonalComments {
   /** Sidebar label for this authenticated extension context. */
   label?: string
-  /** Visible project audience. Guests receive a locked shared audience. */
+  /** Visible project audience. Guests get a locked shared audience, unless Internal was chosen before they became one. */
   audience?: {
     value: 'shared' | 'internal'
     canChoose: boolean

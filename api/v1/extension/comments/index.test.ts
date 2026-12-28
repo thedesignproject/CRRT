@@ -68,9 +68,13 @@ describe('extension comments collection endpoint', () => {
     vi.mocked(requireProjectCapability).mockResolvedValueOnce({ role: 'guest' })
     response = res()
     await call({ method: 'POST', body: { projectId: 'project', visibility: 'internal' }, headers: {} }, response)
-    expect(createExtensionComment).toHaveBeenLastCalledWith(
-      'u', { projectId: 'project', visibility: 'internal' }, 'project', 'u@example.com', 'shared',
-    )
+    expect(response.statusCode).toBe(403)
+    expect(response.body).toEqual({ error: expect.stringContaining('Nothing was sent. Choose Shared') })
+    expect(createExtensionComment).toHaveBeenCalledTimes(2)
+
+    response = res()
+    await call({ method: 'POST', body: { visibility: 'internal' }, headers: {} }, response)
+    expect(createExtensionComment).toHaveBeenLastCalledWith('u', { visibility: 'internal' }, null, 'u@example.com', 'shared')
 
     vi.mocked(requireProjectCapability).mockResolvedValueOnce({ role: 'guest' })
     response = res()

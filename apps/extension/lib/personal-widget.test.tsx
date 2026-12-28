@@ -34,6 +34,7 @@ let view: ReturnType<typeof render>
 let client: ReturnType<typeof createExtensionSupabase>
 let writes: string[]
 let posts: { visibility: string; projectId: string }[]
+let held: Promise<void> | undefined
 let project: { publicKey: string; name: string; allowedOrigins: string[]; role: string }
 const saveSession = (sub: string, email = `${sub}@example.test`) => client.auth.setSession({ access_token: token(sub, email), refresh_token: sub })
 const flush = () => act(async () => { await vi.advanceTimersByTimeAsync(50) })
@@ -41,13 +42,21 @@ const draft = () => document.querySelector('textarea')?.value ?? null
 
 beforeEach(async () => {
   vi.useFakeTimers()
-  stored.clear(); writes = []; posts = []
+  stored.clear(); writes = []; posts = []; held = undefined
   project = { publicKey: 'p', name: 'Shop', allowedOrigins: ['shop.test'], role: 'member' }
   vi.stubGlobal('fetch', vi.fn(async (input: string | URL, init?: RequestInit) => {
     const url = String(input), { sub, email } = reader(new Headers(init?.headers).get('Authorization')!)
     if (url.includes('/auth/v1/logout')) return new Response(null, { status: 204 })
     if (url.includes('/auth/v1/user')) return Response.json({ id: sub, email })
-    if (init?.method === 'POST') { writes.push(sub); posts.push(JSON.parse(String(init.body))); return Response.json(feedback) }
+    if (init?.method === 'POST') {
+      const post = JSON.parse(String(init.body))
+      writes.push(sub); posts.push(post)
+      await held
+      return post.visibility === 'internal' && project.role === 'guest'
+        ? Response.json({ error: 'Nothing was sent. Choose Shared to send it to everyone in the project.' }, { status: 403 })
+        : Response.json(feedback)
+    }
+    await held
     if (url.endsWith('/v1/projects')) return Response.json([project])
     return Response.json({ items: sub === 'ada' ? [feedback] : [], total: 0 })
   }))
@@ -132,15 +141,63 @@ it('starts again at Shared in another project', async () => {
   expect(audience()).toBe('shared')
 })
 
-it.each(['known', 'unknown'])('asks again before sharing an Internal draft when the lost permission is %s to the widget', async (state) => {
+const reload = () => act(async () => { for (const listener of [...listeners]) listener({}, 'local') })
+
+it.each(['known', 'unknown'])('keeps an Internal draft Internal until the person picks Shared when the lost permission is %s to the widget', async (state) => {
   await chooseInternal()
   project = { ...project, role: 'guest' }
-  if (state === 'known') await act(async () => { for (const listener of [...listeners]) listener({}, 'local') })
+  if (state === 'known') await reload()
   await flush()
   await send()
-  expect(posts).toEqual([])
+  expect(posts).toMatchObject([{ visibility: 'internal' }])
+  expect(screen.getByRole('alert')).toHaveTextContent('Nothing was sent. Choose Shared')
   expect(draft()).toBe('Ada draft')
-  expect(screen.getByRole('alert')).toHaveTextContent('no longer send Internal')
+  expect(audience()).toBe('internal')
+  await act(async () => { fireEvent.change(screen.getByLabelText('Feedback audience'), { target: { value: 'shared' } }) })
+  expect(audience()).toBe(state === 'known' ? undefined : 'shared')
   await send()
-  expect(posts).toMatchObject([{ body: 'Ada draft', visibility: 'shared' }])
+  expect(posts).toMatchObject([{ visibility: 'internal' }, { body: 'Ada draft', visibility: 'shared' }])
+  expect(draft()).toBeNull()
+})
+
+it('sends the audience it shows after the permission is lost and restored', async () => {
+  await chooseInternal()
+  project = { ...project, role: 'guest' }
+  await reload(); await flush()
+  project = { ...project, role: 'member' }
+  expect(audience()).toBe('internal')
+  await send()
+  expect(posts).toMatchObject([{ visibility: 'internal' }])
+  expect(draft()).toBeNull()
+})
+
+it('sends once for a double click, never as Shared', async () => {
+  await chooseInternal()
+  project = { ...project, role: 'guest' }
+  for (const detail of [1, 2]) {
+    await act(async () => { fireEvent.click(screen.getByLabelText('Send'), { detail }) })
+    await flush()
+  }
+  expect(posts).toMatchObject([{ visibility: 'internal' }])
+  expect(draft()).toBe('Ada draft')
+})
+
+it.each(['person', 'project'])('leaves the choice for the next %s alone when an earlier send is refused late', async (change) => {
+  await chooseInternal()
+  let release!: () => void
+  held = new Promise<void>((resolve) => { release = resolve })
+  await send()
+  const answered = held
+  held = undefined
+  if (change === 'project') project = { ...project, publicKey: 'q' }
+  await act(async () => { await saveSession(change === 'person' ? 'bea' : 'ada') })
+  await flush()
+  view.rerender(<ExtensionWidget activate={false} page={{ ...page, target: { url: page.url, x: 6, y: 4, selector: 'body' } } as never} />)
+  await flush()
+  await chooseInternal()
+  project = { ...project, role: 'guest' }
+  release()
+  await act(async () => { await answered }); await flush()
+  expect(audience()).toBe('internal')
+  expect(screen.queryByRole('alert')).toBeNull()
 })
