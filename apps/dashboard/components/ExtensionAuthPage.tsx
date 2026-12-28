@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useLayoutEffect, useRef, useState } from 'react'
 import { createExtensionAuthHandoff } from '../api'
 import { extensionAuthContinuation, parseExtensionAuthRequest, validateExtensionAuthRedirect } from '../lib/extension-auth'
 import { asset } from '../lib/routes'
@@ -7,10 +7,12 @@ import { Spinner } from './primitives'
 
 const requests = new Map<string, Promise<string>>()
 
-function requestHandoff(apiBase: string, accessToken: string, search: string) {
+function requestHandoff(apiBase: string, accessToken: string, userId: string | undefined, search: string) {
   const request = parseExtensionAuthRequest(search)
   if (!request) return null
-  let pending = requests.get(request.state)
+  // Each person gets their own handoff for a link.
+  const key = JSON.stringify([userId, request.state])
+  let pending = requests.get(key)
   if (!pending) {
     pending = createExtensionAuthHandoff(apiBase, accessToken, {
       state: request.state,
@@ -21,28 +23,31 @@ function requestHandoff(apiBase: string, accessToken: string, search: string) {
       if (!safeRedirect) throw new Error('CRRT returned an invalid extension callback')
       return safeRedirect
     })
-    requests.set(request.state, pending)
-    void pending.catch(() => requests.delete(request.state))
+    requests.set(key, pending)
+    void pending.catch(() => requests.delete(key))
   }
   return { request, pending }
 }
 
-export function ExtensionAuthPage({ apiBase, accessToken }: { apiBase: string; accessToken: string | null }) {
+export function ExtensionAuthPage({ apiBase, accessToken, userId }: { apiBase: string; accessToken: string | null; userId?: string }) {
   const [error, setError] = useState<string | null>(null)
+  const redirected = useRef(false)
   const parsed = parseExtensionAuthRequest(window.location.search)
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!accessToken) return
-    const handoff = requestHandoff(apiBase, accessToken, window.location.search)
+    const handoff = requestHandoff(apiBase, accessToken, userId, window.location.search)
     if (!handoff) return
     let active = true
     handoff.pending.then((redirectUrl) => {
-      if (active) window.location.replace(redirectUrl)
+      if (!active || redirected.current) return
+      redirected.current = true
+      window.location.replace(redirectUrl)
     }).catch((cause) => {
       if (active) setError(cause instanceof Error ? cause.message : 'Could not connect the extension')
     })
     return () => { active = false }
-  }, [accessToken, apiBase])
+  }, [accessToken, apiBase, userId])
 
   if (!parsed) return <ExtensionAuthStatus title="This sign-in link is invalid" detail="Return to the CRRT extension and start again." />
   if (!accessToken) return <LoginPage initialMode={parsed.intent} continuationPath={extensionAuthContinuation()} />
