@@ -106,3 +106,54 @@ it('synchronizes storage changes and clears only the rejected current credential
   act(() => window.dispatchEvent(new StorageEvent('storage', { key: null })))
   expect(hook.result.current.session).toBeNull()
 })
+
+it.each(['rewritten', 'refused', 'signed out elsewhere'] as const)('ends signed out when the session is %s during sign-out', async (meanwhile) => {
+  const { widgetSessionKey, WIDGET_SESSION_REJECTED } = await import('../lib/widgetSessionStorage')
+  const key = widgetSessionKey('/api', 'one')
+  let finish!: (value: Response) => void
+  vi.mocked(widgetRequest).mockImplementationOnce(() => new Promise((resolve) => { finish = resolve }))
+  const { result } = renderHook(() => useWidgetLogin('/api', 'one'))
+  await act(() => result.current.login())
+  const { person } = result.current
+  let pending!: Promise<void>
+  act(() => { pending = result.current.logout() })
+  act(() => {
+    if (meanwhile === 'refused') { window.dispatchEvent(new CustomEvent(WIDGET_SESSION_REJECTED, { detail: { apiBase: '/api', token: session.accessToken } })); return }
+    if (meanwhile === 'rewritten') localStorage.setItem(key, JSON.stringify({ ...session, expiresAt: '2099-02-01' }))
+    else localStorage.removeItem(key)
+    window.dispatchEvent(new StorageEvent('storage', { key }))
+  })
+  await act(async () => { finish(new Response()); await pending })
+  expect(result.current.session).toBeNull()
+  expect(result.current.person).toBe(person + 1)
+  expect(localStorage.getItem(key)).toBeNull()
+})
+it('leaves another account signed in when an earlier sign-out or refusal answers late', async () => {
+  const { widgetSessionKey, WIDGET_SESSION_REJECTED } = await import('../lib/widgetSessionStorage')
+  const key = widgetSessionKey('/api', 'one')
+  const other = { ...session, accessToken: `crrt_widget_${'b'.repeat(43)}`, displayName: 'Bea' }
+  const { result } = renderHook(() => useWidgetLogin('/api', 'one'))
+  await act(() => result.current.login())
+  // Bea's session is stored, but this tab has not heard about it yet.
+  localStorage.setItem(key, JSON.stringify(other))
+  act(() => { window.dispatchEvent(new CustomEvent(WIDGET_SESSION_REJECTED, { detail: { apiBase: '/api', token: session.accessToken } })) })
+  expect(result.current.session).toBeNull()
+  act(() => { window.dispatchEvent(new StorageEvent('storage', { key })) })
+  expect(result.current.session).toEqual(other)
+  let finish!: (value: Response) => void
+  vi.mocked(widgetRequest).mockImplementationOnce(() => new Promise((resolve) => { finish = resolve }))
+  let pending!: Promise<void>
+  act(() => { pending = result.current.logout() })
+  localStorage.setItem(key, JSON.stringify(session))
+  act(() => { window.dispatchEvent(new StorageEvent('storage', { key })) })
+  await act(async () => { finish(new Response()); await pending })
+  expect(result.current.session).toEqual(session)
+  expect(JSON.parse(localStorage.getItem(key)!)).toEqual(session)
+})
+it('keeps a guest sign-in open when another tab clears unrelated storage', async () => {
+  vi.mocked(startWidgetLogin).mockReturnValueOnce(new Promise(() => {}))
+  const { result } = renderHook(() => useWidgetLogin('/api', 'one'))
+  act(() => { void result.current.login() })
+  act(() => { window.dispatchEvent(new StorageEvent('storage', { key: null })) })
+  expect(result.current.busy).toBe(true)
+})

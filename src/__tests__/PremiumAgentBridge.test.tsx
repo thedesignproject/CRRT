@@ -214,6 +214,8 @@ describe('<PremiumAgentBridge />', () => {
     await waitFor(() => expect(document.body.textContent).toContain('Fix the headline'))
     await act(async () => { fireEvent.click(button('Accept')) })
     expect(document.body.textContent).toContain('Could not update feedback.')
+    mutation.rerender(<PremiumAgentBridge {...mutation.props} widgetSession={null} />)
+    expect(document.body.textContent).not.toContain('Could not update feedback.')
     mutation.unmount()
 
     apiMocks.createSession.mockRejectedValueOnce('handoff')

@@ -11,7 +11,7 @@ export interface FeedbackWidgetProps {
   disabled?: boolean
   /** Private, account-owned comments supplied by the browser extension. */
   personalComments?: PersonalComments
-  /** Signed-in extension identity; never taken from the visited website. */
+  /** Signed-in extension identity; never taken from the visited website. Changing it clears the previous viewer's feedback and draft. */
   viewerEmail?: string
   /** Page interaction supplied by an isolated browser-extension frame. */
   page?: WidgetPage
@@ -100,7 +100,7 @@ export interface WidgetPage {
 export interface PersonalComments {
   /** Sidebar label for this authenticated extension context. */
   label?: string
-  /** Visible project audience. Guests receive a locked shared audience. */
+  /** Visible project audience. Guests get a locked shared audience, unless Internal was chosen before they became one. */
   audience?: {
     value: 'shared' | 'internal'
     canChoose: boolean
