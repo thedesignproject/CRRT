@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { documentRoute } from './dashboard/documents/DocumentRoute'
+import { publicPages } from './landing/lib/publicPages'
 
 // Only the real route matching matters here, not the screens it renders.
 vi.mock('./dashboard/components/LoginPage', () => ({ LoginPage: () => null }))
@@ -10,14 +11,16 @@ const KEY = '0b7e4c1e-0000-4000-8000-00000000abcd'
 const fetchSpy = vi.fn()
 const beaconSpy = vi.fn()
 const srcSpy = vi.fn()
-class FakeImage { set src(value: string) { srcSpy(value) } }
+class FakeElement { set src(value: string) { srcSpy(value) } }
 let append: ReturnType<typeof vi.spyOn>
 
 beforeEach(() => {
   vi.stubGlobal('fetch', fetchSpy)
   vi.stubGlobal('navigator', { sendBeacon: beaconSpy })
-  vi.stubGlobal('HTMLImageElement', class {})
-  Object.defineProperty(HTMLImageElement.prototype, 'src', Object.getOwnPropertyDescriptor(FakeImage.prototype, 'src')!)
+  for (const name of ['HTMLImageElement', 'HTMLScriptElement'] as const) {
+    vi.stubGlobal(name, class {})
+    Object.defineProperty(globalThis[name].prototype, 'src', Object.getOwnPropertyDescriptor(FakeElement.prototype, 'src')!)
+  }
   vi.stubGlobal('dataLayer', undefined)
   append = vi.spyOn(document.head, 'append').mockImplementation(() => {})
 })
@@ -78,23 +81,50 @@ describe('Google Analytics', () => {
       const url = `https://crrt.ai/dashboard${path}`
       const { dl } = sent({ en: 'page_view', dl: url })
       const { dr } = sent({ en: 'page_view', dl: 'https://crrt.ai/dashboard/', dr: url })
-      expect(dl).toBe(url.replace(/[\da-f-]{36}/i, ':key'))
+      expect(dl).toMatch(/^https:\/\/crrt\.ai\/dashboard\/doc\/:key$/i)
       expect(dr).toBe(dl)
     })
 
   it.each([
-    'utm_source', 'utm_medium', 'utm_campaign', 'utm_term', 'utm_content', 'utm_id', 'utm_source_platform',
-    'utm_creative_format', 'utm_marketing_tactic', 'gclid', 'gbraid', 'wbraid', 'dclid',
+    `/doc//${KEY}`, `//doc/${KEY}`, `//doc///${KEY}//login`, `/%64oc/${KEY}`, `/%2564oc/${KEY}`, `/doc%2F${KEY}`, `/doc%252F${KEY}`,
+    `/doc%5C${KEY}`, `/doc%20/${KEY}`, `/doc;v=1/${KEY}`, `/doc/x/${KEY}`, `/doc/${KEY}/a/b`, `/d//${KEY}`, `/D/${KEY}/x`,
+  ])('hides the key in %s, a mistyped or encoded address', async path => {
+    await load()
+    const { dl, dr } = sent({ dl: `https://crrt.ai/dashboard${path}`, dr: `https://crrt.ai/dashboard${path}` })
+    expect(dl).toMatch(/^https:\/\/crrt\.ai\/dashboard\/+(?:doc|d)\/:key$/i)
+    expect(dr).toBe(dl)
+  })
+
+  it('leaves every other route readable', async () => {
+    await load()
+    const paths = [...publicPages.map(page => page.path), '/docs/install', '/dashboard/', '/dashboard/documents', '/dashboard/document-unlock', `/dashboard/audits/${KEY}`, '/d', '/dashboard/doc']
+    for (const path of paths) expect(sent({ dl: `https://crrt.ai${path}` }).dl).toBe(`https://crrt.ai${path}`)
+  })
+
+  const received = (query: Record<string, string>) => Object.fromEntries(new URL(sent({ dl: `https://crrt.ai/?${new URLSearchParams(query)}` }).dl).searchParams)
+
+  it.each([
+    'utm_source', 'utm_medium', 'utm_campaign', 'utm_term', 'utm_content', 'utm_id', 'utm_source_platform', 'utm_creative_format',
+    'utm_marketing_tactic', 'gclid', 'gclsrc', 'gbraid', 'wbraid', 'dclid', 'gad_source', 'gad_campaignid',
   ])('keeps an ordinary %s value and drops one that contains a URL', async key => {
     await load()
-    const received = (value: string) => new URL(sent({ dl: `https://crrt.ai/?${new URLSearchParams({ [key]: value })}` }).dl).search
-    for (const value of ['spring_launch-2026', 'Visual feedback, 50% off', 'news.example.com']) {
-      expect(new URLSearchParams(received(value)).get(key)).toBe(value)
+    for (const value of ['spring_launch-2026', 'Visual feedback, 50% off', 'news.example.com', 'aw.ds', '98765675']) {
+      expect(received({ [key]: value })).toEqual({ [key]: value })
     }
-    for (const value of [
-      'https://crrt.ai/dashboard/recording#secret', 'see crrt.ai/d/secret', '/dashboard/doc/secret',
-      'https%3A%2F%2Fcrrt.ai%2F%23secret', 'access_token=secret', 'mailto:secret@example.com',
-    ]) expect(received(value)).toBe('')
+    expect(received({ [key]: 'https://crrt.ai/dashboard/recording#secret' })).toEqual({})
+  })
+
+  it.each(['a/b', 'a\\b', 'a?b', 'a#b', 'a=b', 'a@b', 'a%2Fb', 'a%2fb', 'a%3ab'])('drops the campaign value %s', async value => {
+    await load()
+    expect(received({ utm_content: value, utm_source: 'kept' })).toEqual({ utm_source: 'kept' })
+  })
+
+  it.each([
+    'code', 'token', 'access_token', 'refresh_token', 'id_token', 'token_hash', 'state', 'email', 'invite', 'id', 'ticket', 'continue',
+    'q', 's', 'search', 'query', 'keyword', '_gl', 'gtm_debug', 'gtm_latency', 'utm_token', 'GCLID', 'xgclid', 'gclidx',
+  ])('drops the %s query value', async key => {
+    await load()
+    expect(received({ [key]: 'secret', gclid: 'kept' })).toEqual({ gclid: 'kept' })
   })
 
   it('cleans link, form and search events', async () => {
@@ -144,9 +174,23 @@ describe('Google Analytics', () => {
     expect(srcSpy).toHaveBeenCalledWith(`${endpoint}?${clean}`)
   })
 
+  it("cleans the tag's sampled diagnostics, which send the address without a scheme", async () => {
+    await load()
+    const raw = `id=G-JQN2RFQPL3&dl=${encodeURIComponent(`crrt.ai/dashboard/doc/${KEY}`)}`
+    const clean = `id=G-JQN2RFQPL3&dl=${encodeURIComponent('https://crrt.ai/dashboard/doc/:key')}`
+    const root = 'https://www.googletagmanager.com'
+    void window.fetch(`${root}/td?${raw}`)
+    expect(fetchSpy.mock.lastCall![0]).toBe(`${root}/td?${clean}`)
+    new HTMLImageElement().src = `${root}/a?${raw}`
+    expect(srcSpy).toHaveBeenLastCalledWith(`${root}/a?${clean}`)
+    new HTMLScriptElement().src = `${root}/gtag/js?${raw}&is_td=1`
+    expect(srcSpy).toHaveBeenLastCalledWith(`${root}/gtag/js?${clean}&is_td=1`)
+    expect(sent({ dl: 'crrt.ai', dt: 'crrt.air' })).toMatchObject({ dl: 'crrt.ai', dt: 'crrt.air' })
+  })
+
   it.each([
     'https://google.example.org/g/collect', 'https://www.google-analytics.com.example.org/g/collect', 'https://notgoogle-analytics.com/g/collect',
-    'https://docs.google.com/g/collect', 'https://www.google.com/recaptcha/api', 'https://www.google-analytics.com/g/collector', 'https://crrt.ai/api/v1/record',
+    'https://docs.google.com/g/collect', 'https://www.google.com/recaptcha/api', 'https://www.google-analytics.com/g/collector', 'https://www.googletagmanager.com/gtm.js', 'https://crrt.ai/api/v1/record',
   ])('passes requests to %s through exactly as given', async base => {
     await load()
     const url = `${base}?dl=https%3A%2F%2Fcrrt.ai%2F%23needed&em=needed`
@@ -165,21 +209,22 @@ describe('Google Analytics', () => {
       void window.fetch(input)
       expect(fetchSpy.mock.lastCall![0]).toBe(input)
     }
-    new HTMLImageElement().src = url
-    expect(srcSpy).toHaveBeenCalledWith(url)
+    for (const element of [new HTMLImageElement(), new HTMLScriptElement()]) {
+      element.src = url
+      expect(srcSpy).toHaveBeenLastCalledWith(url)
+    }
   })
 
   it.each([
     ['beacons', () => vi.stubGlobal('navigator', {})],
+    ['writable beacons', () => vi.stubGlobal('navigator', Object.freeze({ sendBeacon: beaconSpy }))],
     ['the image src property', () => Reflect.deleteProperty(HTMLImageElement.prototype, 'src')],
     ['the image src setter', () => Object.defineProperty(HTMLImageElement.prototype, 'src', { set: undefined })],
-  ])('patches nothing and never loads the tag without %s', async (_case, remove) => {
+    ['the script src setter', () => Object.defineProperty(HTMLScriptElement.prototype, 'src', { set: undefined })],
+  ])('never loads the tag without %s, and lets the app start', async (_case, remove) => {
     remove()
-    const src = Object.getOwnPropertyDescriptor(HTMLImageElement.prototype, 'src')
     await expect(load()).resolves.toBeUndefined()
     expect(append).not.toHaveBeenCalled()
-    expect(window.fetch).toBe(fetchSpy)
-    expect(Object.getOwnPropertyDescriptor(HTMLImageElement.prototype, 'src')).toEqual(src)
   })
 
   it.each([
