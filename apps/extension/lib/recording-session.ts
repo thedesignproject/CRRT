@@ -27,6 +27,7 @@ export type RecordingSessionDescriptor = {
   sessionId: string
   revision: number
   tabId: number
+  ownerId?: string
   controllerTabId?: number
   controllerWindowId?: number
   surfaceFrameId?: number

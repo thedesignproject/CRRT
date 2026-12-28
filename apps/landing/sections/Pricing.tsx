@@ -92,7 +92,7 @@ export function Pricing({ authenticated = false, accessToken, apiBase = '/api' }
                 {'includes' in plan ? <li className="plan-includes"><CheckCheck size={18} aria-hidden="true" />Everything in {plan.includes}</li> : null}
                 {plan.features.map((feature) => <li key={feature}><Check size={16} aria-hidden="true" />{feature}</li>)}
               </ul>
-              {!community && <small className="plan-fine-print plan-record-note">Record preview: capture & transcription free; agent access requires sign-in.</small>}
+              {!community && <small className="plan-fine-print plan-record-note">Record preview: capture & transcription free with an account; agent access requires sign-in.</small>}
             </article>
           )
         })}

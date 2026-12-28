@@ -10,7 +10,7 @@ vi.mock('./recording-multipart', () => ({ uploadMultipart: mocks.multipart }))
 import { attachRecordingProject, isMissingCloudRecording, ownerRecordRequest, readRecordingPlayback, recordingManifest, recordingToken, syncRecording } from './recording-cloud'
 import { recordingManifestBytes } from './recording-manifest'
 afterAll(() => vi.unstubAllEnvs())
-const local = (): LocalRecording => ({ id: crypto.randomUUID(), title: 'Capture', source: 'tab', status: 'ready', durationMs: 3000, createdAt: '2026-10-30', authorName: 'You', transcript: [], transcriptionStatus: 'processing', screenBlob: new Blob(['video']), cameraBlob: new Blob(['camera']), audioBlob: new Blob(['audio']), hostedTranscription: true, marks: [{ id: crypto.randomUUID(), atMs: 1000, type: 'text', text: 'Note', pinNumber: 1, points: [{ x: 10, y: 50 }], target: { selector: '#save', pageUrl: 'https://page.test/secret?token=private' } }] })
+const local = (): LocalRecording => ({ ownerId: 'owner', id: crypto.randomUUID(), title: 'Capture', source: 'tab', status: 'ready', durationMs: 3000, createdAt: '2026-10-30', authorName: 'You', transcript: [], transcriptionStatus: 'processing', screenBlob: new Blob(['video']), cameraBlob: new Blob(['camera']), audioBlob: new Blob(['audio']), hostedTranscription: true, marks: [{ id: crypto.randomUUID(), atMs: 1000, type: 'text', text: 'Note', pinNumber: 1, points: [{ x: 10, y: 50 }], target: { selector: '#save', pageUrl: 'https://page.test/secret?token=private' } }] })
 beforeEach(() => {
   vi.clearAllMocks(); mocks.get.mockResolvedValue(undefined)
   mocks.auth.mockResolvedValue({ ok: true, data: { accessToken: 'owner-token', userId: 'owner' } })
@@ -106,7 +106,7 @@ it.each([null, { ok: false }, { ok: true }, { ok: true, data: {} }])('requires a
 it('passes authenticated owner requests and playback to the shared client', async () => {
   await ownerRecordRequest('recordings/id', { title: 'Edit' }, 'PATCH')
   expect(mocks.request).toHaveBeenLastCalledWith('https://record-api.test/api', 'recordings/id', 'owner-token', { title: 'Edit' }, 'PATCH')
-  await readRecordingPlayback('id')
+  await readRecordingPlayback('id', 'owner')
   expect(mocks.request).toHaveBeenLastCalledWith('https://record-api.test/api', 'recordings/id/playback', 'owner-token', undefined, undefined)
 })
 it('persists create/share and upload checkpoints before idempotent finalization', async () => {
@@ -123,7 +123,8 @@ it('persists create/share and upload checkpoints before idempotent finalization'
     await persist()
   })
   const first = syncRecording(input, changed)
-  expect(syncRecording(input, changed)).toBe(first)
+  const second = syncRecording(input, changed)
+  await expect(second).resolves.toBe(await first)
   const result = await first
   // The server's project is recorded so the picker never re-sends an unchanged choice.
   expect(result.cloud).toMatchObject({ id: 'server-id', shareId: 'share', finalized: true, projectKey: 'store' })
@@ -217,8 +218,8 @@ it('preserves the replacement owner across a lost create response, account chang
   const savesBeforeSwitch = mocks.save.mock.calls.length
   for (const userId of ['account-b', undefined]) {
     mocks.auth.mockResolvedValue({ ok: true, data: { accessToken: 'other-account-token', userId } })
-    await expect(syncRecording(input, vi.fn())).rejects.toThrow('account that uploaded')
-    await expect(syncRecording(input, vi.fn(), true)).rejects.toThrow('account that uploaded')
+    await expect(syncRecording(input, vi.fn())).rejects.toThrow('account that owns')
+    await expect(syncRecording(input, vi.fn(), true)).rejects.toThrow('account that owns')
     expect(mocks.request).toHaveBeenCalledTimes(1)
     expect(mocks.save).toHaveBeenCalledTimes(savesBeforeSwitch)
     expect(staged.cloudUploadOwnerId).toBe('owner')
@@ -265,7 +266,7 @@ it('preserves account A’s cloud copy while signed into B and resumes it after 
   // error as deletion. It must never be used as deletion evidence for account B.
   mocks.request.mockRejectedValue(Object.assign(new Error('Missing'), { status: 404, code: 'record_not_found' }))
   const changed = vi.fn()
-  await expect(syncRecording(input, changed)).rejects.toThrow('account that uploaded')
+  await expect(syncRecording(input, changed)).rejects.toThrow('account that owns')
   expect(mocks.request).not.toHaveBeenCalled()
   expect(mocks.save).not.toHaveBeenCalled()
   expect(changed).not.toHaveBeenCalled()
@@ -283,7 +284,7 @@ it.each(['account-b', undefined])('does not replace a deleted cloud copy under a
   const input = local(), manifest = await recordingManifest(input)
   input.cloud = { id: 'deleted', authorId: 'owner', shareId: null, manifest, uploads: {}, finalized: true, deleted: true }
   mocks.auth.mockResolvedValue({ ok: true, data: { accessToken: 'other-token', userId } })
-  await expect(syncRecording(input, vi.fn(), true)).rejects.toThrow('account that uploaded')
+  await expect(syncRecording(input, vi.fn(), true)).rejects.toThrow('account that owns')
   expect(mocks.request).not.toHaveBeenCalled()
   expect(mocks.save).not.toHaveBeenCalled()
   expect(input.cloud.id).toBe('deleted')
@@ -311,4 +312,33 @@ it('records a new cloud copy as private when the server reports no project', asy
   })
   const result = await syncRecording(local(), vi.fn())
   expect(result.cloud).toMatchObject({ id: 'private-id', projectKey: null })
+})
+
+it('rejects a different account before reading local media or starting any upload', async () => {
+  const input = local()
+  mocks.auth.mockResolvedValue({ ok: true, data: { accessToken: 'other-token', userId: 'other' } })
+  await expect(syncRecording(input, vi.fn())).rejects.toThrow('account that owns')
+  expect(mocks.get).not.toHaveBeenCalled()
+  expect(mocks.request).not.toHaveBeenCalled()
+  expect(mocks.save).not.toHaveBeenCalled()
+})
+
+it('rejects a legacy cloud owner that conflicts with the local owner', async () => {
+  const input = local()
+  input.cloudUploadOwnerId = 'other'
+  await expect(syncRecording(input, vi.fn())).rejects.toThrow('account that uploaded')
+  expect(mocks.request).not.toHaveBeenCalled()
+})
+
+it('never reads playback, attaches a project or makes any owner request as another account', async () => {
+  mocks.auth.mockResolvedValue({ ok: true, data: { accessToken: 'other-token', userId: 'other' } })
+  const cloud = { id: 'remote', authorId: 'owner', shareId: null, manifest: {} as never, uploads: {} }
+  await expect(readRecordingPlayback('remote', 'owner')).rejects.toThrow('account that owns')
+  await expect(attachRecordingProject({ ...local(), cloud }, 'store')).rejects.toThrow('account that owns')
+  expect(mocks.request).not.toHaveBeenCalled()
+})
+
+it('reports a temporary sign-in failure as itself', async () => {
+  mocks.auth.mockResolvedValue({ ok: false, error: 'CRRT could not refresh your sign-in.' })
+  await expect(recordingToken('owner')).rejects.toThrow('could not refresh')
 })

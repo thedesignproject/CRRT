@@ -21,7 +21,7 @@ export function cloudTranscriptionStatus(recording: LocalRecording, stage: strin
   return stage === 'done' ? 'ready' : stage === 'failed' ? 'failed' : 'processing'
 }
 
-export function RecordingCloud({ recording, changed }: { recording: LocalRecording; changed: (recording: LocalRecording) => void }) {
+export function RecordingCloud({ recording, changed, signal }: { recording: LocalRecording; changed: (recording: LocalRecording) => void; signal: AbortSignal }) {
   const [busy, setBusy] = useState(false), [error, setError] = useState('')
   const [playback, setPlayback] = useState<RecordingPlayback>()
   const [copied, setCopied] = useState(false)
@@ -47,7 +47,7 @@ export function RecordingCloud({ recording, changed }: { recording: LocalRecordi
       if (latest.projectKey !== undefined) return
       if (!startedLocal.current) {
         if (!latest.cloud || latest.cloud.deleted) return
-        const server = await ownerRecordRequest<{ recording: { projectKey?: string | null } }>(`recordings/${latest.cloud.id}`)
+        const server = await ownerRecordRequest<{ recording: { projectKey?: string | null } }>(`recordings/${latest.cloud.id}`, undefined, undefined, latest.ownerId)
         const key = server.recording.projectKey ?? null
         const confirmed = { ...current.current, projectKey: key, cloud: current.current.cloud && { ...current.current.cloud, projectKey: key } }
         await saveLocalRecording(confirmed)
@@ -88,6 +88,8 @@ export function RecordingCloud({ recording, changed }: { recording: LocalRecordi
     setBusy(true); setError('')
     try {
       const updated = await syncRecording(candidate, changed, reupload)
+      // An upload started before this view opened reports only its result here.
+      if (!signal.aborted && updated.cloud && !current.current.cloud?.finalized) remember(updated)
       if (updated.cloud?.deleted) setPlayback(undefined)
     }
     catch (error) { setError((error as Error).message) }
@@ -105,7 +107,7 @@ export function RecordingCloud({ recording, changed }: { recording: LocalRecordi
     let disposed = false
     async function refresh() {
       try {
-        const result = await readRecordingPlayback(current.current.cloud!.id)
+        const result = await readRecordingPlayback(current.current.cloud!.id, recording.ownerId)
         if (disposed) return
         setPlayback(result); setError('')
         const transcriptStage = result.stages.find(stage => stage.stage === 'transcription')
@@ -126,14 +128,15 @@ export function RecordingCloud({ recording, changed }: { recording: LocalRecordi
   }, [recording.cloud?.id, recording.cloud?.finalized, recording.cloud?.deleted])
   async function copyLink() {
     try {
-      const current = await ownerRecordRequest<{ shareId: string | null }>(`recordings/${recording.cloud!.id}/share`)
+      const current = await ownerRecordRequest<{ shareId: string | null }>(`recordings/${recording.cloud!.id}/share`, undefined, undefined, recording.ownerId)
+      signal.throwIfAborted()
       if (!current.shareId) { setError('Sharing is off. Enable it from Share in the dashboard.'); return }
       await navigator.clipboard.writeText(recordingShareUrl(import.meta.env.WXT_DASHBOARD_URL, current.shareId))
       setCopied(true)
     } catch { setError('Could not copy the link. Try again.') }
   }
   async function retryProcessing(stage: RecoveryStage) {
-    await ownerRecordRequest(`recordings/${recording.cloud!.id}/retry`, { stage })
+    await ownerRecordRequest(`recordings/${recording.cloud!.id}/retry`, { stage }, undefined, recording.ownerId)
     setPlayback(current => recordingAfterRetry(current, stage))
   }
   const actions = [
@@ -172,7 +175,7 @@ export function RecordingAgentContext({ recording }: { recording: LocalRecording
   async function generate() {
     setError('')
     try {
-      const result = await ownerRecordRequest(`recordings/${recording.cloud!.id}/agent-payload`, { requestKey: requestKey.current })
+      const result = await ownerRecordRequest(`recordings/${recording.cloud!.id}/agent-payload`, { requestKey: requestKey.current }, undefined, recording.ownerId)
       setPayload(JSON.stringify(result, null, 2))
     } catch (error) { setError((error as Error).message) }
   }

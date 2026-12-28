@@ -60,6 +60,7 @@ export type RecordingTranscriptionErrorCode = 'request-failed'
 
 export type LocalRecording = {
   id: string
+  ownerId: string
   title: string
   source: RecordingSource
   status: 'processing' | 'ready' | 'failed'
