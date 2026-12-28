@@ -1,3 +1,4 @@
+import { requireStripeBillingUrl } from '../../../src/lib/stripeBillingUrl'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import {
   beginBillingCheckout,
@@ -6,6 +7,7 @@ import {
   type StorybookIntegration,
 } from '../api'
 import { mocksEnabled } from '../lib/mocks'
+import { formatStorybookPairingCommand } from '../lib/storybook-command'
 import { cn } from '../lib/utils'
 import { ExternalLinkIcon } from './icons'
 import { Spinner } from './primitives'
@@ -22,6 +24,8 @@ interface StorybookIntegrationSettingsProps {
   appearance?: 'settings' | 'setup'
   canManage?: boolean
   navigateToCheckout?: (url: string) => void
+  /** Counts sign-out attempts; each one drops a checkout that has not opened yet. */
+  signOutRequests?: number
   /** Reports whether Storybook is connected each time that changes, e.g. after pairing. */
   onConnectedChange?: (connected: boolean) => void
 }
@@ -60,10 +64,10 @@ function safeStorybookUrl(value?: string) {
   }
 }
 
-function mockPairing(projectKey: string): StorybookIntegration {
+function mockPairing(): StorybookIntegration {
   return {
     state: 'waiting',
-    command: `npx @thedesignproject/crrt-storybook connect --code demo-${projectKey}`,
+    command: formatStorybookPairingCommand('demo'.padEnd(43, 'A')),
     expiresAt: new Date(Date.now() + 10 * 60_000).toISOString(),
   }
 }
@@ -75,12 +79,14 @@ export function StorybookIntegrationSettings({
   appearance = 'settings',
   canManage = true,
   navigateToCheckout = (url) => window.location.assign(url),
+  signOutRequests,
   onConnectedChange,
 }: StorybookIntegrationSettingsProps) {
   const [integration, setIntegration] = useState<LocalState | null>(null)
   const [busy, setBusy] = useState(false)
   const [copyState, setCopyState] = useState<'idle' | 'copied' | 'error'>('idle')
   const sequence = useRef(0)
+  const checkoutRequest = useRef<number | null>(null)
   const currentIntegration = useRef<StorybookIntegration | null>(null)
 
   const load = useCallback(async (completeMockPairing = false) => {
@@ -151,7 +157,7 @@ export function StorybookIntegrationSettings({
     setCopyState('idle')
     try {
       const next = mocksEnabled
-        ? mockPairing(projectKey)
+        ? mockPairing()
         : await createStorybookPairing(apiBase, accessToken, projectKey)
       if (request !== sequence.current) return
       currentIntegration.current = next
@@ -173,14 +179,25 @@ export function StorybookIntegrationSettings({
     }
   }
 
+  useEffect(() => {
+    // Only a checkout is dropped; loading and pairing carry on.
+    if (checkoutRequest.current !== sequence.current) return
+    sequence.current += 1
+    setBusy(false)
+  }, [signOutRequests])
+
   async function upgrade() {
+    const request = ++sequence.current
+    checkoutRequest.current = request
     setBusy(true)
     try {
       const checkout = await beginBillingCheckout(apiBase, accessToken)
-      navigateToCheckout(checkout.url)
+      if (request !== sequence.current) return
+      navigateToCheckout(requireStripeBillingUrl(checkout.url))
     } catch (error) {
-      setIntegration(errorState(error))
-      setBusy(false)
+      if (request === sequence.current) setIntegration(errorState(error))
+    } finally {
+      if (request === sequence.current) setBusy(false)
     }
   }
 

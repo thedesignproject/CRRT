@@ -15,6 +15,8 @@ vi.mock('../lib/mocks', () => ({
 import { beginBillingCheckout, createStorybookPairing, getStorybookIntegration } from '../api'
 import { StorybookIntegrationSettings } from './StorybookIntegrationSettings'
 
+const command = `npx @thedesignproject/crrt-storybook connect --code ${'a'.repeat(43)}`
+
 const props = {
   apiBase: '/api',
   accessToken: 'session',
@@ -31,7 +33,7 @@ beforeEach(() => {
   vi.mocked(getStorybookIntegration).mockResolvedValue({ state: 'not_connected' })
   vi.mocked(createStorybookPairing).mockResolvedValue({
     state: 'waiting',
-    command: 'npx @thedesignproject/crrt-storybook connect --code once',
+    command,
     expiresAt: new Date(Date.now() + 60_000).toISOString(),
   })
   Object.defineProperty(navigator, 'clipboard', {
@@ -54,7 +56,7 @@ describe('StorybookIntegrationSettings', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Copy command' }))
     await waitFor(() => expect(navigator.clipboard.writeText).toHaveBeenCalledWith(
-      'npx @thedesignproject/crrt-storybook connect --code once',
+      command,
     ))
     expect(await screen.findByText('Command copied.')).toBeInTheDocument()
 
@@ -132,12 +134,24 @@ describe('StorybookIntegrationSettings', () => {
   it('routes Pro upgrades through the existing billing checkout', async () => {
     const navigate = vi.fn()
     vi.mocked(getStorybookIntegration).mockRejectedValue(requestError('Payment required', 402))
-    vi.mocked(beginBillingCheckout).mockResolvedValue({ url: 'https://checkout.example.com' })
+    vi.mocked(beginBillingCheckout).mockResolvedValue({ url: 'https://billing.stripe.com/p/session' })
     render(<StorybookIntegrationSettings {...props} navigateToCheckout={navigate} />)
 
     fireEvent.click(await screen.findByRole('button', { name: 'Upgrade to Pro' }))
     await waitFor(() => expect(beginBillingCheckout).toHaveBeenCalledWith('/api', 'session'))
-    expect(navigate).toHaveBeenCalledWith('https://checkout.example.com')
+    expect(navigate).toHaveBeenCalledWith('https://billing.stripe.com/p/session')
+  })
+
+  it('shows an error without navigating to a non-Stripe checkout destination', async () => {
+    const navigate = vi.fn()
+    vi.mocked(getStorybookIntegration).mockResolvedValue({ state: 'upgrade_required' })
+    vi.mocked(beginBillingCheckout).mockResolvedValue({ url: 'https://checkout.example.test/session' })
+    render(<StorybookIntegrationSettings {...props} navigateToCheckout={navigate} />)
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Upgrade to Pro' }))
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('Billing returned an invalid destination')
+    expect(navigate).not.toHaveBeenCalled()
   })
 
   it('recovers when billing checkout fails', async () => {
@@ -149,14 +163,48 @@ describe('StorybookIntegrationSettings', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent('Checkout unavailable')
   })
 
+  it.each([
+    ['project change', 'success'], ['project change', 'error'],
+    ['account change', 'success'], ['account change', 'error'],
+    ['unmount', 'success'], ['unmount', 'error'],
+  ])('ignores a checkout reply that arrives after %s (%s)', async (change, reply) => {
+    const navigate = vi.fn()
+    let settle!: () => void
+    vi.mocked(getStorybookIntegration).mockRejectedValueOnce(requestError('Payment required', 402))
+    vi.mocked(beginBillingCheckout).mockReturnValueOnce(new Promise((resolve, reject) => {
+      settle = () => reply === 'success' ? resolve({ url: 'https://checkout.stripe.com/c/late' }) : reject(new Error('Late failure'))
+    }))
+    const view = render(<StorybookIntegrationSettings {...props} navigateToCheckout={navigate} />)
+    fireEvent.click(await screen.findByRole('button', { name: 'Upgrade to Pro' }))
+    if (change === 'unmount') view.unmount()
+    else {
+      view.rerender(<StorybookIntegrationSettings {...props} {...(change === 'project change' ? { projectKey: 'other' } : { accessToken: 'other-session' })} navigateToCheckout={navigate} />)
+      expect(await screen.findByRole('button', { name: 'Connect Storybook' })).toBeEnabled()
+    }
+    await act(async () => { settle() })
+    expect(navigate).not.toHaveBeenCalled()
+    expect(screen.queryByRole('alert')).toBeNull()
+    if (change !== 'unmount') expect(screen.getByRole('button', { name: 'Connect Storybook' })).toBeEnabled()
+  })
+
+  it('finishes loading and pairing when sign-out is requested meanwhile', async () => {
+    const view = render(<StorybookIntegrationSettings {...props} signOutRequests={0} />)
+    view.rerender(<StorybookIntegrationSettings {...props} signOutRequests={1} />)
+    fireEvent.click(await screen.findByRole('button', { name: 'Connect Storybook' }))
+    view.rerender(<StorybookIntegrationSettings {...props} signOutRequests={2} />)
+    expect(await screen.findByText('Run this in your Storybook project')).toBeInTheDocument()
+  })
+
   it('uses the default checkout navigation', async () => {
     const assign = vi.spyOn(window.location, 'assign').mockImplementation(() => undefined as never)
     vi.mocked(getStorybookIntegration).mockResolvedValue({ state: 'upgrade_required' })
-    vi.mocked(beginBillingCheckout).mockResolvedValue({ url: 'https://checkout.example.com/default' })
+    vi.mocked(beginBillingCheckout).mockResolvedValue({ url: 'https://checkout.stripe.com/c/default' })
     render(<StorybookIntegrationSettings {...props} />)
 
     fireEvent.click(await screen.findByRole('button', { name: 'Upgrade to Pro' }))
-    await waitFor(() => expect(assign).toHaveBeenCalledWith('https://checkout.example.com/default'))
+    await waitFor(() => expect(assign).toHaveBeenCalledWith('https://checkout.stripe.com/c/default'))
+    // Coming back with the browser's Back button must not find the control stuck.
+    expect(screen.getByRole('button', { name: 'Upgrade to Pro' })).toBeEnabled()
   })
 
   it('falls back to a useful message for empty request errors', async () => {
@@ -287,10 +335,14 @@ describe('StorybookIntegrationSettings', () => {
 
   it('supports the local demo workflow without a backend', async () => {
     mockConfig.enabled = true
-    render(<StorybookIntegrationSettings {...props} />)
+    const projectKey = 'unusual project'
+    render(<StorybookIntegrationSettings {...props} projectKey={projectKey} />)
 
     fireEvent.click(await screen.findByRole('button', { name: 'Connect Storybook' }))
-    expect(await screen.findByText(/demo-demo/)).toBeInTheDocument()
+    const expected = `npx @thedesignproject/crrt-storybook connect --code ${'demo'.padEnd(43, 'A')}`
+    expect(await screen.findByText(expected)).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Copy command' }))
+    await waitFor(() => expect(navigator.clipboard.writeText).toHaveBeenCalledExactlyOnceWith(expected))
     fireEvent.click(screen.getByRole('button', { name: 'Check connection' }))
     expect(await screen.findByRole('link', { name: /Open Storybook/ })).toHaveAttribute('href', 'http://localhost:6008/')
     expect(getStorybookIntegration).not.toHaveBeenCalled()

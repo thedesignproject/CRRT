@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createHash } from 'node:crypto';
-import { connectStorybook, clearScopedSession, getScopedToken, subscribeScopedSessions, fetchConnectionState, sendFeedback, canSendFeedback, dashboardHome } from '../dist/index.js';
+import { connectStorybook, signOutStorybook, clearScopedSession, getScopedToken, subscribeScopedSessions, fetchConnectionState, sendFeedback, canSendFeedback, dashboardHome } from '../dist/index.js';
 const input = { connectionId: '11111111-1111-4111-8111-111111111111', projectId: 'project', apiBase: 'http://127.0.0.1:3193/api', dashboardUrl: 'http://127.0.0.1:4328' };
 const token = `crrt_widget_${'t'.repeat(43)}`;
 function browser(onNavigate, response = { accessToken: token, displayName: 'Ada', expiresAt: new Date(Date.now() + 3600000).toISOString() }) {
@@ -119,5 +119,18 @@ test('stale unauthorized responses cannot remove a freshly authenticated session
       assert.equal(getScopedToken(input), fresh);
       globalThis.fetch = async () => Response.json({ accessToken: token, displayName: 'Ada', expiresAt: new Date(Date.now()+3600000).toISOString() });
     }
+  } finally { env.restore(); }
+});
+test('the public entry point ends the server session before clearing the local token', async () => {
+  const env = browser((target, popup, emit) => emit({ type: 'crrt:storybook-auth', state: target.searchParams.get('state'), code: 'c'.repeat(43) }));
+  try {
+    await connectStorybook(input);
+    globalThis.fetch = async (url, options) => { env.calls.push({ url, options }); return new Response(null, { status: 204 }); };
+    await signOutStorybook(input);
+    const { url, options } = env.calls.at(-1);
+    assert.equal(url, `${input.apiBase}/v1/storybook/auth/exchange?connectionId=${input.connectionId}`);
+    assert.equal(options.method, 'DELETE');
+    assert.equal(options.headers.Authorization, `Bearer ${token}`);
+    assert.equal(getScopedToken(input), undefined);
   } finally { env.restore(); }
 });
