@@ -48,7 +48,7 @@ const selection = z.union([
 export const dashboardOperations: DashboardOperation[] = [
   operation('projects.list', 'list_dashboard_projects', 'List projects with dashboard capabilities', 'List your projects and the dashboard capabilities your role grants in each.', 'GET', [], [], {}, () => import('../../api/v1/projects/index.js')),
   operation('projects.availability', 'check_project_key', 'Check project key availability', 'Check whether a proposed public project key is available.', 'GET', ['key'], ['key'], {}, () => import('../../api/v1/projects/availability.js')),
-  operation('projects.claim', 'claim_project', 'Create or claim a project', 'Create or claim a project using its public key.', 'POST', [], [], { projectKey: id, name: text().optional() }, () => import('../../api/v1/projects/claim.js'), additive),
+  operation('projects.claim', 'claim_project', 'Create a project', 'Create a project using an available public key and a name.', 'POST', [], [], { projectKey: id, name: text().optional() }, () => import('../../api/v1/projects/claim.js'), additive),
   operation('projects.update', 'update_project_settings', 'Update project settings', 'Rename a project or change its allowed origins, widget privacy, or feedback access.', 'PATCH', ['projectId'], ['projectId'], {
     name: text().optional(), allowedOrigins: z.array(text()).optional().describe('Replaces the full list of allowed domains.'),
     widgetPrivate: z.boolean().optional(), feedbackAccess: z.enum(['team', 'admins']).optional(),

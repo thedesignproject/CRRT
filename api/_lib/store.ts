@@ -1184,8 +1184,8 @@ export async function getAdminStats(now = new Date()): Promise<AdminStats> {
 }
 
 /**
- * Atomically claim an existing widget-made project or create a dashboard-made
- * project. The database function serializes claims by project key and commits
+ * Atomically create a new project and assign its owner.
+ * The database function serializes creation by project key and commits
  * the project, repo config, and admin-backed owner membership together.
  */
 export async function claimProject(
