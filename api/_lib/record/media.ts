@@ -1,5 +1,5 @@
 import { recordObjectStorage } from './object-storage.js'
-import { createHash } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { spawn } from 'node:child_process'
 import { createReadStream, createWriteStream, existsSync } from 'node:fs'
 import { mkdtemp, readFile, rm, stat } from 'node:fs/promises'
@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Readable } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
-import { checked, database, digest, RecordError, type RecordingRow } from './core.js'
+import { checked, digest, RecordError, type RecordingRow } from './core.js'
 import { checkPath, type ArtifactRow } from './storage.js'
 
 export type DerivedArtifact = { id: string; kind: 'thumbnail' | 'keyframe' | 'crop'; path: string; mime: string; bytes: number; sha256: string }
@@ -17,7 +17,8 @@ export interface MediaProcessor {
   derive(recording: RecordingRow, artifacts: ArtifactRow[], signal: AbortSignal, checkWrite: () => Promise<void>): Promise<MediaOutput>
   audio(recording: RecordingRow, artifacts: ArtifactRow[], signal: AbortSignal): Promise<Uint8Array | null>
 }
-export function derivedId(recording: string, key: string) {
+// Use deterministic IDs only for objects and rows scoped to a recording.
+function recordingScopedId(recording: string, key: string) {
   const h = digest(`${recording}:${key}`)
   return `${h.slice(0, 8)}-${h.slice(8, 12)}-4${h.slice(13, 16)}-a${h.slice(17, 20)}-${h.slice(20, 32)}`
 }
@@ -47,27 +48,37 @@ async function download(artifact: ArtifactRow, directory: string, signal: AbortS
   return path
 }
 export async function saveDerived(recording: string, source: ArtifactRow, key: string, kind: DerivedArtifact['kind'], bytes: Uint8Array, guard: { signal: AbortSignal; check: () => Promise<void>; storage?: RecordingRow }): Promise<DerivedArtifact> {
-  const id = derivedId(recording, key)
-  const path = `${source.path.slice(0, source.path.lastIndexOf('/'))}/${id}.jpg`
+  const objectId = recordingScopedId(recording, key)
+  const path = `${source.path.slice(0, source.path.lastIndexOf('/'))}/${objectId}.jpg`
   checkPath(recording, path)
   const bucket = recordObjectStorage(guard.storage)
   if (guard.signal.aborted) throw new RecordError('record_job_cancelled', 409)
   await guard.check()
-  const authorization = checked<{ signedUrl: string; headers?: Record<string, string> } | null>(await bucket.signUpload(path))
-  if (!authorization) throw new RecordError('record_unavailable', 503, true)
-  // Recheck after minting, so any usable token predates deletion's grace.
-  await guard.check()
-  const response = await fetch(authorization.signedUrl, { method: 'PUT', body: Buffer.from(bytes),
-    headers: { 'Content-Type': 'image/jpeg', ...authorization.headers }, signal: AbortSignal.any([guard.signal, AbortSignal.timeout(60_000)]) })
-  if (!response.ok) {
+  const signed = await bucket.signUpload(path)
+  // Supabase refuses to sign over an existing object; R2 refuses the PUT. Match
+  // the message: Supabase also answers 409 for unrelated, retryable failures.
+  let refused = signed.error?.message === 'The resource already exists'
+  if (!refused) {
+    const authorization = checked<{ signedUrl: string; headers?: Record<string, string> } | null>(signed)
+    if (!authorization) throw new RecordError('record_unavailable', 503, true)
+    // Recheck after minting, so any usable token predates deletion's grace.
+    await guard.check()
+    const response = await fetch(authorization.signedUrl, { method: 'PUT', body: Buffer.from(bytes),
+      headers: { 'Content-Type': 'image/jpeg', ...authorization.headers }, signal: AbortSignal.any([guard.signal, AbortSignal.timeout(60_000)]) })
+    refused = !response.ok
+  }
+  if (refused) {
     // An expired worker can have completed this exact immutable object. Never
     // overwrite it: reuse only when the bytes match this derivation.
     const previous = checked(await bucket.download(path))
-    if (!previous || digest(new Uint8Array(await previous.arrayBuffer())) !== digest(bytes)) throw new RecordError('record_derivation_conflict', 409)
+    if (!previous) throw new RecordError('record_unavailable', 503, true)
+    if (digest(new Uint8Array(await previous.arrayBuffer())) !== digest(bytes)) throw new RecordError('record_derivation_conflict', 409)
   }
   if (guard.signal.aborted) throw new RecordError('record_job_cancelled', 409)
   await guard.check()
-  return { id, kind, path, mime: 'image/jpeg', bytes: bytes.length, sha256: digest(bytes) }
+  // Retries reuse the immutable object. The database ID stays private until
+  // commit and is independent of the predictable, recording-scoped path.
+  return { id: randomUUID(), kind, path, mime: 'image/jpeg', bytes: bytes.length, sha256: digest(bytes) }
 }
 export const ffmpegProcessor: MediaProcessor = {
   async derive(recording, artifacts, signal, checkWrite) {
@@ -89,7 +100,7 @@ export const ffmpegProcessor: MediaProcessor = {
       const video = metadata.streams.find((s: any) => s.codec_type === 'video')
       const output: MediaOutput = { metadata: { durationMs, width: video.width, height: video.height }, artifacts: [], keyframes: [] }
       async function image(atMs: number, key: string, kind: DerivedArtifact['kind'], crop?: { x: number; y: number; width: number; height: number }) {
-        const destination = join(directory, `${derivedId(recording.id, key)}.jpg`)
+        const destination = join(directory, `${recordingScopedId(recording.id, key)}.jpg`)
         const width = crop ? Math.max(1, Math.round(video.width * crop.width)) : video.width
         const height = crop ? Math.max(1, Math.round(video.height * crop.height)) : video.height
         const resize = Math.min(640 / width, 640 / height)
@@ -115,7 +126,7 @@ export const ffmpegProcessor: MediaProcessor = {
       for (const event of recording.manifest.events) {
         const artifactId = await image(event.atMs, `frame:${event.id}`, 'keyframe')
         const cropArtifactId = event.crop ? await image(event.atMs, `crop:${event.id}`, 'crop', event.crop) : undefined
-        output.keyframes.push({ id: derivedId(recording.id, `keyframe:${event.id}`), eventId: event.id, atMs: event.atMs, artifactId, ...(cropArtifactId ? { cropArtifactId } : {}) })
+        output.keyframes.push({ id: recordingScopedId(recording.id, `keyframe:${event.id}`), eventId: event.id, atMs: event.atMs, artifactId, ...(cropArtifactId ? { cropArtifactId } : {}) })
       }
       return output
     } finally { await rm(directory, { recursive: true, force: true }) }

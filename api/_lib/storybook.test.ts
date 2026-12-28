@@ -31,7 +31,7 @@ const client = { storybookVersion: '10.4.6', addonVersion: '0.2.0', packageManag
 function db(results: any[] = [{ data: row, error: null }]) {
   const queue = [...results]
   const q: any = {}
-  for (const method of ['select', 'insert', 'update', 'eq', 'gt', 'is', 'order', 'limit']) q[method] = vi.fn(() => q)
+  for (const method of ['select', 'insert', 'update', 'delete', 'eq', 'gt', 'is', 'order', 'limit']) q[method] = vi.fn(() => q)
   q.maybeSingle = q.single = vi.fn(async () => {
     if (!queue.length) throw new Error('Unexpected query')
     return queue.shift()
@@ -184,6 +184,45 @@ describe('scoped authentication and eligibility', () => {
     db(); vi.mocked(exchangeWidgetHandoff).mockResolvedValue({ accessToken: 'scoped', displayName: 'ada', expiresAt: '2099' })
     expect((await call(exchange, { body: { connectionId, code: proof, state: proof, verifier: proof } })).status).toBe(200)
     expect(exchangeWidgetHandoff).toHaveBeenCalledWith(expect.objectContaining({ projectKey: 'project' }), origin, connectionId)
+  })
+  it('revokes the presented Storybook session with an exact origin and connection, even after access changes', async () => {
+    const scope = { method: 'DELETE' }
+    const preflight = await call(exchange, { method: 'OPTIONS' })
+    expect(preflight.res.setHeader).toHaveBeenCalledWith('Access-Control-Allow-Methods', 'POST, DELETE, OPTIONS')
+    expect(preflight.res.setHeader).toHaveBeenCalledWith('Access-Control-Allow-Headers', 'Content-Type, Authorization')
+    vi.mocked(getProjectMember).mockResolvedValue(null)
+    const { q, database } = db([{ error: null }, { error: null }])
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const result = await call(exchange, scope)
+      expect(result.status).toBe(204)
+      expect(result.res.end).toHaveBeenCalledOnce()
+      expect(result.res.json).not.toHaveBeenCalled()
+    }
+    expect(database.from.mock.calls).toEqual([['widget_auth_sessions'], ['widget_auth_sessions']])
+    expect(q.eq.mock.calls).toEqual(Array.from({ length: 2 }, () => [
+      ['token_hash', hashProof(`crrt_widget_${proof}`)],
+      ['origin', origin],
+      ['storybook_connection_id', connectionId],
+    ]).flat())
+    expect(q.delete).toHaveBeenCalledTimes(2)
+    expect(q.select).not.toHaveBeenCalled()
+    expect(getProjectMember).not.toHaveBeenCalled()
+  })
+  it('requires a valid browser origin, connection ID and bearer before attempting deletion', async () => {
+    const { q } = db()
+    expect((await call(exchange, { method: 'DELETE', headers: { authorization: `Bearer crrt_widget_${proof}` } })).status).toBe(403)
+    expect((await call(exchange, { method: 'DELETE', query: { connectionId: 'invalid' } })).status).toBe(400)
+    expect((await call(exchange, { method: 'DELETE', headers: { origin } })).status).toBe(401)
+    expect(q.delete).not.toHaveBeenCalled()
+  })
+  it('reports storage errors without confirming revocation', async () => {
+    const log = vi.spyOn(console, 'error').mockImplementation(() => undefined)
+    try {
+      db([{ error: { message: 'private database error' } }])
+      const result = await call(exchange, { method: 'DELETE' })
+      expect(result.status).toBe(500)
+      expect(result.data).toEqual({ code: 'error', message: 'Storybook is temporarily unavailable' })
+    } finally { log.mockRestore() }
   })
   it.each([null, { ...row, claimed_at: null }, { ...row, revoked_at: 'today' }])('rejects nonexistent, unclaimed or revoked connections %#', async (data) => {
     db([{ data, error: null }]); expect((await call(eligibility, { method: 'GET' })).status).toBe(403)
