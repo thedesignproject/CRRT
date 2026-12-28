@@ -215,6 +215,17 @@ describe('when Ada gets a new token', () => {
     await waitFor(() => expect(screen.getByLabelText('Agent instructions')).toHaveValue('changed elsewhere'))
   })
 
+  it('keeps an unsaved draft even when the server text changed', async () => {
+    await open()
+    await openSettings()
+    type('Agent instructions', 'unsaved draft')
+    server.instructions = 'changed elsewhere'
+    await refreshToken()
+    await waitFor(() => expect(calls.some((call) => call.path.endsWith('/repo-config') && call.token === 'ada-refreshed')).toBe(true))
+    await settle(); await settle()
+    expect(screen.getByLabelText('Agent instructions')).toHaveValue('unsaved draft')
+  })
+
   it('lists an invite and a role change that finish afterwards', async () => {
     await open()
     await openSettings()
