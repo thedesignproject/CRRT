@@ -287,6 +287,7 @@ function AuthenticatedApp({ accessToken, user, onSignOut }: { accessToken: strin
     .filter((comment) => comment.visibility === 'shared')
   const selectedAgentMeta = AGENTS.find((a) => a.id === selectedAgent) ?? AGENTS[0]
   const bulkGeneration = useRef(0)
+  const cancelledUpgrades = useRef(0)
   const readyUndoRequest = useRef<symbol | null>(null)
   const clearReadyUndo = useCallback(() => {
     if (readyUndoRequest.current) {
@@ -639,13 +640,15 @@ function AuthenticatedApp({ accessToken, user, onSignOut }: { accessToken: strin
 
   const openAgentUpgrade = useCallback(async () => {
     const generation = bulkGeneration.current
+    const cancelled = cancelledUpgrades.current
+    const isStale = () => generation !== bulkGeneration.current || cancelled !== cancelledUpgrades.current
     setUpgradeError('')
     try {
       const checkout = await beginBillingCheckout(API_BASE, accessToken)
-      if (generation !== bulkGeneration.current) return
+      if (isStale()) return
       window.location.assign(requireStripeBillingUrl(checkout.url))
     } catch (error) {
-      if (generation !== bulkGeneration.current) return
+      if (isStale()) return
       setUpgradeError(error instanceof Error ? error.message : 'Could not open plan upgrade.')
     }
   }, [accessToken])
@@ -955,9 +958,8 @@ function AuthenticatedApp({ accessToken, user, onSignOut }: { accessToken: strin
         toggleTheme={() => setTheme((t) => t === 'light' ? 'dark' : 'light')}
         user={user}
         onSignOut={() => {
-          // Signing out takes a request that can fail: drop a pending checkout but keep the page.
-          // Bulk actions on the feedback list share this counter and carry on.
-          if (view !== 'feedback') bulkGeneration.current++
+          // Signing out takes a request that can fail: drop a pending checkout but keep the page and any bulk action.
+          cancelledUpgrades.current++
           setSignOutRequests((count) => count + 1)
           onSignOut()
         }}

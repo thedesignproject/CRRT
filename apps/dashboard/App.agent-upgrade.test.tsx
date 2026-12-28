@@ -6,6 +6,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 const fixtures = vi.hoisted(() => ({
   session: null as null | { access_token: string },
   userId: 'user-1',
+  superadmin: false,
   signOut: vi.fn(),
   activity: {} as { projectKey: string; latestCommentId?: string },
   account: {} as Record<string, unknown>,
@@ -68,7 +69,7 @@ let assign: ReturnType<typeof vi.spyOn>
 beforeEach(() => {
   window.localStorage.clear()
   window.history.replaceState({}, '', '/')
-  Object.assign(fixtures, { session: { access_token: 'session-token' }, userId: 'user-1', openPrice: 'price_studio' })
+  Object.assign(fixtures, { session: { access_token: 'session-token' }, userId: 'user-1', superadmin: false, openPrice: 'price_studio' })
   fixtures.account = { customer_id: 'cus', trial_used: true, checkout_attempt: 'attempt', checkout_session_id: 'open' }
   fixtures.signOut.mockReset()
   fixtures.expire.mockReset().mockResolvedValue({ status: 'expired' })
@@ -93,6 +94,7 @@ beforeEach(() => {
       return Response.json(reply, { status })
     }
     if (/feedback-shares|storybook/.test(url.pathname)) return Response.json({ error: 'Upgrade the project plan to use Agent', code: 'upgrade_required' }, { status: 402 })
+    if (url.pathname.endsWith('/admin/me')) return fixtures.superadmin ? Response.json({ isSuperAdmin: true }) : Response.json({ error: 'Unavailable' }, { status: 503 })
     if (url.pathname.endsWith('/members')) return Response.json([{ projectKey: 'project-1', userId: fixtures.userId, email: 'ada@example.com', role: 'owner', createdAt: '' }])
     if (url.pathname.endsWith('/invites')) return Response.json([])
     if (url.pathname.endsWith('/repo-config')) return Response.json({ agentInstructions: 'saved instructions' })
@@ -283,10 +285,21 @@ it('keeps unsaved Settings and a running export through a failed sign-out', asyn
   }
 })
 
-it('lets a running bulk action finish through a failed sign-out', async () => {
+it.each([
+  ['the feedback page', async () => {}],
+  ['feedback shown after Super admin access is lost', async (view: ReturnType<typeof render>) => {
+    await click('Account menu')
+    await click(/^Super admin/)
+    fixtures.superadmin = false
+    fixtures.session = { access_token: 'refreshed-token' }
+    view.rerender(<App />)
+  }],
+])('lets a running bulk action on %s finish through a failed sign-out', async (_page, open) => {
+  fixtures.superadmin = true
   let settle!: (response: Response) => void
   holdWork = new Promise((resolve) => { settle = resolve })
   const view = render(<App />)
+  await open(view)
   await click(/^All/, 'tab')
   await click('Select')
   fireEvent.click(await screen.findByRole('checkbox', { name: 'Select feedback: comment-1' }))
@@ -296,6 +309,7 @@ it('lets a running bulk action finish through a failed sign-out', async () => {
   await act(async () => { settle(Response.json({ ...comments[0], implementationStatus: 'done' })) })
   await waitFor(() => expect(screen.queryByRole('button', { name: 'Working…' })).toBeNull())
   expect(screen.getByText('1 marked done.')).toBeInTheDocument()
+  expect(screen.getByRole('button', { name: 'Undo mark done' })).toBeEnabled()
 })
 
 const planMessage = 'Agent needs a paid plan'
