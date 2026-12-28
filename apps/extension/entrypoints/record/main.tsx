@@ -148,7 +148,10 @@ function AccountRecorder({ account: { ownerId, signal } }: { account: RecordingA
     const capture = captureRef.current
     captureRef.current = null
     void capture?.stop().catch(() => undefined)
-    // Chrome keeps a removed video playing in its picture-in-picture window.
+    // Chrome keeps a removed video playing in its picture-in-picture window, and
+    // its sound even after that window closes.
+    const floating = document.pictureInPictureElement as HTMLVideoElement | null
+    floating?.pause()
     void document.exitPictureInPicture?.().catch(() => undefined)
     const sessionId = sessionRef.current
     sessionRef.current = null
@@ -297,25 +300,31 @@ function AccountRecorder({ account: { ownerId, signal } }: { account: RecordingA
         }
         sessionRef.current = sessionId
       }
+      const failCountdown = (message: string) => {
+        window.clearInterval(countdownTimer.current)
+        captureRef.current = null
+        void capture.stop().catch(() => undefined)
+        dispatch({ type: 'recording.failed', message })
+      }
       capture.screenStream.getVideoTracks()[0]?.addEventListener('ended', () => {
         if (stateRef.current.status === 'countdown') {
-          captureRef.current = null
-          void capture.stop()
-          dispatch({ type: 'recording.failed', message: 'Screen sharing ended before recording started.' })
+          failCountdown('Screen sharing ended before recording started.')
           return
         }
         void finish()
       }, { once: true })
       let count = 3
-      countdownTimer.current = window.setInterval(() => {
+      const timer = window.setInterval(() => {
+        if (captureRef.current !== capture) { window.clearInterval(timer); return }
         count -= 1
         dispatch({ type: 'countdown.ticked' })
         if (count === 0) {
-          window.clearInterval(countdownTimer.current)
-          capture.resume()
+          window.clearInterval(timer)
+          try { capture.resume() } catch { failCountdown('Could not start recording.'); return }
           dispatch({ type: 'recording.started', now: performance.now() })
         }
       }, 1_000)
+      countdownTimer.current = timer
     } catch (error) {
       const failedCapture = captureRef.current
       captureRef.current = null

@@ -289,6 +289,49 @@ it('restarts an active recording and handles a share ending during countdown', a
   expect(await screen.findByRole('heading', { name: /Show it once/ })).toBeInTheDocument()
 })
 
+it('records and saves a retry started right after sharing ended during the countdown', async () => {
+  const first = capture(), second = capture(), kept = new Blob(['second take'])
+  vi.mocked(first.stop).mockRejectedValue(new Error('No video was captured.'))
+  vi.mocked(second.stop).mockResolvedValue({ screenBlob: kept })
+  mocks.startCapture.mockResolvedValueOnce(first).mockResolvedValueOnce(second)
+  await load('?')
+  fireEvent.click(screen.getByRole('button', { name: /Start recording/ }))
+  await act(async () => { await vi.advanceTimersByTimeAsync(750) })
+  const ended = vi.mocked(first.screenStream.getVideoTracks()[0]!.addEventListener).mock.calls[0]![1] as () => void
+  await act(async () => { ended() })
+  fireEvent.click(screen.getByRole('button', { name: /Start recording/ }))
+  await act(async () => { await vi.advanceTimersByTimeAsync(3_200) })
+  expect(first.resume).not.toHaveBeenCalled()
+  expect(second.resume).toHaveBeenCalledOnce()
+  fireEvent.click(screen.getByRole('button', { name: 'Done' }))
+  await waitFor(() => expect(mocks.saveRecording).toHaveBeenLastCalledWith(expect.objectContaining({ status: 'ready', screenBlob: kept })))
+})
+
+it('drops the old countdown when a restart is followed by a new start', async () => {
+  const first = capture(), second = capture()
+  mocks.startCapture.mockResolvedValueOnce(first).mockResolvedValueOnce(second)
+  await load()
+  fireEvent.click(screen.getByRole('button', { name: /Start recording/ }))
+  await act(async () => { await vi.advanceTimersByTimeAsync(750) })
+  const { sessionId } = mocks.sendMessage.mock.calls.find(([message]) => message.type === 'record:session-create')![0]
+  await act(async () => { for (const listener of mocks.listeners) listener({ type: 'record:controller-command', sessionId, command: { kind: 'restart' } }) })
+  fireEvent.click(await screen.findByRole('button', { name: /Start recording/ }))
+  await act(async () => { await vi.advanceTimersByTimeAsync(3_200) })
+  expect(first.resume).not.toHaveBeenCalled()
+  expect(second.resume).toHaveBeenCalledOnce()
+})
+
+it('reports a recorder that cannot start when the countdown ends', async () => {
+  const broken = capture()
+  vi.mocked(broken.resume).mockImplementation(() => { throw new Error('Track ended') })
+  mocks.startCapture.mockResolvedValueOnce(broken)
+  await load('?')
+  fireEvent.click(screen.getByRole('button', { name: /Start recording/ }))
+  await act(async () => { await vi.advanceTimersByTimeAsync(3_200) })
+  expect(screen.getByRole('alert')).toHaveTextContent('Could not start recording.')
+  expect(broken.stop).toHaveBeenCalledOnce()
+})
+
 it('finishes automatically when the shared surface ends after recording starts', async () => {
   await load()
   fireEvent.click(screen.getByRole('button', { name: /Start recording/ }))
@@ -608,13 +651,19 @@ it('does not start encoding when the owner signs out during the countdown', asyn
   expect(active.resume).not.toHaveBeenCalled()
 })
 
-it('closes picture-in-picture when the owner signs out', async () => {
+it('silences and closes picture-in-picture when the owner signs out', async () => {
   const exit = vi.fn().mockRejectedValue(new Error('No picture-in-picture window'))
   Object.defineProperty(document, 'exitPictureInPicture', { configurable: true, value: exit })
   try {
     await load('?')
     expect(exit).not.toHaveBeenCalled()
+    const floating = { pause: vi.fn() }
+    Object.defineProperty(document, 'pictureInPictureElement', { configurable: true, value: floating })
     await act(async () => signOutRecorder())
     expect(exit).toHaveBeenCalledOnce()
-  } finally { Reflect.deleteProperty(document, 'exitPictureInPicture') }
+    expect(floating.pause).toHaveBeenCalledBefore(exit)
+  } finally {
+    Reflect.deleteProperty(document, 'exitPictureInPicture')
+    Reflect.deleteProperty(document, 'pictureInPictureElement')
+  }
 })

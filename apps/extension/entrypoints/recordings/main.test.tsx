@@ -284,6 +284,27 @@ it('offers older recordings without an account as downloads that show only a dat
   } finally { click.mockRestore() }
 })
 
+it('downloads older recordings whose date or length is missing or odd, and always releases the address', async () => {
+  const odd = [[undefined, undefined], [null, null], ['not a date', NaN], [{}, 'long']] as const
+  mocks.listUnlinked.mockResolvedValue([...odd.map(([createdAt, durationMs], id) => ({ id: `${id}`, createdAt, durationMs })), { id: 'number', createdAt: Date.UTC(2026, 9, 24, 12), durationMs: 8_000 }])
+  mocks.unlinkedMedia.mockResolvedValue([['', new Blob(['video'])]])
+  const revokeObjectURL = vi.fn(), names: string[] = []
+  vi.stubGlobal('URL', Object.assign(class extends URL {}, { createObjectURL: () => 'blob:video', revokeObjectURL }))
+  const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function (this: HTMLAnchorElement) { names.push(this.download) })
+  try {
+    await import('./main')
+    const buttons = await screen.findAllByRole('button', { name: 'Download recording from Unknown date · unknown length' })
+    expect(buttons).toHaveLength(odd.length)
+    for (const button of [...buttons, screen.getByRole('button', { name: /· 0:08/ })]) await act(async () => { fireEvent.click(button) })
+    expect(names).toEqual([...odd.map(() => 'crrt-recording-undated.webm'), 'crrt-recording-2026-10-24.webm'])
+    expect(screen.queryByRole('alert')).toBeNull()
+    click.mockImplementation(() => { throw new Error('Blocked') })
+    await act(async () => { fireEvent.click(buttons[0]!) })
+    expect(screen.getByRole('alert')).toHaveTextContent('Could not download')
+    expect(revokeObjectURL).toHaveBeenCalledTimes(names.length + 1)
+  } finally { click.mockRestore() }
+})
+
 it('shows no note about older recordings while signed out, when there are none, or after a late or failed read', async () => {
   mocks.listUnlinked.mockRejectedValueOnce(new Error('Storage unavailable'))
   await import('./main')

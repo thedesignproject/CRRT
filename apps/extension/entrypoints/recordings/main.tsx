@@ -9,6 +9,12 @@ import { RecordingLibrary, type RecordingPage } from '../../../../shared/record/
 import { ownerRecordRequest } from '../../lib/recording-cloud'
 import './style.css'
 
+// Older rows were never checked, so their date or length can be missing or odd.
+function unlinkedDate({ createdAt }: UnlinkedRecording) {
+  const date = new Date(createdAt ?? NaN)
+  return Number.isNaN(date.getTime()) ? null : date
+}
+
 export function RecordingsApp() {
   const account = useRecordingAccount()
   if (account === undefined) return null
@@ -35,16 +41,19 @@ function AccountLibrary({ account: { ownerId, signal } }: { account: RecordingAc
       setError(error instanceof Error ? error.message : 'Could not open the recorder. Try again.')
     }
   }
-  async function download({ id, createdAt }: UnlinkedRecording) {
+  async function download(item: UnlinkedRecording) {
     setError('')
     try {
-      const media = await unlinkedRecordingMedia(id)
+      const media = await unlinkedRecordingMedia(item.id)
       signal.throwIfAborted()
       if (!media.length) throw new Error('No video found')
+      const day = unlinkedDate(item)?.toISOString().slice(0, 10) ?? 'undated'
       for (const [suffix, blob] of media) {
         const url = URL.createObjectURL(blob)
-        const link = document.createElement('a'); link.href = url; link.download = `crrt-recording-${createdAt.slice(0, 10)}${suffix}.webm`
-        link.click(); URL.revokeObjectURL(url)
+        try {
+          const link = document.createElement('a'); link.href = url; link.download = `crrt-recording-${day}${suffix}.webm`
+          link.click()
+        } finally { URL.revokeObjectURL(url) }
       }
     } catch { if (!signal.aborted) setError('Could not download this recording. Try again.') }
   }
@@ -70,7 +79,7 @@ function AccountLibrary({ account: { ownerId, signal } }: { account: RecordingAc
       {unlinked.length > 0 && <section className="unlinked" aria-label="Older recordings">
         <p>{unlinked.length === 1 ? '1 older recording on this computer isn’t' : `${unlinked.length} older recordings on this computer aren’t`} linked to an account.</p>
         <ul>{unlinked.map((item) => {
-          const label = `${new Date(item.createdAt).toLocaleDateString()} · ${formatRecordingTime(item.durationMs)}`
+          const label = `${unlinkedDate(item)?.toLocaleDateString() ?? 'Unknown date'} · ${Number.isFinite(item.durationMs) ? formatRecordingTime(item.durationMs) : 'unknown length'}`
           return <li key={item.id}><span>{label}</span><button aria-label={`Download recording from ${label}`} onClick={() => { void download(item) }}><Download size={14} />Download</button></li>
         })}</ul>
       </section>}
