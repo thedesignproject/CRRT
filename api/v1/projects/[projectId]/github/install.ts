@@ -1,5 +1,6 @@
 import type { VercelRequest, VercelResponse } from '@vercel/node'
 import { requireUser } from '../../../../_lib/auth.js'
+import { connectPageUrl } from '../../../../_lib/connect-page.js'
 import {
   buildGitHubAppInstallUrl,
   createGitHubAppInstallState,
@@ -9,19 +10,7 @@ import { getProjectMember, listGitHubUserInstallations } from '../../../../_lib/
 import { trustedUser } from '../../../../_lib/trusted-user.js'
 import { startMcpGithubFlow } from '../../../../_lib/mcp-github-flow.js'
 import { buildGitHubAuthorizeUrl } from '../../../../_lib/widget-github-auth.js'
-import { firstHeaderValue, getAppUrl, getStringQuery, handleOptions, jsonError, methodNotAllowed, setCors } from '../../../../_lib/http.js'
-
-function callbackOrigin(req: VercelRequest) {
-  const requestedOrigin = firstHeaderValue(req.headers.origin)
-  if (requestedOrigin) {
-    try {
-      return new URL(requestedOrigin).origin
-    } catch {
-      // Fall through to the app URL below.
-    }
-  }
-  return getAppUrl(req)
-}
+import { getStringQuery, handleOptions, jsonError, methodNotAllowed, setCors } from '../../../../_lib/http.js'
 
 export default async function handler(req: VercelRequest, res: VercelResponse) {
   if (handleOptions(req, res, ['GET', 'OPTIONS'])) return
@@ -40,11 +29,11 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     const connectionId = trustedUser(req)?.mcpConnectionId
     const flow = connectionId ? await startMcpGithubFlow(connectionId, user.userId, projectKey) : null
     const mcpFlow = flow ? { mcpFlow: { connectionId: connectionId!, requestKey: flow.flowId } } : {}
-    const origin = callbackOrigin(req)
+    const returnUrl = connectPageUrl()
     const installState = createGitHubAppInstallState({
       projectKey,
       userId: user.userId,
-      origin,
+      returnUrl,
       ...mcpFlow,
     })
     const installations = (await listGitHubUserInstallations(user.userId)).map((installation) => ({
@@ -52,7 +41,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       authorizeUrl: buildGitHubAuthorizeUrl(createGitHubAppReuseAuthState({
         projectKey,
         userId: user.userId,
-        origin,
+        returnUrl,
         installationRef: installation.id,
         ...mcpFlow,
       })),

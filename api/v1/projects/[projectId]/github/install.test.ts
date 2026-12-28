@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 vi.mock('../../../../_lib/auth.js', () => ({ requireUser: vi.fn() }))
 vi.mock('../../../../_lib/github-app.js', () => ({
@@ -38,7 +38,10 @@ function mockRes() {
 const call = (req: unknown, res: unknown) =>
   (handler as unknown as (req: unknown, res: unknown) => Promise<unknown>)(req, res)
 
+afterEach(() => vi.unstubAllEnvs())
 beforeEach(() => {
+  vi.stubEnv('APP_URL', 'https://app.example')
+  vi.stubEnv('MCP_DASHBOARD_URL', undefined)
   vi.mocked(trustedUser).mockReset(); vi.mocked(startMcpGithubFlow).mockReset()
   vi.mocked(requireUser).mockReset()
   vi.mocked(buildGitHubAppInstallUrl).mockClear()
@@ -82,12 +85,12 @@ describe('api/v1/projects/[projectId]/github/install', () => {
     vi.mocked(requireUser).mockResolvedValue({ userId: 'u', email: 'a@b.c' })
     vi.mocked(getProjectMember).mockResolvedValueOnce({ role: 'admin' })
     let res = mockRes()
-    await call({ method: 'GET', query: { projectId: 'p' }, headers: { origin: 'https://app.example/path' } }, res)
+    await call({ method: 'GET', query: { projectId: 'p' }, headers: { origin: 'https://untrusted.test', host: 'untrusted.test' } }, res)
     expect(res.statusCode).toBe(200)
     expect(createGitHubAppInstallState).toHaveBeenCalledWith({
       projectKey: 'p',
       userId: 'u',
-      origin: 'https://app.example',
+      returnUrl: 'https://app.example/dashboard/connect',
     })
     expect(buildGitHubAppInstallUrl).toHaveBeenCalledWith('install-state')
     expect(res.body).toEqual({
@@ -95,26 +98,6 @@ describe('api/v1/projects/[projectId]/github/install', () => {
       installations: [],
     })
     expect(res.headers['Cache-Control']).toBe('no-store')
-
-    vi.mocked(getProjectMember).mockResolvedValueOnce({ role: 'admin' })
-    res = mockRes()
-    await call({ method: 'GET', query: { projectId: 'p' }, headers: { origin: '%' } }, res)
-    expect(res.statusCode).toBe(200)
-    expect(createGitHubAppInstallState).toHaveBeenLastCalledWith({
-      projectKey: 'p',
-      userId: 'u',
-      origin: 'http://localhost:3000',
-    })
-
-    vi.mocked(getProjectMember).mockResolvedValueOnce({ role: 'admin' })
-    res = mockRes()
-    await call({ method: 'GET', query: { projectId: 'p' }, headers: {} }, res)
-    expect(res.statusCode).toBe(200)
-    expect(createGitHubAppInstallState).toHaveBeenLastCalledWith({
-      projectKey: 'p',
-      userId: 'u',
-      origin: 'http://localhost:3000',
-    })
 
     vi.mocked(getProjectMember).mockRejectedValueOnce(new Error('db down'))
     res = mockRes()
@@ -133,12 +116,12 @@ describe('api/v1/projects/[projectId]/github/install', () => {
     }])
 
     const res = mockRes()
-    await call({ method: 'GET', query: { projectId: 'p' }, headers: { origin: 'https://app.example' } }, res)
+    await call({ method: 'GET', query: { projectId: 'p' }, headers: { origin: 'https://untrusted.test' } }, res)
 
     expect(createGitHubAppReuseAuthState).toHaveBeenCalledWith({
       projectKey: 'p',
       userId: 'u',
-      origin: 'https://app.example',
+      returnUrl: 'https://app.example/dashboard/connect',
       installationRef: 'opaque-ref',
     })
     expect(buildGitHubAuthorizeUrl).toHaveBeenCalledWith('reuse-opaque-ref')

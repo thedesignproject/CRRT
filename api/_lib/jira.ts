@@ -9,7 +9,7 @@ export type JiraOAuthState = {
   type: 'jira-oauth'
   projectKey: string
   userId: string
-  origin: string
+  returnUrl: string
   redirectUri: string
   nonce: string
   exp: number
@@ -49,7 +49,7 @@ function sign(body: string) {
 }
 
 export function createJiraOAuthState(
-  input: Pick<JiraOAuthState, 'projectKey' | 'userId' | 'origin' | 'redirectUri'>,
+  input: Pick<JiraOAuthState, 'projectKey' | 'userId' | 'returnUrl' | 'redirectUri'>,
   nowSeconds = Math.floor(Date.now() / 1_000),
 ) {
   const payload: JiraOAuthState = {
@@ -74,7 +74,7 @@ export function verifyJiraOAuthState(token: string, nowSeconds = Math.floor(Date
       value.type !== 'jira-oauth'
       || typeof value.projectKey !== 'string'
       || typeof value.userId !== 'string'
-      || typeof value.origin !== 'string'
+      || typeof value.returnUrl !== 'string'
       || typeof value.redirectUri !== 'string'
       || typeof value.nonce !== 'string'
       || typeof value.exp !== 'number'

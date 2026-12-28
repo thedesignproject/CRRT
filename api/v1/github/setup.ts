@@ -1,4 +1,5 @@
 import type { VercelRequest, VercelResponse } from '@vercel/node'
+import { redirectToConnectPage } from '../../_lib/connect-page.js'
 import {
   createGitHubAppSetupAuthState,
   verifyGitHubAppInstallState,
@@ -18,13 +19,13 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
   try {
     const verifiedState = verifyGitHubAppInstallState(installState)
     if (!verifiedState) {
-      return jsonError(req, res, 403, 'Invalid install state')
+      return redirectToConnectPage(res, undefined, { provider: 'github' })
     }
 
     const setupAuthState = createGitHubAppSetupAuthState({
       projectKey: verifiedState.projectKey,
       userId: verifiedState.userId,
-      origin: verifiedState.origin,
+      returnUrl: verifiedState.returnUrl,
       installationId,
       ...(verifiedState.mcpFlow ? { mcpFlow: verifiedState.mcpFlow } : {}),
     })

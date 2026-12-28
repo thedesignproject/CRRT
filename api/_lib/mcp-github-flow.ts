@@ -27,8 +27,8 @@ async function row(flow: Flow, actor: string, project: string) {
 export async function completeMcpGithubFlow(flow: Flow, actor: string, project: string, data: { installationToken: string; repositories: unknown[] }) {
   await row(flow, actor, project)
   const result = await getServiceSupabase().from('mcp_dashboard_operations').update({ response: { ciphertext: encryptToken(JSON.stringify(data)) } })
-    .eq('connection_id', flow.connectionId).eq('request_key', flow.requestKey).is('response', null)
-  requireValue(!result.error)
+    .eq('connection_id', flow.connectionId).eq('request_key', flow.requestKey).is('response', null).select('request_key')
+  requireValue(!result.error && result.data?.length)
 }
 export async function readMcpGithubFlow(flow: Flow, actor: string, project: string) {
   const current = await row(flow, actor, project)

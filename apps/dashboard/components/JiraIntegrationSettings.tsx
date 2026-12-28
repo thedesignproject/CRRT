@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { disconnectJira, getJiraIntegration, selectJiraProject, type ProjectTrackerIntegration } from '../api'
+import { disconnectJira, finishConnection, getJiraIntegration, selectJiraProject, type ProjectTrackerIntegration } from '../api'
+import { useConnectionGrant } from '../hooks/useConnectionGrant'
 import { cn } from '../lib/utils'
 import { Spinner } from './primitives'
 
@@ -18,19 +19,13 @@ export function JiraIntegrationSettings({ apiBase, accessToken, projectKey }: { 
     finally { setLoading(false) }
   }, [accessToken, apiBase, projectKey])
   useEffect(() => { void load() }, [load])
-  useEffect(() => {
-    const callbackOrigin = new URL(apiBase, window.location.href).origin
-    const onMessage = (event: MessageEvent) => {
-      if (event.origin !== callbackOrigin || event.source !== popup.current) return
-      const message = event.data as { type?: string; ok?: boolean; projectKey?: string }
-      if (message.type !== 'crrt:jira-connect' || message.projectKey !== projectKey) return
-      popup.current = null; setBusy(false)
-      if (message.ok) void load()
-      else setError('Jira authorization could not be completed.')
-    }
-    window.addEventListener('message', onMessage)
-    return () => window.removeEventListener('message', onMessage)
-  }, [apiBase, load, projectKey])
+  useConnectionGrant('jira', popup, async (grant) => {
+    try {
+      await finishConnection(apiBase, accessToken, grant)
+      await load()
+    } catch (cause) { setError((cause as Error).message) }
+    finally { setBusy(false) }
+  })
   useEffect(() => {
     if (!busy) return
     const timer = window.setInterval(() => {

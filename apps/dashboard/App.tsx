@@ -45,6 +45,7 @@ import { BulkActionBar } from './components/BulkActionBar'
 import { Spinner } from './components/primitives'
 import { ProductAuditPage } from './components/ProductAuditPage'
 import { McpAuthPage } from './components/McpAuthPage'
+import { ConnectPage } from './components/ConnectPage'
 import { ExtensionAuthPage } from './components/ExtensionAuthPage'
 import { RecordingSharePage } from './components/RecordingSharePage'
 import { RecordingsPage } from './components/RecordingsPage'
@@ -104,6 +105,9 @@ function AppRoutes() {
   if (pathname === '/document-unlock') return <DocumentUnlockPage apiBase={API_BASE} accessToken={session?.access_token ?? null} />
 
   if (pathname === '/mcp-auth') return <McpAuthPage apiBase={API_BASE} accessToken={session?.access_token ?? null} />
+
+  // Keyed by user so signing in with another account checks the link again.
+  if (pathname === '/connect') return <ConnectPage key={user?.id} apiBase={API_BASE} accessToken={session?.access_token ?? null} email={user?.email} />
 
   if (pathname === '/widget-auth') return <WidgetAuthPage apiBase={API_BASE} accessToken={session?.access_token ?? null} />
 

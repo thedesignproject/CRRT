@@ -3,26 +3,18 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import {
   connectProjectGitHubRepo,
   disconnectProjectGitHubRepo,
+  finishConnection,
   getGitHubInstallOptions,
   getProjectRepoConfig,
   type GitHubInstallOptions,
   type GitHubRepoConfig,
 } from '../api'
+import { useConnectionGrant } from '../hooks/useConnectionGrant'
 import { cn } from '../lib/utils'
 import { ExternalLinkIcon } from './icons'
 import { Spinner } from './primitives'
 
 type InstalledRepo = { owner: string; name: string; repoUrl: string }
-
-type InstallMessage = {
-  type: 'crrt:github-app-install'
-  ok: boolean
-  projectKey?: string
-  installationToken?: string
-  repositories?: unknown[]
-  githubAccountLogin?: string
-  githubAccountType?: 'User' | 'Organization'
-}
 
 const button = 'inline-flex items-center justify-center gap-1.5 rounded-md px-3 py-2 text-xs font-semibold transition-all btn-press disabled:cursor-not-allowed disabled:opacity-50'
 
@@ -98,41 +90,26 @@ export function GitHubRepositorySettings({ apiBase, accessToken, projectKey }: {
 
   useEffect(() => { void loadConfig() }, [loadConfig])
 
-  useEffect(() => {
-    const callbackOrigin = new URL(apiBase, window.location.href).origin
-    function onMessage(event: MessageEvent) {
-      if (event.origin !== callbackOrigin || event.source !== popup.current) return
-      const message = event.data as Partial<InstallMessage> | null
-      if (!message || message.type !== 'crrt:github-app-install') return
-      if (message.ok !== true) {
-        stopPopupPoll()
-        popup.current = null
-        setBusy(false)
-        setError('GitHub authorization could not be completed. Please try again.')
-        return
-      }
-      const nextRepos = installedRepos(message.repositories)
-      if (
-        message.projectKey !== projectKey
-        || typeof message.installationToken !== 'string'
-        || !nextRepos
-      ) return
-      stopPopupPoll()
-      popup.current = null
+  useEffect(() => stopPopupPoll, [stopPopupPoll])
+
+  useConnectionGrant('github', popup, async (grant) => {
+    stopPopupPoll()
+    try {
+      const result = await finishConnection(apiBase, accessToken, grant)
+      const nextRepos = installedRepos(result.repositories)
+      if (typeof result.installationToken !== 'string' || !nextRepos) throw new Error('GitHub authorization could not be completed. Please try again.')
       setRepos(nextRepos)
       setSelectedRepo(nextRepos[0]?.repoUrl ?? '')
-      setInstallationToken(message.installationToken)
-      setAccount(typeof message.githubAccountLogin === 'string' ? message.githubAccountLogin : null)
+      setInstallationToken(result.installationToken)
+      setAccount(result.githubAccountLogin ?? null)
       setOptions(null)
-      setBusy(false)
       setError(nextRepos.length === 0 ? 'This GitHub App installation has no accessible repositories.' : null)
+    } catch (err) {
+      setError(errorMessage(err, 'GitHub authorization could not be completed. Please try again.'))
+    } finally {
+      setBusy(false)
     }
-    window.addEventListener('message', onMessage)
-    return () => {
-      window.removeEventListener('message', onMessage)
-      stopPopupPoll()
-    }
-  }, [apiBase, projectKey, stopPopupPoll])
+  })
 
   async function chooseConnection() {
     setBusy(true)

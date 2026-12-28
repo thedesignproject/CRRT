@@ -51,6 +51,8 @@ const destination = {
 }
 
 beforeEach(() => {
+  vi.stubEnv('APP_URL', 'https://app.crrt.test')
+  vi.stubEnv('MCP_DASHBOARD_URL', undefined)
   vi.mocked(requireUser).mockReset().mockResolvedValue({ userId: 'u', email: 'u@example.com' })
   vi.mocked(getProjectMember).mockReset().mockResolvedValue({ role: 'admin' } as never)
   vi.mocked(getProjectIntegration).mockReset()
@@ -62,7 +64,7 @@ beforeEach(() => {
 })
 
 describe('Jira project integration API', () => {
-  it('requires an admin and starts an origin-bound OAuth flow', async () => {
+  it('requires an admin and returns to the configured dashboard', async () => {
     vi.mocked(getProjectMember).mockResolvedValueOnce({ role: 'member' } as never)
     let res = mockRes()
     await call({ method: 'GET', query: { projectId: 'p' }, headers: {} }, res)
@@ -72,11 +74,11 @@ describe('Jira project integration API', () => {
     res = mockRes()
     await call({
       method: 'GET', query: { projectId: 'p', action: 'authorize' },
-      headers: { origin: 'https://app.crrt.test', host: 'api.crrt.test' },
+      headers: { origin: 'https://untrusted.test', host: 'api.crrt.test' },
     }, res)
     expect(res.body).toEqual({ authorizeUrl: 'https://auth.atlassian.com/authorize?state=signed' })
     expect(createJiraOAuthState).toHaveBeenCalledWith(expect.objectContaining({
-      projectKey: 'p', userId: 'u', origin: 'https://app.crrt.test',
+      projectKey: 'p', userId: 'u', returnUrl: 'https://app.crrt.test/dashboard/connect',
     }))
   })
 
@@ -132,16 +134,16 @@ describe('Jira project integration API', () => {
     expect(res.body).toEqual({ connected: false, provider: 'jira', destinations: [] })
   })
 
-  it('uses configured and request-derived callback URLs with safe origin fallbacks', async () => {
+  it('uses configured and request-derived callback URLs without changing where the browser returns', async () => {
     vi.stubEnv('JIRA_REDIRECT_URI', 'https://configured.test/callback')
     let res = mockRes()
     await call({ method: 'GET', query: { projectId: 'p', action: 'authorize' }, headers: { origin: 'not a url', host: 'api.crrt.test' } }, res)
-    expect(createJiraOAuthState).toHaveBeenLastCalledWith(expect.objectContaining({ origin: 'https://api.crrt.test', redirectUri: 'https://configured.test/callback' }))
+    expect(createJiraOAuthState).toHaveBeenLastCalledWith(expect.objectContaining({ returnUrl: 'https://app.crrt.test/dashboard/connect', redirectUri: 'https://configured.test/callback' }))
 
     vi.stubEnv('JIRA_REDIRECT_URI', '')
     res = mockRes()
     await call({ method: 'GET', query: { projectId: 'p', action: 'authorize' }, headers: { host: 'api.crrt.test' } }, res)
-    expect(createJiraOAuthState).toHaveBeenLastCalledWith(expect.objectContaining({ origin: 'https://api.crrt.test', redirectUri: 'https://api.crrt.test/v1/integrations/jira/callback' }))
+    expect(createJiraOAuthState).toHaveBeenLastCalledWith(expect.objectContaining({ returnUrl: 'https://app.crrt.test/dashboard/connect', redirectUri: 'https://api.crrt.test/v1/integrations/jira/callback' }))
   })
 
   it('handles nullable current state and malformed PATCH bodies', async () => {

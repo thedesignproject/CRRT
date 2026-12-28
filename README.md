@@ -253,7 +253,8 @@ Product Audit server variables (when the feature is enabled):
 
 Optional server variables:
 
-- `APP_URL` - canonical app URL for generated links and notification emails
+- `APP_URL` - canonical app URL for generated links and notification emails. GitHub, Linear, and Jira connections finish on its `/dashboard/connect` page, so set it before connecting them
+- `MCP_DASHBOARD_URL` - full URL of `/dashboard/mcp-auth`, needed only when the dashboard runs on a different origin from `APP_URL`, for example `http://localhost:5173/dashboard/mcp-auth` with `bun run dev:dashboard`
 - `RESEND_API_KEY` - enables comment activity emails through Resend
 - `COMMENT_ACTIVITY_EMAIL_FROM` - sender for comment activity emails, defaults to `CRRT <activity@mail.crrt.ai>`
 

@@ -53,6 +53,8 @@ const workspace = {
 }
 
 beforeEach(() => {
+  vi.stubEnv('APP_URL', 'https://app.crrt.test')
+  vi.stubEnv('MCP_DASHBOARD_URL', undefined)
   vi.mocked(requireUser).mockReset().mockResolvedValue({ userId: 'u', email: 'u@example.com' })
   vi.mocked(getProjectMember).mockReset().mockResolvedValue({ role: 'admin' } as never)
   vi.mocked(getProjectIntegration).mockReset()
@@ -75,12 +77,12 @@ describe('Linear project integration API', () => {
     res = mockRes()
     await call({
       method: 'GET', query: { projectId: 'p', action: 'authorize' },
-      headers: { origin: 'https://app.crrt.test', host: 'api.crrt.test' },
+      headers: { origin: 'https://untrusted.test', host: 'api.crrt.test' },
     }, res)
     expect(res.statusCode).toBe(200)
     expect(res.body).toEqual({ authorizeUrl: 'https://linear.app/oauth/authorize?state=signed' })
     expect(createLinearOAuthState).toHaveBeenCalledWith(expect.objectContaining({
-      projectKey: 'p', userId: 'u', origin: 'https://app.crrt.test',
+      projectKey: 'p', userId: 'u', returnUrl: 'https://app.crrt.test/dashboard/connect',
     }))
     expect(JSON.stringify(res.body)).not.toContain('access')
   })
@@ -142,16 +144,16 @@ describe('Linear project integration API', () => {
     expect(res.body).toEqual({ connected: false, provider: 'linear', destinations: [] })
   })
 
-  it('uses configured and request-derived callback URLs with safe origin fallbacks', async () => {
+  it('uses configured and request-derived callback URLs without changing where the browser returns', async () => {
     vi.stubEnv('LINEAR_REDIRECT_URI', 'https://configured.test/callback')
     let res = mockRes()
     await call({ method: 'GET', query: { projectId: 'p', action: 'authorize' }, headers: { origin: 'not a url', host: 'api.crrt.test' } }, res)
-    expect(createLinearOAuthState).toHaveBeenLastCalledWith(expect.objectContaining({ origin: 'https://api.crrt.test', redirectUri: 'https://configured.test/callback' }))
+    expect(createLinearOAuthState).toHaveBeenLastCalledWith(expect.objectContaining({ returnUrl: 'https://app.crrt.test/dashboard/connect', redirectUri: 'https://configured.test/callback' }))
 
     vi.stubEnv('LINEAR_REDIRECT_URI', '')
     res = mockRes()
     await call({ method: 'GET', query: { projectId: 'p', action: 'authorize' }, headers: { host: 'api.crrt.test' } }, res)
-    expect(createLinearOAuthState).toHaveBeenLastCalledWith(expect.objectContaining({ origin: 'https://api.crrt.test', redirectUri: 'https://api.crrt.test/v1/integrations/linear/callback' }))
+    expect(createLinearOAuthState).toHaveBeenLastCalledWith(expect.objectContaining({ returnUrl: 'https://app.crrt.test/dashboard/connect', redirectUri: 'https://api.crrt.test/v1/integrations/linear/callback' }))
   })
 
   it('handles nullable current state and malformed PATCH bodies', async () => {

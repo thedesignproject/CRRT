@@ -31,7 +31,7 @@ it('starts a short-lived actor/connection/project-bound flow without storing cre
 it('returns pending then the encrypted verified result without depending on a browser opener', async () => {
   fake.results.push(ok(), ok(row()))
   expect(await readMcpGithubFlow(flow,'user','project')).toMatchObject({ state: 'pending' })
-  fake.results.push(ok(), ok(row()), ok())
+  fake.results.push(ok(), ok(row()), ok([{ request_key: flow.requestKey }]))
   await completeMcpGithubFlow(flow,'user','project',{ installationToken: 'private-proof', repositories: [] })
   const update = fake.calls.find(value => (value as unknown[])[0] === 'update') as [string,{response: unknown}]
   expect(JSON.stringify(update)).not.toContain('private-proof')
@@ -45,8 +45,10 @@ it('rejects foreign, expired, missing and revoked flows and persistence failures
     fake.results.push(ok(), result)
     await expect(readMcpGithubFlow(flow,'user','project')).rejects.toThrow('github_flow_unavailable')
   }
-  fake.results.push(ok(), ok(row()), { error:'storage' })
-  await expect(completeMcpGithubFlow(flow,'user','project',{ installationToken:'proof',repositories:[] })).rejects.toThrow('github_flow_unavailable')
+  for (const result of [{ error:'storage' }, ok([]) /* already finished */]) {
+    fake.results.push(ok(), ok(row()), result)
+    await expect(completeMcpGithubFlow(flow,'user','project',{ installationToken:'proof',repositories:[] })).rejects.toThrow('github_flow_unavailable')
+  }
   fake.results.push(ok(), ok(row({ ciphertext: encryptToken('invalid json') })))
   await expect(readMcpGithubFlow(flow,'user','project')).rejects.toThrow()
 })

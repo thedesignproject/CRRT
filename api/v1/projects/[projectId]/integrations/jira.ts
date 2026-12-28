@@ -1,5 +1,6 @@
 import type { VercelRequest, VercelResponse } from '@vercel/node'
 import { requireUser } from '../../../../_lib/auth.js'
+import { connectPageUrl } from '../../../../_lib/connect-page.js'
 import { getJiraAccessToken } from '../../../../_lib/jira-connection.js'
 import { buildJiraAuthorizeUrl, createJiraOAuthState, getJiraDestinations } from '../../../../_lib/jira.js'
 import {
@@ -8,14 +9,9 @@ import {
   getProjectMember,
   updateProjectIntegrationWorkspaceDestination,
 } from '../../../../_lib/store.js'
-import { firstHeaderValue, getAppUrl, getStringQuery, handleOptions, jsonError, methodNotAllowed, setCors } from '../../../../_lib/http.js'
+import { getAppUrl, getStringQuery, handleOptions, jsonError, methodNotAllowed, setCors } from '../../../../_lib/http.js'
 
 const METHODS = ['GET', 'PATCH', 'DELETE', 'OPTIONS']
-
-function browserOrigin(req: VercelRequest) {
-  const raw = firstHeaderValue(req.headers.origin)
-  try { return raw ? new URL(raw).origin : getAppUrl(req) } catch { return getAppUrl(req) }
-}
 
 function redirectUri(req: VercelRequest) {
   const configured = process.env.JIRA_REDIRECT_URI?.trim()
@@ -42,7 +38,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     if (req.method === 'GET' && getStringQuery(req.query.action) === 'authorize') {
       const callback = redirectUri(req)
       const state = createJiraOAuthState({
-        projectKey, userId: user.userId, origin: browserOrigin(req), redirectUri: callback,
+        projectKey, userId: user.userId, returnUrl: connectPageUrl(), redirectUri: callback,
       })
       setCors(req, res, METHODS)
       res.setHeader('Cache-Control', 'no-store')

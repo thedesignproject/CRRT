@@ -1,5 +1,6 @@
 import type { VercelRequest, VercelResponse } from '@vercel/node'
 import { requireUser } from '../../../../_lib/auth.js'
+import { connectPageUrl } from '../../../../_lib/connect-page.js'
 import { getLinearAccessToken } from '../../../../_lib/linear-connection.js'
 import { buildLinearAuthorizeUrl, createLinearOAuthState, getLinearWorkspace, hasLinearWriteScope } from '../../../../_lib/linear.js'
 import {
@@ -8,14 +9,9 @@ import {
   getProjectMember,
   updateProjectIntegrationDestination,
 } from '../../../../_lib/store.js'
-import { firstHeaderValue, getAppUrl, getStringQuery, handleOptions, jsonError, methodNotAllowed, setCors } from '../../../../_lib/http.js'
+import { getAppUrl, getStringQuery, handleOptions, jsonError, methodNotAllowed, setCors } from '../../../../_lib/http.js'
 
 const METHODS = ['GET', 'PATCH', 'DELETE', 'OPTIONS']
-
-function browserOrigin(req: VercelRequest) {
-  const raw = firstHeaderValue(req.headers.origin)
-  try { return raw ? new URL(raw).origin : getAppUrl(req) } catch { return getAppUrl(req) }
-}
 
 function redirectUri(req: VercelRequest) {
   const configured = process.env.LINEAR_REDIRECT_URI?.trim()
@@ -44,7 +40,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       const state = createLinearOAuthState({
         projectKey,
         userId: user.userId,
-        origin: browserOrigin(req),
+        returnUrl: connectPageUrl(),
         redirectUri: callback,
       })
       setCors(req, res, METHODS)

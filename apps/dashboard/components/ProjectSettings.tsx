@@ -403,14 +403,15 @@ export function ProjectSettings({ project, apiBase, accessToken, currentUserId, 
         <ProjectPrivacy key={`privacy:${project.publicKey}`} project={project} apiBase={apiBase} accessToken={accessToken} canEdit={isAdmin} onSaved={onProjectsChanged} />
         {isAdmin && (
           <GitHubRepositorySettings
+            key={`github:${project.publicKey}`}
             apiBase={apiBase}
             accessToken={accessToken}
             projectKey={project.publicKey}
           />
         )}
 
-        {isAdmin && <LinearIntegrationSettings apiBase={apiBase} accessToken={accessToken} projectKey={project.publicKey} />}
-        {isAdmin && <JiraIntegrationSettings apiBase={apiBase} accessToken={accessToken} projectKey={project.publicKey} />}
+        {isAdmin && <LinearIntegrationSettings key={`linear:${project.publicKey}`} apiBase={apiBase} accessToken={accessToken} projectKey={project.publicKey} />}
+        {isAdmin && <JiraIntegrationSettings key={`jira:${project.publicKey}`} apiBase={apiBase} accessToken={accessToken} projectKey={project.publicKey} />}
 
         {/* Agent instructions */}
         {isAdmin && (
