@@ -3,7 +3,7 @@ const m = vi.hoisted(() => ({ rpc: vi.fn() }))
 vi.mock('./supabase.js', () => ({ getServiceSupabase: () => ({ rpc: m.rpc }) }))
 import { reserveRecordingTranscription, reserveTranscription } from './recording-transcription-limit'
 const request = (headers: object = {}, address: string | undefined = '192.0.2.1') => ({ headers, socket: { remoteAddress: address } }) as any
-beforeEach(() => { vi.stubEnv('VERCEL', ''); vi.stubEnv('SHARE_TOKEN_SECRET', 'local-quota-test-secret-long-enough'); m.rpc.mockReset().mockResolvedValue({ data: true, error: null }) })
+beforeEach(() => { vi.stubEnv('VERCEL', ''); vi.stubEnv('VERCEL_ENV', ''); vi.stubEnv('SHARE_TOKEN_SECRET', 'local-quota-test-secret-long-enough'); m.rpc.mockReset().mockResolvedValue({ data: true, error: null }) })
 afterEach(() => vi.unstubAllEnvs())
 it('reserves durable attempts against a stable owner identity and the shared global budget', async () => {
   await reserveRecordingTranscription('owner-one', 100)
@@ -31,6 +31,7 @@ it('reserves stable private socket identity, ignores spoofed identity headers, a
 })
 it('trusts forwarding headers only on Vercel and rejects missing, multiple or invalid peers', async () => {
   vi.stubEnv('VERCEL', '1')
+  vi.stubEnv('VERCEL_ENV', 'production')
   await reserveTranscription(request({ 'x-forwarded-for': ' 2001:db8::1 ' }), 1)
   const identity = m.rpc.mock.lastCall![1].p_client
   await reserveTranscription(request({ 'x-forwarded-for': '2001:0db8:0:0:0:0:0:1' }), 1)
@@ -40,6 +41,21 @@ it('trusts forwarding headers only on Vercel and rejects missing, multiple or in
   }
   vi.stubEnv('VERCEL', '')
   await expect(reserveTranscription({ headers: {} } as any, 1)).rejects.toMatchObject({ status: 503 })
+})
+it.each(['development', undefined])('uses the socket peer on Vercel when VERCEL_ENV is %s', async environment => {
+  vi.stubEnv('VERCEL', '1')
+  vi.stubEnv('VERCEL_ENV', environment)
+  await reserveTranscription(request({ 'x-forwarded-for': '198.51.100.1' }), 1)
+  const identity = m.rpc.mock.lastCall![1].p_client
+  for (const value of ['198.51.100.2', undefined, 'bad']) {
+    await reserveTranscription(request({ 'x-forwarded-for': value }), 1)
+    expect(m.rpc.mock.lastCall![1].p_client).toBe(identity)
+  }
+  await reserveTranscription(request({ 'x-forwarded-for': '198.51.100.1' }, '192.0.2.2'), 1)
+  expect(m.rpc.mock.lastCall![1].p_client).not.toBe(identity)
+  m.rpc.mockClear()
+  await expect(reserveTranscription({ headers: { 'x-forwarded-for': '198.51.100.1' }, socket: {} } as any, 1)).rejects.toMatchObject({ status: 503 })
+  expect(m.rpc).not.toHaveBeenCalled()
 })
 it('fails closed for missing secrets and bad configuration, and accepts explicit positive limits', async () => {
   vi.stubEnv('SHARE_TOKEN_SECRET', '')

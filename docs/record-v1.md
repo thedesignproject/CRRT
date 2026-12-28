@@ -249,8 +249,9 @@ Limited requests return 429 with `{error:string}`; missing quota storage,
 invalid configuration, or an unavailable trusted client address returns 503
 without calling Deepgram. OPTIONS and invalid media do not consume quota.
 
-On Vercel the overwritten `X-Forwarded-For` ingress header supplies the address;
-other runtimes use the socket peer and ignore forwarding headers. Reverse-proxy
+On hosted Vercel production and preview the overwritten `X-Forwarded-For` ingress
+header supplies the address; other runtimes, including `vercel dev`, use the
+socket peer and ignore forwarding headers. Reverse-proxy
 deployments consequently share the proxy's client quota unless that trust boundary
 is deliberately implemented. Addresses are normalized and HMACed with the
 server's stable `SHARE_TOKEN_SECRET`; raw addresses and provider keys are not
