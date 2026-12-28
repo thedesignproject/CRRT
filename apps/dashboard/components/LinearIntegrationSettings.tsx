@@ -1,19 +1,19 @@
 import posthog from '../../posthog'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { disconnectLinear, getLinearIntegration, selectLinearTeam, type ProjectTrackerIntegration } from '../api'
-import { useMounted } from '../hooks/useMounted'
 import { cn } from '../lib/utils'
 import { Spinner } from './primitives'
+import { useMounted } from '../hooks/useMounted'
 
 const button = 'inline-flex items-center justify-center rounded-md px-3 py-2 text-xs font-semibold transition-all disabled:opacity-50'
 
 export function LinearIntegrationSettings({ apiBase, accessToken, projectKey }: { apiBase: string; accessToken: string; projectKey: string }) {
+  const mounted = useMounted()
   const [integration, setIntegration] = useState<ProjectTrackerIntegration | null>(null)
   const [loading, setLoading] = useState(true)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const popup = useRef<Window | null>(null)
-  const mounted = useMounted()
   const load = useCallback(async () => {
     if (!mounted.current) return
     setLoading(true); setError(null)

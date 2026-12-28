@@ -8,10 +8,10 @@ import {
   type GitHubInstallOptions,
   type GitHubRepoConfig,
 } from '../api'
-import { useMounted } from '../hooks/useMounted'
 import { cn } from '../lib/utils'
 import { ExternalLinkIcon } from './icons'
 import { Spinner } from './primitives'
+import { useMounted } from '../hooks/useMounted'
 
 type InstalledRepo = { owner: string; name: string; repoUrl: string }
 
@@ -67,6 +67,7 @@ export function GitHubRepositorySettings({ apiBase, accessToken, projectKey }: {
   accessToken: string
   projectKey: string
 }) {
+  const mounted = useMounted()
   const [config, setConfig] = useState<GitHubRepoConfig | null>(null)
   const [loading, setLoading] = useState(true)
   const [busy, setBusy] = useState(false)
@@ -78,7 +79,6 @@ export function GitHubRepositorySettings({ apiBase, accessToken, projectKey }: {
   const [account, setAccount] = useState<string | null>(null)
   const [confirmDisconnect, setConfirmDisconnect] = useState(false)
   const popup = useRef<Window | null>(null)
-  const mounted = useMounted()
   const popupPoll = useRef<number | null>(null)
 
   const stopPopupPoll = useCallback(() => {
