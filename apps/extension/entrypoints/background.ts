@@ -83,16 +83,20 @@ async function focusTab(tab: { id?: number; windowId?: number }) {
 }
 
 const pageChanged = 'This page has changed. Open CRRT from it again.'
+const pageUnavailable = 'CRRT can’t access this page. Open CRRT from the page and try again.'
+// The site counts as changed only when a different one is really there.
+const pageError = (current: string | null | undefined, shown: string | null | undefined) => new Error(current && current !== shown ? pageChanged : pageUnavailable)
 type PageTab = { id?: number; url?: string; windowId?: number; documentIds?: string[] }
 
-// Only our own pages may name a tab: the popup's window names the page it shows.
+// Only our own pages may name a tab: the popup names the page it shows.
 async function requestedTab(page: unknown, sender: unknown): Promise<PageTab | undefined> {
   const { tabId, origin } = (page ?? {}) as { tabId?: number; origin?: string }
   const chosen = isExtensionPage(sender) && Number.isInteger(tabId) ? await browser.tabs.get(tabId!).catch(() => undefined) : undefined
   if (chosen) {
-    if (webOrigin(chosen.url) !== origin) throw new Error(pageChanged)
+    const current = webOrigin(chosen.url)
+    if (current !== origin) throw pageError(current, origin)
     const [frame] = await browser.scripting.executeScript({ target: { tabId: tabId! }, func: () => location.origin }).catch(() => [])
-    if (frame?.result !== origin) throw new Error(pageChanged)
+    if (frame?.result !== origin) throw pageError(frame?.result, origin)
     return { ...chosen, documentIds: [frame!.documentId] }
   }
   const [tab] = await browser.tabs.query({ active: true, currentWindow: true })
@@ -103,7 +107,7 @@ async function requestedTab(page: unknown, sender: unknown): Promise<PageTab | u
 async function injectPage({ documentIds, ...tab }: PageTab, file: string) {
   const injection = browser.scripting.executeScript({ target: { tabId: tab.id!, documentIds }, files: [file] })
   if (!documentIds) return void await injection
-  await injection.catch(() => { throw new Error(pageChanged) })
+  await injection.catch(async () => { throw pageError(webOrigin((await browser.tabs.get(tab.id!).catch(() => undefined))?.url), webOrigin(tab.url)) })
   await focusTab(tab)
 }
 

@@ -8,7 +8,7 @@ vi.mock('wxt/browser', () => ({ browser: { storage: { local }, tabs } }))
 import {
   ACTIVE_PROJECT_STORAGE_KEY,
   getActiveProject,
-  getCurrentTabUrl,
+  getCurrentPage,
   hostProjectStorageKey,
   HOST_PROJECTS_STORAGE_KEY,
   matchingProjects,
@@ -139,17 +139,17 @@ describe('extension project context', () => {
     expect(local.set).not.toHaveBeenCalled()
   })
 
-  it('reads the current regular tab URL only', async () => {
-    tabs.query.mockResolvedValueOnce([{ url: 'https://example.com/path' }])
-    await expect(getCurrentTabUrl()).resolves.toBe('https://example.com/path')
+  it('reads the id and URL of the current regular tab only', async () => {
+    tabs.query.mockResolvedValueOnce([{ id: 3, url: 'https://example.com/path' }])
+    await expect(getCurrentPage()).resolves.toEqual({ tabId: 3, url: 'https://example.com/path' })
     tabs.query.mockResolvedValueOnce([{ url: 'chrome://settings' }])
-    await expect(getCurrentTabUrl()).resolves.toBeNull()
+    await expect(getCurrentPage()).resolves.toBeNull()
   })
 
-  it('reads the URL of a chosen tab, or nothing once it is gone', async () => {
-    tabs.get.mockResolvedValueOnce({ url: 'https://example.com/path' }).mockRejectedValueOnce(new Error('No tab with id: 7'))
-    await expect(getCurrentTabUrl(7)).resolves.toBe('https://example.com/path')
-    await expect(getCurrentTabUrl(7)).resolves.toBeNull()
+  it('reads the id and URL of a chosen tab, or nothing once it is gone', async () => {
+    tabs.get.mockResolvedValueOnce({ id: 7, url: 'https://example.com/path' }).mockRejectedValueOnce(new Error('No tab with id: 7'))
+    await expect(getCurrentPage(7)).resolves.toEqual({ tabId: 7, url: 'https://example.com/path' })
+    await expect(getCurrentPage(7)).resolves.toBeNull()
     expect(tabs.get).toHaveBeenCalledWith(7)
     expect(tabs.query).not.toHaveBeenCalled()
   })

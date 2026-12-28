@@ -8,7 +8,7 @@ import { listExtensionProjects } from '../../lib/comments-api'
 import { isCapturingRecording } from '../../lib/recording-capture'
 import { acceptDisclosure, hasAcceptedDisclosure, publicCrrtUrl } from '../../lib/disclosure'
 import {
-  getCurrentTabUrl,
+  getCurrentPage,
   matchingProjects,
   resolveProjectForPage,
   setActiveProject,
@@ -27,23 +27,25 @@ async function send(message: AuthMessage | HostedAuthMessage | { type: 'comment:
 }
 
 export function Popup() {
-  // Set when the popup opens in its own window: the page it was opened from.
-  const tabId = Number(new URLSearchParams(location.search).get('tab')) || undefined
+  // Set when the popup opens in its own window: the tab it was opened from.
+  const openedFrom = Number(new URLSearchParams(location.search).get('tab')) || undefined
   const [disclosureAccepted, setDisclosureAccepted] = useState<boolean | null>(null)
   const [session, setSession] = useState<SessionSummary | null>(null)
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(true)
   const [projects, setProjects] = useState<ExtensionProject[]>([])
   const [activeProject, setActiveProjectState] = useState<ExtensionProjectSelection | null>(null)
-  const [pageUrl, setPageUrl] = useState<string | null>(null)
+  const [currentPage, setCurrentPage] = useState<Awaited<ReturnType<typeof getCurrentPage>>>(null)
+  const pageUrl = currentPage?.url ?? null
   // The background acts on that tab only while it still shows this origin.
-  const page = tabId && pageUrl ? { tabId, origin: new URL(pageUrl).origin } : undefined
+  const page = currentPage ? { tabId: currentPage.tabId, origin: new URL(currentPage.url).origin } : undefined
   const [pageState, setPageState] = useState<'loading' | 'matched' | 'none' | 'ambiguous' | 'restricted'>('loading')
 
-  async function loadWorkspace(nextSession: SessionSummary | null, currentPageUrl?: string | null) {
+  async function loadWorkspace(nextSession: SessionSummary | null, knownPage?: typeof currentPage) {
     // The tab URL is local and immediate; show it before waiting on the network.
-    const resolvedPageUrl = currentPageUrl === undefined ? await getCurrentTabUrl(tabId) : currentPageUrl
-    setPageUrl(resolvedPageUrl)
+    const resolvedPage = knownPage === undefined ? await getCurrentPage(openedFrom) : knownPage
+    const resolvedPageUrl = resolvedPage?.url ?? null
+    setCurrentPage(resolvedPage)
     setSession(nextSession)
     if (!nextSession) {
       setProjects([])
@@ -70,8 +72,8 @@ export function Popup() {
       .then(async (accepted) => {
         setDisclosureAccepted(accepted)
         if (!accepted) return
-        const [nextSession, currentPageUrl] = await Promise.all([send({ type: 'auth:get' }) as Promise<SessionSummary | null>, getCurrentTabUrl(tabId)])
-        await loadWorkspace(nextSession, currentPageUrl)
+        const [nextSession, knownPage] = await Promise.all([send({ type: 'auth:get' }) as Promise<SessionSummary | null>, getCurrentPage(openedFrom)])
+        await loadWorkspace(nextSession, knownPage)
       })
       .catch((e) => setError(e instanceof Error ? e.message : 'Could not load CRRT'))
       .finally(() => setBusy(false))
