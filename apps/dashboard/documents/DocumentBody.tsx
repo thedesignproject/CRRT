@@ -10,8 +10,8 @@ export type DocumentSelection = DocumentQuote & { selectionTarget?: ClickTarget;
 export function documentHtml(source: string) {
   return DOMPurify.sanitize(marked.parse(source, { async: false }), {
     USE_PROFILES: { html: true },
-    FORBID_TAGS: ['img', 'style', 'form', 'input', 'button', 'video', 'audio'],
-    FORBID_ATTR: ['style', 'id', 'name', 'background']
+    FORBID_TAGS: ['img', 'style', 'form', 'input', 'button', 'video', 'audio', 'iframe'],
+    FORBID_ATTR: ['style', 'id', 'name', 'background', 'srcdoc']
   })
 }
 export function quoteMatches(source: string, anchor: DocumentQuote) {
