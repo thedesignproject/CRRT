@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { documentRoute } from './dashboard/documents/DocumentRoute'
 import { publicPages } from './landing/lib/publicPages'
+import source from './google-analytics?raw'
 
 // Only the real route matching matters here, not the screens it renders.
 vi.mock('./dashboard/components/LoginPage', () => ({ LoginPage: () => null }))
@@ -11,7 +12,10 @@ const KEY = '0b7e4c1e-0000-4000-8000-00000000abcd'
 const fetchSpy = vi.fn()
 const beaconSpy = vi.fn()
 const srcSpy = vi.fn()
-class FakeElement { set src(value: string) { srcSpy(value) } }
+class FakeElement {
+  get src() { return 'native src' }
+  set src(value: string) { srcSpy.call(this, value) }
+}
 let append: ReturnType<typeof vi.spyOn>
 
 beforeEach(() => {
@@ -109,6 +113,51 @@ describe('Google Analytics', () => {
       expect(sent({ dl: `https://crrt.ai/dashboard/doc${mark}${KEY}` }).dl).toBe('https://crrt.ai/dashboard/doc/:key')
     })
 
+  it.each([
+    'android-app://com.google.android.gm', 'android-app://com.google.android.gm/', 'android-app://com.google.android.gm/https/crrt.ai/secret',
+    'android-app://com.google.android.gm/?id=secret', 'android-app://com.google.android.gm?id=secret#secret',
+  ])('names only the app in the referrer %s', async referrer => {
+    await load()
+    expect(sent({ dl: 'https://crrt.ai/', dr: referrer })).toMatchObject({ dl: 'https://crrt.ai/', dr: 'android-app://com.google.android.gm' })
+  })
+
+  it('names the app even where the browser cannot read a host from its address', async () => {
+    await load()
+    vi.stubGlobal('URL', class extends URL { get host() { return '' } get origin() { return 'null' } })
+    expect(sent({ dr: 'android-app://com.google.android.gm/secret' }).dr).toBe('android-app://com.google.android.gm')
+    expect(sent({ dr: 'other-app://secret/secret' }).dr).toBe('')
+  })
+
+  it.each([
+    'mailto:secret@example.com?body=secret', 'tel:+15550100.pdf', 'sms:+15550100.pdf', 'matrix:u/secret.pdf', 'data:text/plain,secret.pdf',
+    'javascript:secret.pdf', 'about:secret', 'file:///secret.pdf', 'other-app://secret/secret.pdf', 'android-app://secret@host/', 'android-app:///secret',
+  ])('sends nothing for %s, which has no site', async address => {
+    await load()
+    const fields = { dl: address, dr: address, 'ep.link_url': address, 'ep.form_destination': address, 'ep.video_url': address }
+    expect(sent(fields)).toMatchObject({ dl: '', dr: '', 'ep.link_url': '', 'ep.form_destination': '', 'ep.video_url': '' })
+  })
+
+  it('reduces blob addresses to their site and keeps text that only looks like an address', async () => {
+    await load()
+    expect(sent({ 'ep.link_url': `blob:https://crrt.ai/${KEY}` })['ep.link_url']).toBe('https://crrt.ai')
+    expect(sent({ 'ep.link_url': `blob:https://customer.example/${KEY}` })['ep.link_url']).toBe('https://customer.example')
+    const text = { dt: 'Data: an introduction', 'ep.link_classes': 'hover:underline md:flex', 'ep.link_id': 'tel:support' }
+    expect(sent(text)).toMatchObject(text)
+  })
+
+  it.each(['documents', 'recording'])('hides what follows /dashboard/%s, however it is written', async route => {
+    await load()
+    const encoded = `%${route.charCodeAt(0).toString(16)}${route.slice(1)}`
+    for (const path of [
+      `/${route}/${KEY}`, `/${route.toUpperCase()}/${KEY}`, `//${route}//${KEY}`, `/${encoded}/${KEY}`, `/${encoded.replace('%', '%25')}/${KEY}`,
+      `/${route}%2F${KEY}`, `/${route}%252F${KEY}`, `/${route}%5C${KEY}`, `/${route};v=1/${KEY}`, `/${route}/${KEY}/login`, `/${route}/x/${KEY}?id=secret#secret`,
+    ]) {
+      const { dl, dr } = sent({ dl: `https://crrt.ai/dashboard${path}`, dr: `https://crrt.ai/dashboard${path}` })
+      expect(dl, path).toMatch(new RegExp(`^https://crrt\\.ai/dashboard/+${route}/:key$`, 'i'))
+      expect(dr).toBe(dl)
+    }
+  })
+
   it('drops an address whose encoded path is malformed', async () => {
     await load()
     for (const tail of ['%23secret%zz', '%3Fsecret%', '%2%33secret', '%25%32%33secret']) {
@@ -118,7 +167,7 @@ describe('Google Analytics', () => {
 
   it('leaves every other route readable', async () => {
     await load()
-    const paths = [...publicPages.map(page => page.path), '/docs/install', '/dashboard/', '/dashboard/documents', '/dashboard/document-unlock', `/dashboard/audits/${KEY}`, '/d', '/dashboard/doc']
+    const paths = [...publicPages.map(page => page.path), '/docs/install', '/dashboard/', '/dashboard/documents', '/dashboard/documents/', '/dashboard/recording', '/dashboard/recording/', '/dashboard/document-unlock', `/audit/${KEY}`, `/dashboard/audits/${KEY}`, '/d', '/dashboard/doc']
     for (const path of paths) expect(sent({ dl: `https://crrt.ai${path}` }).dl).toBe(`https://crrt.ai${path}`)
   })
 
@@ -135,6 +184,12 @@ describe('Google Analytics', () => {
     expect(received({ [key]: 'https://crrt.ai/dashboard/recording#secret' })).toEqual({})
   })
 
+  it('allows exactly the listed campaign parameters', () => {
+    expect(source.match(/^const ATTRIBUTION = (.*)$/m)![1]).toBe(
+      '/^(?:utm_(?:source|medium|campaign|term|content|id|source_platform|creative_format|marketing_tactic)|gclid|gclsrc|gbraid|wbraid|dclid|gad_source|gad_campaignid)$/',
+    )
+  })
+
   it.each(['a/b', 'a\\b', 'a?b', 'a#b', 'a=b', 'a@b', 'a%2Fb', 'a%2fb', 'a%3ab'])('drops the campaign value %s', async value => {
     await load()
     expect(received({ utm_content: value, utm_source: 'kept' })).toEqual({ utm_source: 'kept' })
@@ -142,7 +197,7 @@ describe('Google Analytics', () => {
 
   it.each([
     'code', 'token', 'access_token', 'refresh_token', 'id_token', 'token_hash', 'state', 'email', 'invite', 'id', 'ticket', 'continue',
-    'q', 's', 'search', 'query', 'keyword', '_gl', 'gtm_debug', 'gtm_latency', 'utm_token', 'GCLID', 'xgclid', 'gclidx',
+    'q', 's', 'search', 'query', 'keyword', '_gl', 'gtm_debug', 'gtm_latency', 'utm_token', 'fbclid', 'msclkid', 'GCLID', 'xgclid', 'gclidx',
   ])('drops the %s query value', async key => {
     await load()
     expect(received({ [key]: 'secret', gclid: 'kept' })).toEqual({ gclid: 'kept' })
@@ -229,10 +284,16 @@ describe('Google Analytics', () => {
     for (const input of [new Request(url, { method: 'POST', body: 'data' }), new URL(url)]) {
       void window.fetch(input)
       expect(fetchSpy.mock.lastCall![0]).toBe(input)
+      const init = { method: 'PUT' }
+      void window.fetch(input, init)
+      expect(fetchSpy.mock.lastCall![0]).toBe(input)
+      expect(fetchSpy.mock.lastCall![1]).toBe(init)
     }
     for (const element of [new HTMLImageElement(), new HTMLScriptElement()]) {
       element.src = url
       expect(srcSpy).toHaveBeenLastCalledWith(url)
+      expect(srcSpy.mock.contexts.at(-1)).toBe(element)
+      expect(element.src).toBe('native src')
     }
   })
 
