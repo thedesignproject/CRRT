@@ -131,8 +131,9 @@ it.each([
 })
 
 it.each([
-  ['the page it was opened from', { id: 7, url: 'https://example.com' }, [[12, { url: 'chrome-extension://extension-id/popup.html?tab=7' }]]],
-  ['a page without web access', { id: 8, url: 'chrome://newtab' }, [[12, { url: 'chrome-extension://extension-id/popup.html' }]]],
+  ['another web page', { id: 8, url: 'https://example.org' }, [[12, { url: 'chrome-extension://extension-id/popup.html?tab=8' }]]],
+  ['the page it was opened from', { id: 7, url: 'https://example.com' }, []],
+  ['a page without web access', { id: 9, url: 'chrome-extension://extension-id/record.html' }, []],
   ['the notice window itself', { id: 12, url: 'chrome-extension://extension-id/popup.html?tab=7' }, []],
 ])('reuses an open notice window when asked again from %s', async (_, tab, updates) => {
   browser.storage.local.get.mockResolvedValue({})
@@ -160,15 +161,44 @@ it('reports unexpected shortcut errors but not the expected notice', async () =>
   log.mockRestore()
 })
 
+it.each([
+  ['the notice', () => state.command('start-recording')],
+  ['sign-in', () => send({ type: 'auth:open-popup' }, extensionPage('record'))],
+])('still opens a window for %s in a Chrome that cannot look for an open one', async (_, ask) => {
+  browser.storage.local.get.mockResolvedValue({})
+  browser.action.openPopup = undefined
+  const getContexts = browser.runtime.getContexts
+  browser.runtime.getContexts = undefined as unknown as typeof getContexts
+  try {
+    void ask()
+    await vi.waitFor(() => expect(browser.windows.create).toHaveBeenCalledOnce())
+  } finally { browser.runtime.getContexts = getContexts }
+})
+
+it('opens one window for overlapping requests and lets a failed one be retried', async () => {
+  browser.storage.local.get.mockResolvedValue({})
+  browser.action.openPopup = undefined
+  const ask = () => Promise.all([
+    send({ type: 'auth:open-popup' }, extensionPage('record')), send({ type: 'auth:open-popup' }, extensionPage('record')),
+    send({ type: 'record:require-disclosure' }, extensionPage('record')),
+  ])
+  browser.windows.create.mockRejectedValueOnce(new Error('No window'))
+  await expect(ask()).resolves.toEqual(Array(3).fill({ ok: false, error: 'No window' }))
+  expect(browser.windows.create).toHaveBeenCalledOnce()
+  await expect(ask()).resolves.toMatchObject([{ ok: true }, { ok: true }, { ok: false }])
+  expect(browser.windows.create).toHaveBeenCalledTimes(2)
+})
+
 it.each(['record:open', 'comment:activate'])('accepts a chosen tab for %s from our own pages only', async (type) => {
   accept()
-  browser.tabs.query.mockResolvedValue([{ id: 7, url: 'https://example.com' }])
-  await expect(send({ type, tabId: 8 }, { ...surface, url: 'https://example.com' })).resolves.toEqual({ ok: true })
+  browser.scripting.executeScript.mockResolvedValue([{ result: 'https://example.com', documentId: 'checked' }])
+  const page = { tabId: 8, origin: 'https://example.com' }
+  await expect(send({ type, page }, { ...surface, url: 'https://example.com' })).resolves.toEqual({ ok: true })
   expect(browser.scripting.executeScript).toHaveBeenLastCalledWith(expect.objectContaining({ target: { tabId: 7 } }))
   expect(browser.tabs.update).not.toHaveBeenCalled()
   state.session = {}
-  await expect(send({ type, tabId: 8 }, extensionPage('popup'))).resolves.toEqual({ ok: true })
-  expect(browser.scripting.executeScript).toHaveBeenLastCalledWith(expect.objectContaining({ target: { tabId: 8 } }))
+  await expect(send({ type, page }, extensionPage('popup'))).resolves.toEqual({ ok: true })
+  expect(browser.scripting.executeScript).toHaveBeenLastCalledWith(expect.objectContaining({ target: { tabId: 8, documentIds: ['checked'] } }))
   expect(browser.tabs.update).toHaveBeenCalledWith(8, { active: true })
   expect(browser.windows.update).toHaveBeenCalledWith(2, { focused: true })
 })

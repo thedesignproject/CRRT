@@ -82,41 +82,60 @@ async function focusTab(tab: { id?: number; windowId?: number }) {
   if (typeof tab.windowId === 'number') await browser.windows.update(tab.windowId, { focused: true })
 }
 
-// Only our own pages may name a tab: the popup's window names the page it was opened from.
-async function requestedTab(tabId: unknown, sender: unknown) {
-  if (isExtensionPage(sender) && Number.isInteger(tabId)) {
-    const tab = await browser.tabs.get(tabId as number).catch(() => undefined)
-    if (tab && webOrigin(tab.url)) {
-      await focusTab(tab)
-      return tab
-    }
+const pageChanged = 'This page has changed. Open CRRT from it again.'
+type PageTab = { id?: number; url?: string; windowId?: number; documentIds?: string[] }
+
+// Only our own pages may name a tab: the popup's window names the page it shows.
+async function requestedTab(page: unknown, sender: unknown): Promise<PageTab | undefined> {
+  const { tabId, origin } = (page ?? {}) as { tabId?: number; origin?: string }
+  const chosen = isExtensionPage(sender) && Number.isInteger(tabId) ? await browser.tabs.get(tabId!).catch(() => undefined) : undefined
+  if (chosen) {
+    if (webOrigin(chosen.url) !== origin) throw new Error(pageChanged)
+    const [frame] = await browser.scripting.executeScript({ target: { tabId: tabId! }, func: () => location.origin }).catch(() => [])
+    if (frame?.result !== origin) throw new Error(pageChanged)
+    return { ...chosen, documentIds: [frame!.documentId] }
   }
   const [tab] = await browser.tabs.query({ active: true, currentWindow: true })
   return tab
 }
 
-async function currentWebTab(tabId: unknown, sender: unknown) {
-  const tab = await requestedTab(tabId, sender)
+// A chosen page stays pinned to the document that was checked, so a navigation cannot slip in between.
+async function injectPage({ documentIds, ...tab }: PageTab, file: string) {
+  const injection = browser.scripting.executeScript({ target: { tabId: tab.id!, documentIds }, files: [file] })
+  if (!documentIds) return void await injection
+  await injection.catch(() => { throw new Error(pageChanged) })
+  await focusTab(tab)
+}
+
+async function currentWebTab(page: unknown, sender: unknown) {
+  const tab = await requestedTab(page, sender)
   const origin = webOrigin(tab?.url)
   if (typeof tab?.id !== 'number' || !origin) throw new Error('Open a regular web page to start commenting')
-  return { id: tab.id, origin }
+  return { ...tab, id: tab.id, origin }
 }
 
 const recordingNoticeNeeded = 'Review the CRRT privacy summary before recording'
 
+let openingWindow: Promise<void> | undefined
+
 async function openPopup() {
   try { await browser.action.openPopup() }
-  catch {
-    // Chrome before 127 cannot open the popup here, and a window without a toolbar has none.
-    const popup = browser.runtime.getURL('/popup.html' as any)
-    const [tab] = await browser.tabs.query({ active: true, currentWindow: true })
-    const url = webOrigin(tab?.url) ? `${popup}?tab=${tab!.id}` : popup
-    const open = (await browser.runtime.getContexts({ contextTypes: ['TAB'] })).find((context) => context.documentUrl?.startsWith(popup))
-    if (!open) await browser.windows.create({ url, type: 'popup', width: 400, height: 720 })
-    else {
-      if (tab?.id !== open.tabId) await browser.tabs.update(open.tabId, { url })
-      await browser.windows.update(open.windowId, { focused: true })
-    }
+  // Chrome before 127 cannot open the popup here, and a window without a toolbar has none.
+  catch { await (openingWindow ??= openPopupWindow().finally(() => { openingWindow = undefined })) }
+}
+
+async function openPopupWindow() {
+  const popup = browser.runtime.getURL('/popup.html' as any)
+  const [tab] = await browser.tabs.query({ active: true, currentWindow: true })
+  const url = webOrigin(tab?.url) ? `${popup}?tab=${tab!.id}` : popup
+  // Chrome before 116 cannot look for an open window, so it gets a new one.
+  const contexts = await browser.runtime.getContexts?.({ contextTypes: ['TAB'] }) ?? []
+  const open = contexts.find((context) => context.documentUrl?.startsWith(popup))
+  if (!open) await browser.windows.create({ url, type: 'popup', width: 400, height: 720 })
+  else {
+    // Reloading would interrupt a sign-in there, so only another web page replaces what it shows.
+    if (url !== popup && url !== open.documentUrl) await browser.tabs.update(open.tabId, { url })
+    await browser.windows.update(open.windowId, { focused: true })
   }
 }
 
@@ -127,7 +146,7 @@ async function requireRecordingDisclosure() {
   throw new Error(recordingNoticeNeeded)
 }
 
-async function openRecorder(signal: AbortSignal, allowStandalone = false, tabId?: unknown, sender?: unknown) {
+async function openRecorder(signal: AbortSignal, allowStandalone = false, page?: unknown, sender?: unknown) {
   // Serialize entry points so two rapid clicks cannot replace an unsaved session.
   return withRecordingOperation(signal, async () => {
     const previous = await recordingSession()
@@ -137,7 +156,7 @@ async function openRecorder(signal: AbortSignal, allowStandalone = false, tabId?
       return previous
     }
     await requireRecordingDisclosure()
-    const tab = await requestedTab(tabId, sender)
+    const tab = await requestedTab(page, sender)
     if (typeof tab?.id !== 'number' || !webOrigin(tab.url)) {
       if (!allowStandalone) throw new Error('Open a regular web page to start recording')
       await browser.windows.create({ url: browser.runtime.getURL('/record.html' as any), type: 'popup', width: 1180, height: 820 })
@@ -150,7 +169,11 @@ async function openRecorder(signal: AbortSignal, allowStandalone = false, tabId?
     signal.throwIfAborted()
     await storeRecordingSession(descriptor)
     signal.throwIfAborted()
-    await injectRecordingSurface(tab.id)
+    try { await injectPage(tab, 'record-overlay.js') }
+    catch (error) {
+      await storeRecordingSession(null)
+      throw error
+    }
     return descriptor
   })
 }
@@ -493,9 +516,9 @@ async function clearNavigatedTab(tabId: number, pageUrl: string): Promise<void> 
   })
 }
 
-export async function activateCurrentTab(tabId?: unknown, sender?: unknown): Promise<void> {
+export async function activateCurrentTab(page?: unknown, sender?: unknown): Promise<void> {
   if (!await hasAcceptedDisclosure()) throw new Error('Review the CRRT privacy summary before commenting')
-  const tab = await currentWebTab(tabId, sender)
+  const tab = await currentWebTab(page, sender)
   const key = activeTabKey(tab.id)
   const activation = await withTabOperation(tab.id, async () => {
     const stored = await browser.storage.session.get(key)
@@ -511,7 +534,7 @@ export async function activateCurrentTab(tabId?: unknown, sender?: unknown): Pro
     return value
   })
   try {
-    await browser.scripting.executeScript({ target: { tabId: tab.id }, files: ['comment.js'] })
+    await injectPage(tab, 'comment.js')
   } catch (error) {
     await removeActivationAttempt(tab.id, activation.attemptId)
     throw error
@@ -665,11 +688,11 @@ export default defineBackground(() => {
         return { ok: true }
       }
       if ((message as { type?: unknown } | null)?.type === 'comment:activate') {
-        await activateCurrentTab((message as { tabId?: unknown }).tabId, sender)
+        await activateCurrentTab((message as { page?: unknown }).page, sender)
         return { ok: true }
       }
       if ((message as { type?: unknown } | null)?.type === 'record:open') {
-        await openRecorder(signal, isExtensionPage(sender), (message as { tabId?: unknown }).tabId, sender)
+        await openRecorder(signal, isExtensionPage(sender), (message as { page?: unknown }).page, sender)
         return { ok: true }
       }
       if ((message as { type?: unknown } | null)?.type === 'record:require-disclosure') {

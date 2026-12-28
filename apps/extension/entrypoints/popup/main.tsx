@@ -20,7 +20,7 @@ import './style.css'
 
 type Response = { ok: true; data?: unknown } | { ok: false; error: string }
 
-async function send(message: AuthMessage | HostedAuthMessage | { type: 'comment:activate' | 'record:open'; tabId?: number }) {
+async function send(message: AuthMessage | HostedAuthMessage | { type: 'comment:activate' | 'record:open'; page?: { tabId: number; origin: string } }) {
   const response = await browser.runtime.sendMessage(message) as Response
   if (!response?.ok) throw new Error(response?.error || 'Extension background is unavailable')
   return response.data
@@ -36,6 +36,8 @@ export function Popup() {
   const [projects, setProjects] = useState<ExtensionProject[]>([])
   const [activeProject, setActiveProjectState] = useState<ExtensionProjectSelection | null>(null)
   const [pageUrl, setPageUrl] = useState<string | null>(null)
+  // The background acts on that tab only while it still shows this origin.
+  const page = tabId && pageUrl ? { tabId, origin: new URL(pageUrl).origin } : undefined
   const [pageState, setPageState] = useState<'loading' | 'matched' | 'none' | 'ambiguous' | 'restricted'>('loading')
 
   async function loadWorkspace(nextSession: SessionSummary | null, currentPageUrl?: string | null) {
@@ -105,14 +107,14 @@ export function Popup() {
 
   async function activate() {
     setBusy(true); setError('')
-    try { await send({ type: 'comment:activate', tabId }); window.close() }
+    try { await send({ type: 'comment:activate', page }); window.close() }
     catch (e) { setError(e instanceof Error ? e.message : 'Could not start commenting') }
     finally { setBusy(false) }
   }
 
   async function record() {
     setBusy(true); setError('')
-    try { await send({ type: 'record:open', tabId }); window.close() }
+    try { await send({ type: 'record:open', page }); window.close() }
     catch (e) { setError(e instanceof Error ? e.message : 'Could not open CRRT Record') }
     finally { setBusy(false) }
   }

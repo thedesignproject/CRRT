@@ -1,5 +1,5 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
-import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 // The real popup talks to the real background here; only Chrome itself is faked.
 const state = vi.hoisted(() => ({
@@ -8,6 +8,8 @@ const state = vi.hoisted(() => ({
   stored: {} as Record<string, unknown>,
   tabs: [] as { id: number; windowId: number; url?: string }[],
   current: 7,
+  // Runs after the named step, to navigate the tab in the middle of an action.
+  after: undefined as { step: 'check' | 'probe'; run: () => void } | undefined,
 }))
 const browser = vi.hoisted(() => {
   const event = () => ({ addListener: () => undefined, removeListener: () => undefined })
@@ -22,12 +24,22 @@ const browser = vi.hoisted(() => {
     windows: { create: vi.fn(), update: vi.fn() },
     tabs: {
       query: async () => state.tabs.filter((tab) => tab.id === state.current),
-      get: async (id: number) => state.tabs.find((tab) => tab.id === id) ?? Promise.reject(new Error(`No tab with id: ${id}`)),
+      get: async (id: number) => {
+        const tab = state.tabs.find((tab) => tab.id === id)
+        if (!tab) throw new Error(`No tab with id: ${id}`)
+        if (state.after?.step === 'check') state.after.run()
+        return tab
+      },
       update: vi.fn(async (id: number) => { state.current = id }),
       onActivated: event(), onRemoved: event(), onUpdated: event(),
     },
     storage: { onChanged: event(), local: area, session: area },
-    scripting: { executeScript: vi.fn() },
+    scripting: { executeScript: vi.fn(async ({ target, func }: { target: { tabId: number; documentIds?: string[] }; func?: () => unknown }) => {
+      const url = state.tabs.find((tab) => tab.id === target.tabId)?.url
+      if (!url || target.documentIds?.some((id) => id !== `document ${url}`)) throw new Error('No document with that id')
+      if (func && state.after?.step === 'probe') state.after.run()
+      return [{ result: func && new URL(url).origin, documentId: `document ${url}` }]
+    }) },
     runtime: {
       getURL: (path: string) => `chrome-extension://extension-id${path}`,
       getContexts: async () => [],
@@ -46,6 +58,9 @@ vi.mock('../lib/auth', () => ({
 vi.mock('../lib/comments-api', () => ({ listExtensionProjects: async () => [] }))
 vi.mock('../lib/local-workspace-panel', () => ({ LocalWorkspacePanel: () => null }))
 
+const injected = () => browser.scripting.executeScript.mock.calls.map(([call]) => call as { target: unknown; files?: string[] }).filter((call) => call.files)
+const visit = (url: string) => { state.tabs = state.tabs.map((tab) => tab.id === 7 ? { ...tab, url } : tab) }
+
 import background from '../entrypoints/background'
 
 const originalPage = { id: 7, windowId: 2, url: 'https://example.com/checkout' }
@@ -57,6 +72,7 @@ beforeEach(async () => {
   state.stored = {}
   state.tabs = [originalPage]
   state.current = 7
+  state.after = undefined
   vi.spyOn(window, 'close').mockImplementation(() => {})
   ;(background as unknown as () => void)()
 })
@@ -87,7 +103,7 @@ it('goes from the shortcut through the notice window to setup on the original pa
   fireEvent.click(record)
   await waitFor(() => expect(window.close).toHaveBeenCalled())
   expect(state.stored['crrt:recording-session']).toMatchObject({ tabId: 7, snapshot: { status: 'setup', source: 'tab' } })
-  expect(browser.scripting.executeScript).toHaveBeenCalledExactlyOnceWith({ target: { tabId: 7 }, files: ['record-overlay.js'] })
+  expect(injected()).toEqual([{ target: { tabId: 7, documentIds: ['document https://example.com/checkout'] }, files: ['record-overlay.js'] }])
   expect(browser.tabs.update).toHaveBeenCalledWith(7, { active: true })
   expect(browser.windows.update).toHaveBeenCalledWith(2, { focused: true })
   expect(browser.windows.create).not.toHaveBeenCalled()
@@ -97,16 +113,42 @@ it('starts commenting on the original page too', async () => {
   await acceptInFallbackWindow()
   fireEvent.click(screen.getByRole('button', { name: 'Start commenting' }))
   await waitFor(() => expect(window.close).toHaveBeenCalled())
-  expect(browser.scripting.executeScript).toHaveBeenCalledExactlyOnceWith({ target: { tabId: 7 }, files: ['comment.js'] })
+  expect(injected()).toEqual([{ target: { tabId: 7, documentIds: ['document https://example.com/checkout'] }, files: ['comment.js'] }])
 })
 
-it.each([
-  ['closed', () => { state.tabs = state.tabs.filter((tab) => tab.id !== 7) }],
-  ['left for a page CRRT cannot use', () => { state.tabs = state.tabs.map((tab) => tab.id === 7 ? { ...tab, url: 'chrome://settings' } : tab) }],
-  ['left for a page CRRT cannot see', () => { state.tabs = state.tabs.map((tab) => tab.id === 7 ? { ...tab, url: undefined } : tab) }],
-])('opens the standalone recorder when the original page was %s meanwhile', async (_, change) => {
+const buttons = [['Record', /Record.*Screen, voice and marks/, 'record-overlay.js'], ['Start commenting', 'Start commenting', 'comment.js']] as const
+
+it.each(buttons)('%s follows the page to another path on the same site', async (_, name, file) => {
+  await acceptInFallbackWindow()
+  visit('https://example.com/cart')
+  fireEvent.click(screen.getByRole('button', { name }))
+  await waitFor(() => expect(window.close).toHaveBeenCalled())
+  expect(injected()).toEqual([{ target: { tabId: 7, documentIds: ['document https://example.com/cart'] }, files: [file] }])
+})
+
+describe.each(buttons)('%s after the page moved to another site', (_, name) => {
+  it.each([
+    ['before the click', () => visit('https://example.org/')],
+    ['where CRRT cannot go', () => visit('chrome://settings')],
+    ['right after the tab was read', () => { state.after = { step: 'check', run: () => visit('https://example.org/') } }],
+    ['right before the script was added', () => { state.after = { step: 'probe', run: () => visit('https://example.org/') } }],
+    ['by closing right after the tab was read', () => { state.after = { step: 'check', run: () => { state.tabs = state.tabs.filter((tab) => tab.id !== 7) } } }],
+  ])('leaves it alone and says so: %s', async (_, move) => {
+    await acceptInFallbackWindow()
+    move()
+    fireEvent.click(screen.getByRole('button', { name }))
+    expect(await screen.findByRole('alert')).toHaveTextContent('This page has changed. Open CRRT from it again.')
+    expect(Object.keys(state.stored)).toEqual(['crrt:disclosure-version'])
+    expect(browser.tabs.update).not.toHaveBeenCalled()
+    expect(browser.windows.update).not.toHaveBeenCalled()
+    expect(browser.windows.create).not.toHaveBeenCalled()
+    expect(window.close).not.toHaveBeenCalled()
+  })
+})
+
+it('opens the standalone recorder when the original page was closed meanwhile', async () => {
   const record = await acceptInFallbackWindow()
-  change()
+  state.tabs = state.tabs.filter((tab) => tab.id !== 7)
   fireEvent.click(record)
   await waitFor(() => expect(browser.windows.create).toHaveBeenCalledWith(expect.objectContaining({ url: 'chrome-extension://extension-id/record.html' })))
   expect(state.stored).not.toHaveProperty('crrt:recording-session')
