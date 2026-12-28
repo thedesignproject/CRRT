@@ -1,3 +1,4 @@
+import { requireStripeBillingUrl } from '../../../src/lib/stripeBillingUrl'
 import posthog from '../../posthog'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { ArrowUpRight, Check, CreditCard, Gift, RefreshCw } from 'lucide-react'
@@ -178,13 +179,6 @@ function AppsumoRedeemCard({ apiBase, accessToken, summary, focusOnLoad, justRed
   )
 }
 
-function safeStripeUrl(value: unknown) {
-  if (typeof value !== 'string') throw new Error('Billing did not return a destination')
-  const destination = new URL(value)
-  if (destination.protocol !== 'https:' || !['checkout.stripe.com', 'billing.stripe.com'].includes(destination.hostname)) throw new Error('Billing returned an invalid destination')
-  return destination.href
-}
-
 export function BillingSettings({ apiBase, accessToken, checkoutState, initialPlan }: { apiBase: string; accessToken: string; checkoutState?: string; initialPlan?: BillingPlanKey }) {
   const [summary, setSummary] = useState<BillingSummary | null>(null)
   const [selectedPlan, setSelectedPlan] = useState<BillingPlanKey>(initialPlan ?? 'pro')
@@ -229,10 +223,11 @@ export function BillingSettings({ apiBase, accessToken, checkoutState, initialPl
       const result = await runBillingAction(apiBase, accessToken, action, plan, state, cycle)
       if (request !== lifetime.current) return
       if ('url' in result) {
+        const destination = requireStripeBillingUrl(result.url)
         if (action === 'checkout' || action === 'change_plan') {
           posthog.capture('billing_checkout_started', { action, plan, billing_cycle: cycle })
         }
-        window.location.assign(safeStripeUrl(result.url))
+        window.location.assign(destination)
       }
       else setRefresh((value) => value + 1)
     } catch (reason) {

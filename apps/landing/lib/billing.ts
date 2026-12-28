@@ -1,3 +1,5 @@
+import { requireStripeBillingUrl } from '../../../src/lib/stripeBillingUrl'
+
 export type CloudPlanKey = 'pro' | 'studio'
 export type BillingCycle = 'monthly' | 'yearly'
 
@@ -13,8 +15,5 @@ export async function startCloudCheckout(apiBase: string, accessToken: string, p
   })
   const body = await response.json().catch(() => null) as { url?: unknown; error?: unknown } | null
   if (!response.ok) throw new Error(typeof body?.error === 'string' ? body.error : 'Cloud checkout is temporarily unavailable')
-  if (typeof body?.url !== 'string') throw new Error('Cloud checkout did not return a destination')
-  const destination = new URL(body.url)
-  if (destination.protocol !== 'https:' || !['checkout.stripe.com', 'billing.stripe.com'].includes(destination.hostname)) throw new Error('Cloud checkout returned an invalid destination')
-  return destination.href
+  return requireStripeBillingUrl(body?.url)
 }
