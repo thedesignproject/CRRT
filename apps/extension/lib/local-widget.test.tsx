@@ -1,9 +1,10 @@
-import {cleanup,render,screen,waitFor}from'@testing-library/react'
+import {act,cleanup,render,screen,waitFor}from'@testing-library/react'
 import {afterEach,expect,it,vi}from'vitest'
 const rendered=vi.hoisted(()=>vi.fn())
 const sendMessage=vi.hoisted(()=>vi.fn())
+const changed=vi.hoisted(()=>vi.fn())
 vi.mock('../../../src/components/FeedbackWidget',()=>({FeedbackWidget:(props:unknown)=>{rendered(props);return <div>Widget</div>}}))
-vi.mock('wxt/browser',()=>({browser:{storage:{onChanged:{addListener:vi.fn(),removeListener:vi.fn()}},runtime:{sendMessage}}}))
+vi.mock('wxt/browser',()=>({browser:{storage:{local:{get:async()=>({}),set:async()=>{}},onChanged:{addListener:changed,removeListener:vi.fn()}},runtime:{sendMessage}}}))
 vi.mock('./comments-api',()=>({extensionSession:vi.fn(),listExtensionProjects:vi.fn(),createPageComment:vi.fn(),deletePageComment:vi.fn(),getExternalWorkDraft:vi.fn(),listPageComments:vi.fn(),listProjectComments:vi.fn(),sendExternalWork:vi.fn(),updatePageComment:vi.fn()}))
 import {extensionSession,listExtensionProjects}from'./comments-api'
 import {localComments}from'./local-feedback'
@@ -35,4 +36,19 @@ it('hands Record launch to the extension background and reports failures',async(
  await expect(onRecord()).rejects.toThrow('blocked')
  sendMessage.mockResolvedValueOnce(undefined)
  await expect(onRecord()).rejects.toThrow('Could not open CRRT Record')
+})
+it.each(['slow','failed'])('removes the previous account’s widget during a %s project lookup',async kind=>{
+ const account=(email:string)=>({email,accessToken:email,userId:email})
+ const page={url:'https://shop.test/'}as never
+ vi.mocked(extensionSession).mockResolvedValue(account('ada@example.test'))
+ vi.mocked(listExtensionProjects).mockResolvedValue([{publicKey:'p',name:'Shared project',allowedOrigins:['shop.test']}]as never)
+ render(<ExtensionWidget activate={false} page={page} />)
+ await waitFor(()=>expect(rendered).toHaveBeenLastCalledWith(expect.objectContaining({projectId:'p',viewerEmail:'ada@example.test'})))
+ const refresh=()=>act(async()=>{changed.mock.lastCall![0]()})
+ vi.mocked(listExtensionProjects).mockImplementation(()=>kind==='slow'?new Promise(()=>{}):Promise.reject(new Error('offline')))
+ await refresh();expect(screen.getByText('Widget')).toBeInTheDocument()
+ rendered.mockClear();vi.mocked(extensionSession).mockResolvedValue(account('bea@example.test'))
+ await refresh()
+ if(kind==='slow'){expect(screen.queryByText('Widget')).toBeNull();expect(rendered).not.toHaveBeenCalled()}
+ else expect(rendered).toHaveBeenLastCalledWith(expect.objectContaining({projectId:'',personalComments:localComments}))
 })

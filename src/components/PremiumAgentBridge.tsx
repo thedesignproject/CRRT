@@ -94,13 +94,13 @@ export function PremiumAgentBridge({
 
   const refreshAccess = useCallback(async (preserveSelection = true, silent = false) => {
     const current = ++generation.current
+    setMessage('')
     if (!widgetSession) {
       setView('authentication_required')
       return
     }
     if (!preserveSelection) selectionInitialized.current = false
     if (!silent) setView('checking')
-    setMessage('')
     try {
       const result = await fetchWidgetAgentEligibility(apiBase, projectId, pageUrl, widgetSession)
       /* v8 ignore next -- stale async responses are intentionally discarded */

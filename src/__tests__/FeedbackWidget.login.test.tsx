@@ -199,12 +199,10 @@ it('clears private feedback on sign-out even while the guest feed is unavailable
   const latePrivate = deferred<Response>()
   const guest = deferred<Response>()
   let privateRead = 0
-  let pendingSignal: AbortSignal | undefined
   vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
     if (init?.method === 'DELETE') return new Response(null, { status: 204 })
     if (url.includes('/widget/comments?')) {
       if (++privateRead === 1) return Response.json([savedFeedback('Private feedback')])
-      pendingSignal = init?.signal ?? undefined
       return latePrivate.promise
     }
     return privateRead === 0 ? new Response('[]', { status: 401 }) : guest.promise
@@ -215,14 +213,12 @@ it('clears private feedback on sign-out even while the guest feed is unavailable
   expect(await screen.findByText('Private feedback')).toBeInTheDocument()
   expect(screen.getByText('Private author')).toBeInTheDocument()
   await act(async () => { fireEvent.focus(window) })
-  expect(pendingSignal?.aborted).toBe(false)
 
   await selectTarget()
   await act(async () => { fireEvent.click(screen.getByTitle('Signed in as Ada')) })
   await act(async () => { fireEvent.click(screen.getByText('Sign out of this widget')) })
   expect(screen.queryByText('Private feedback')).toBeNull()
   expect(screen.queryByText('Private author')).toBeNull()
-  expect(pendingSignal?.aborted).toBe(true)
 
   await act(async () => {
     latePrivate.resolve(Response.json([savedFeedback('Late private feedback')]))
@@ -253,7 +249,6 @@ it('ignores a previous viewer’s pending list and create after the supplied ide
   expect(adapter.create).toHaveBeenCalledTimes(1)
 
   rerender(<FeedbackWidget projectId="p" personalComments={adapter} viewerEmail="bea@example.test" />)
-  expect(adapter.list.mock.calls[1][1].aborted).toBe(true)
   await act(async () => {
     newFeed.resolve([savedFeedback('New account')])
     lateList.resolve([savedFeedback('Outdated list')])
@@ -473,4 +468,181 @@ it('ignores a local login continuation after the composer owner changes', async 
   await act(async () => { localLogin.resolve(session) })
   expect(screen.queryByDisplayValue('Prior owner draft')).toBeNull()
   expect(fetcher.mock.calls.filter(([, init]) => init?.method === 'POST')).toHaveLength(0)
+})
+
+const viewer = 'ada@example.test'
+const widgetKey = widgetSessionKey('https://crrt.ai/api', 'p')
+const suppliedAdapter = (overrides = {}) => ({
+  list: vi.fn().mockResolvedValue([savedFeedback('Loaded feedback')]), create: vi.fn(), update: vi.fn(), remove: vi.fn(), ...overrides,
+})
+const press = (label: string) => act(async () => { fireEvent.click(screen.getByLabelText(label)) })
+const openSidebar = () => act(async () => { fireEvent.keyDown(window, { key: 'f' }) })
+const draftText = () => document.querySelector('textarea')?.value ?? null
+async function composeDraft(text: string) {
+  await selectTarget()
+  fireEvent.change(document.querySelector('textarea')!, { target: { value: text } })
+}
+/** The embedded widget polls the address every 300 ms. */
+async function changePageAddress() {
+  await act(async () => { window.history.pushState(null, '', '?tab=2'); await new Promise((resolve) => setTimeout(resolve, 350)) })
+}
+const otherTab = (init: StorageEventInit = {}) => act(async () => { window.dispatchEvent(new StorageEvent('storage', { key: widgetKey, ...init })) })
+afterEach(() => { window.history.replaceState(null, '', window.location.pathname) })
+
+it('keeps the list and an open edit when the same viewer’s adapter is rebuilt offline', async () => {
+  const adapter = suppliedAdapter()
+  const { rerender } = render(<FeedbackWidget projectId="p" personalComments={adapter} viewerEmail={viewer} />)
+  await openSidebar()
+  fireEvent.click(screen.getByRole('button', { name: 'More' }))
+  fireEvent.click(screen.getByRole('button', { name: 'Edit' }))
+  fireEvent.change(screen.getByRole('textbox'), { target: { value: 'Half-typed edit' } })
+  const offline = suppliedAdapter({ list: vi.fn().mockRejectedValue(new Error('offline')) })
+  await act(async () => { rerender(<FeedbackWidget projectId="p" personalComments={offline} viewerEmail={viewer} />) })
+  expect(draftText()).toBe('Half-typed edit')
+  fireEvent.keyDown(screen.getByRole('textbox'), { key: 'Escape' })
+  expect(screen.getByText('Loaded feedback')).toBeInTheDocument()
+})
+
+it('keeps an external issue draft when the same viewer’s adapter is rebuilt', async () => {
+  const externalWork = { providers: ['github' as const], prepare: async () => ({ destination: 'repo', title: 'Title', body: 'Body' }), send: vi.fn() }
+  const adapter = suppliedAdapter({ externalWork })
+  const { rerender } = render(<FeedbackWidget projectId="p" personalComments={adapter} viewerEmail={viewer} />)
+  await openSidebar()
+  fireEvent.click(screen.getByRole('button', { name: 'More' }))
+  fireEvent.click(screen.getByRole('button', { name: 'Send to…' }))
+  await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'GitHub' })) })
+  fireEvent.change(screen.getByLabelText('External work description'), { target: { value: 'My issue' } })
+  await act(async () => { rerender(<FeedbackWidget projectId="p" personalComments={{ ...adapter }} viewerEmail={viewer} />) })
+  expect(screen.getByLabelText('External work description')).toHaveValue('My issue')
+})
+
+it.each(['adapter', 'page address'])('finishes a send once when the %s changes meanwhile', async (change) => {
+  const saved = deferred<WireComment>()
+  const adapter = suppliedAdapter({ create: vi.fn(() => saved.promise) })
+  const { rerender } = render(<FeedbackWidget projectId="p" personalComments={adapter} viewerEmail={viewer} />)
+  await composeDraft('Send me once')
+  await press('Send')
+  if (change === 'adapter') rerender(<FeedbackWidget projectId="p" personalComments={{ ...adapter }} viewerEmail={viewer} />)
+  else await changePageAddress()
+  expect(screen.getByLabelText('Send')).toBeDisabled()
+  await act(async () => { saved.resolve({ ...savedFeedback('Send me once'), id: 'sent' }) })
+  expect(draftText()).toBeNull()
+  expect(adapter.create).toHaveBeenCalledTimes(1)
+})
+
+it('rolls back a refused approval after the page address changes', async () => {
+  const patch = deferred<Response>()
+  let reads = 0
+  vi.stubGlobal('fetch', vi.fn(async (_url: string, init?: RequestInit) => init?.method === 'PATCH' ? patch.promise
+    : ++reads === 1 ? Response.json([savedFeedback('Item')]) : new Response('', { status: 503 })))
+  render(<FeedbackWidget projectId="p" />)
+  await openSidebar()
+  fireEvent.click(await screen.findByRole('button', { name: 'Approve' }))
+  await changePageAddress()
+  await act(async () => { patch.resolve(new Response('', { status: 503 })) })
+  await act(async () => { window.history.replaceState(null, '', window.location.pathname); await new Promise((resolve) => setTimeout(resolve, 350)) })
+  expect(screen.getByText(/^1 comment · /)).not.toHaveTextContent('1 ready')
+})
+
+it('shows a slow first load after a later refresh failed, but not after one succeeded', async () => {
+  const first = deferred<WireComment[]>()
+  const adapter = suppliedAdapter({ list: vi.fn().mockReturnValueOnce(first.promise).mockRejectedValueOnce(new Error('offline')).mockResolvedValue([savedFeedback('Newest')]) })
+  render(<FeedbackWidget projectId="p" personalComments={adapter} viewerEmail={viewer} />)
+  await openSidebar()
+  await act(async () => { fireEvent.focus(window) })
+  await act(async () => { first.resolve([savedFeedback('Slow first load')]) })
+  expect(screen.getByText('Slow first load')).toBeInTheDocument()
+  expect(screen.queryByRole('alert')).toBeNull()
+  const slow = deferred<WireComment[]>()
+  adapter.list.mockReturnValueOnce(slow.promise)
+  await act(async () => { fireEvent.focus(window) })
+  await act(async () => { fireEvent.focus(window) })
+  await act(async () => { slow.resolve([savedFeedback('Outdated')]) })
+  expect(screen.getByText('Newest')).toBeInTheDocument()
+})
+
+it('sends in browsers without AbortSignal.throwIfAborted', async () => {
+  const native = AbortSignal.prototype.throwIfAborted
+  AbortSignal.prototype.throwIfAborted = undefined as never
+  try {
+    const adapter = suppliedAdapter({ create: vi.fn().mockResolvedValue(savedFeedback('Sent')) })
+    render(<FeedbackWidget projectId="p" personalComments={adapter} viewerEmail={viewer} />)
+    await composeDraft('Sent')
+    await press('Send')
+    expect(adapter.create).toHaveBeenCalledTimes(1)
+  } finally { AbortSignal.prototype.throwIfAborted = native }
+})
+
+it('sends a guest draft once when the page address changes during sign-in', async () => {
+  window.localStorage.setItem('fw-crrt-author-name', 'Guest')
+  const popup = deferred<typeof session>()
+  vi.mocked(startWidgetLogin).mockReturnValueOnce(popup.promise)
+  const sent: string[] = []
+  vi.stubGlobal('fetch', vi.fn(async (_url: string, init?: RequestInit) => {
+    if (init?.method !== 'POST') return Response.json([])
+    if (!('Authorization' in init.headers!)) return new Response('{}', { status: 401 })
+    sent.push(JSON.parse(init.body as string).body)
+    return Response.json({ id: 'sent' })
+  }))
+  render(<FeedbackWidget projectId="p" />)
+  await composeDraft('Guest draft')
+  await press('Send')
+  fireEvent.click(screen.getByText('Log in to CRRT'))
+  await changePageAddress()
+  await act(async () => { popup.resolve(session) })
+  expect(sent).toEqual(['Guest draft'])
+  expect(draftText()).toBeNull()
+})
+
+it('keeps a guest draft unsent after signing in from the Agent panel', async () => {
+  window.localStorage.setItem('fw-crrt-author-name', 'Guest')
+  vi.stubGlobal('fetch', vi.fn(async (url: string) => Response.json(url.includes('/agent/eligibility') ? { state: 'ready', comments: [] } : [])))
+  render(<FeedbackWidget projectId="p" />)
+  await composeDraft('Guest draft')
+  await act(async () => { fireEvent.keyDown(window, { key: 'A', shiftKey: true }) })
+  await act(async () => { fireEvent.click(screen.getByText('Log in to CRRT')) })
+  expect(draftText()).toBe('Guest draft')
+  expect(vi.mocked(fetch).mock.calls.filter(([url, init]) => init?.method === 'POST' && String(url).endsWith('/public/comments'))).toHaveLength(0)
+})
+
+it.each([200, 401])('settles a guest send answered %s after they sign in', async (status) => {
+  window.localStorage.setItem('fw-crrt-author-name', 'Guest')
+  const reply = deferred<Response>()
+  vi.stubGlobal('fetch', vi.fn(async (_url: string, init?: RequestInit) => init?.method === 'POST' ? reply.promise : Response.json([])))
+  render(<FeedbackWidget projectId="p" />)
+  await composeDraft('Guest draft')
+  await press('Send')
+  fireEvent.click(screen.getByTitle('Signed in as Guest'))
+  await act(async () => { fireEvent.click(screen.getByText('Log in to CRRT')) })
+  await act(async () => { reply.resolve(new Response('{}', { status })) })
+  expect(screen.queryByRole('dialog')).toBeNull()
+  if (status === 200) expect(draftText()).toBeNull()
+  else { expect(draftText()).toBe('Guest draft'); expect(screen.getByLabelText('Send')).toBeEnabled() }
+})
+
+it.each(['a send', 'a refresh', 'another tab'])('keeps the draft and asks to sign in again when %s finds the session refused', async (source) => {
+  writeWidgetSession(widgetKey, session)
+  let refused = false
+  vi.stubGlobal('fetch', vi.fn(async (_url: string, init?: RequestInit) => {
+    if (init?.headers && 'Authorization' in init.headers) return refused ? new Response('{}', { status: 401 }) : Response.json([savedFeedback('Private feedback')])
+    return new Response('[]', { status: 401 })
+  }))
+  render(<FeedbackWidget projectId="p" />)
+  await openSidebar()
+  expect(screen.getByText('Private feedback')).toBeInTheDocument()
+  await composeDraft('Typed for minutes')
+  refused = true
+  if (source === 'a send') await press('Send')
+  else if (source === 'a refresh') await act(async () => { fireEvent.focus(window) })
+  else { writeWidgetSession(widgetKey, null); await otherTab({ newValue: '"expired"' }); await otherTab({ oldValue: '"expired"' }) }
+  expect(draftText()).toBe('Typed for minutes')
+  expect(screen.getByLabelText('Send')).toBeEnabled()
+  expect(screen.getByRole('alert')).toHaveTextContent('Session expired. Log in to CRRT again.')
+  const posts = () => vi.mocked(fetch).mock.calls.filter(([, init]) => init?.method === 'POST')
+  expect(posts()).toHaveLength(source === 'a send' ? 1 : 0)
+  await openSidebar()
+  expect(screen.queryByText('Private feedback')).toBeNull()
+
+  await otherTab()
+  expect(draftText()).toBeNull()
 })

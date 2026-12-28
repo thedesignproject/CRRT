@@ -8,7 +8,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Security
-- Clear private feedback when the widget account changes or signs out, and discard responses from the previous account.
+- Clear private feedback and unsent drafts when the widget account, project or API changes or the person signs out, and discard responses from the previous account.
+- Keep the list, drafts, open edits and pending sends through adapter and session refreshes, page address changes and guest sign-in. An expired session hides private feedback but keeps the draft.
 
 ## [0.3.30] - 2026-12-20
 

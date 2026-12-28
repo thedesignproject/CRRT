@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { browser } from 'wxt/browser'
 import { localComments } from './local-feedback'
 import { FeedbackWidget } from '../../../src/components/FeedbackWidget'
@@ -93,6 +93,7 @@ export const personalComments = extensionComments()
 export function ExtensionWidget({ activate, page }: { activate: boolean; page?: WidgetPage }) {
   const [identity, setIdentity] = useState<string | null | undefined>(undefined)
   const [project, setProject] = useState<ExtensionProjectSelection | null>(null)
+  const account = useRef<string | null | undefined>(undefined)
   const [visibility, setVisibility] = useState<'shared' | 'internal'>('shared')
   const [scope, setScope] = useState<'page' | 'project'>('page')
   useEffect(() => {
@@ -101,11 +102,18 @@ export function ExtensionWidget({ activate, page }: { activate: boolean; page?: 
       const current = ++version
       try {
         const session = await extensionSession()
+        const email = session?.email ?? null
+        if (alive && current === version && account.current !== email) {
+          // Remove the previous account's widget now; the project lookup below can be slow or fail.
+          account.current = email
+          setIdentity(undefined)
+          setProject(null)
+        }
         const activeProject = session && page?.url
           ? await resolveProjectForPage(page.url, await listExtensionProjects())
           : null
         if (alive && current === version) {
-          setIdentity(session?.email ?? null)
+          setIdentity(email)
           setProject(activeProject)
           setVisibility('shared')
           setScope('page')

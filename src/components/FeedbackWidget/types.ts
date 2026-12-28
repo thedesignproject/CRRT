@@ -11,7 +11,7 @@ export interface FeedbackWidgetProps {
   disabled?: boolean
   /** Private, account-owned comments supplied by the browser extension. */
   personalComments?: PersonalComments
-  /** Signed-in extension identity; never taken from the visited website. */
+  /** Signed-in extension identity; never taken from the visited website. Changing it clears the previous viewer's feedback and draft. */
   viewerEmail?: string
   /** Page interaction supplied by an isolated browser-extension frame. */
   page?: WidgetPage
@@ -119,7 +119,7 @@ export interface PersonalComments {
   }
   /** Return false when the extension opens sign-in instead of the launcher. */
   beforeOpen?(): Promise<boolean>
-  list(pageUrl: string, signal?: AbortSignal): Promise<WireComment[]>
+  list(pageUrl: string): Promise<WireComment[]>
   create(payload: Record<string, unknown>): Promise<WireComment>
   update(id: string, body: string): Promise<unknown>
   remove(id: string): Promise<void>

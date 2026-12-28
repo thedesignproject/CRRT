@@ -1,47 +1,52 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { WidgetRequestError, startWidgetLogin, widgetComments, widgetRequest, type WidgetLoginSession } from '../../lib/widgetLogin'
 
-import { readWidgetSession, writeWidgetSession, widgetSessionKey, WIDGET_SESSION_REJECTED } from '../../lib/widgetSessionStorage'
+import { EXPIRED_SESSION, expireWidgetSession, readWidgetSession, writeWidgetSession, widgetSessionKey, WIDGET_SESSION_REJECTED } from '../../lib/widgetSessionStorage'
 
 export function useWidgetLogin(apiBase: string, projectKey: string) {
   const key = widgetSessionKey(apiBase, projectKey)
-  const [stored, setSession] = useState<{ apiBase: string; projectKey: string; value: WidgetLoginSession | null } | null>(null)
-  const session = stored?.apiBase === apiBase && stored.projectKey === projectKey ? stored.value : null
+  const [stored, setStored] = useState<{ key: string; value: WidgetLoginSession | null; person: number }>({ key, value: null, person: 0 })
+  const latest = useRef(stored)
+  const session = stored.key === key ? stored.value : null
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const attempt = useRef<AbortController | null>(null)
-  const generation = useRef(0)
+  /** `person` moves on a sign-out or another account, not when a guest signs in here or a session is refused. */
+  function change(value: WidgetLoginSession | null, person = latest.current.person) {
+    latest.current = { key, value, person }
+    setStored(latest.current)
+  }
   useEffect(() => {
-    setSession({ apiBase, projectKey, value: readWidgetSession(key) })
+    change(readWidgetSession(key))
     setBusy(false)
     setError('')
     function restore(event: StorageEvent) {
       if (event.key !== key && event.key !== null) return
-      generation.current++
+      const { value: previous, person } = latest.current
+      const value = readWidgetSession(key)
+      const expired = event.newValue === EXPIRED_SESSION || event.oldValue === EXPIRED_SESSION
+      const samePerson = value ? value.accessToken === previous?.accessToken : expired || (!previous && event.key === null)
+      if (samePerson) { change(value); return }
       cancel()
       setError('')
-      setSession({ apiBase, projectKey, value: readWidgetSession(key) })
+      change(value, person + 1)
     }
     function rejected(event: Event) {
       const detail = (event as CustomEvent<{ apiBase: string; token: string }>).detail
-      if (detail.apiBase !== apiBase) return
-      setSession(current => {
-        if (current?.value?.accessToken !== detail.token) return current
-        writeWidgetSession(key, null)
-        return null
-      })
+      if (detail.apiBase !== apiBase || latest.current.value?.accessToken !== detail.token) return
+      if (readWidgetSession(key)?.accessToken === detail.token) expireWidgetSession(key)
+      change(null)
     }
     window.addEventListener('storage', restore)
     window.addEventListener(WIDGET_SESSION_REJECTED, rejected)
     return () => {
-      generation.current++; attempt.current?.abort(); attempt.current = null
+      attempt.current?.abort(); attempt.current = null
       window.removeEventListener('storage', restore)
       window.removeEventListener(WIDGET_SESSION_REJECTED, rejected)
     }
   }, [apiBase, projectKey])
   async function login(onSuccess?: (session: WidgetLoginSession) => void) {
     if (attempt.current) return
-    generation.current++
     const controller = new AbortController()
     attempt.current = controller
     setBusy(true); setError('')
@@ -50,7 +55,7 @@ export function useWidgetLogin(apiBase: string, projectKey: string) {
       if (!controller.signal.aborted) {
         onSuccess?.(next)
         writeWidgetSession(key, next)
-        setSession({ apiBase, projectKey, value: next })
+        change(next)
       }
     } catch (cause) {
       if (!controller.signal.aborted) setError((cause as Error).message)
@@ -61,20 +66,26 @@ export function useWidgetLogin(apiBase: string, projectKey: string) {
   function cancel() { attempt.current?.abort(); attempt.current = null; setBusy(false) }
   async function logout() {
     if (!session) return
-    const started = generation.current
+    const { person } = latest.current
+    const replaced = () => latest.current.key !== key || latest.current.person !== person
+      || (latest.current.value ?? session).accessToken !== session.accessToken
     try {
       // An expired credential is already unusable and needs no revocation.
       if (Date.parse(session.expiresAt) > Date.now()) await widgetRequest(apiBase, '/v1/widget/auth/exchange', session, { method: 'DELETE' })
     } catch (cause) {
-      if (generation.current !== started) return
       // A revoked or expired token is already signed out, including a retry after a lost response.
       if (!(cause instanceof WidgetRequestError && cause.status === 401)) {
-        setError((cause as Error).message)
+        if (!replaced()) setError((cause as Error).message)
         return
       }
     }
-    if (generation.current === started) { writeWidgetSession(key, null); setSession(null); setError('') }
+    if ((readWidgetSession(key) ?? session).accessToken === session.accessToken) {
+      // Write before removing: a tab that already dropped this session as refused still has to hear the sign-out.
+      writeWidgetSession(key, session)
+      writeWidgetSession(key, null)
+    }
+    if (!replaced()) { change(null, person + 1); setError('') }
   }
   const comments = useMemo(() => session ? widgetComments(apiBase, projectKey, session) : undefined, [apiBase, projectKey, session])
-  return { session, comments, busy, error, login, logout, cancel }
+  return { session, person: stored.person, comments, busy, error, login, logout, cancel }
 }
