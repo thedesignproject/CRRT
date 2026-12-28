@@ -5310,7 +5310,19 @@ GRANT EXECUTE ON FUNCTION public.exchange_widget_handoff(text, text, text, text,
   public.read_widget_session(text, text, uuid) TO service_role;
 `
 
-// Limit backend-only functions to the service role, whatever default grants the environment has.
+const backendFunctionSignatures = `    'public.write_github_repo_connection_if_admin(text, uuid, integer, text, text, text, text)',
+    'public.update_comment_review_status(uuid, text, text)',
+    'public.claim_comment_github_issue(uuid, text, uuid, integer, boolean)',
+    'public.finalize_comment_github_issue(uuid, text, uuid, integer, text, timestamptz)',
+    'public.release_comment_github_issue(uuid, text, uuid)',
+    'public.mark_comment_github_issue_uncertain(uuid, text, uuid)',
+    'public.reset_comment_github_issue_attempt(uuid, text, uuid)',
+    'public.reserve_comment_activity_email(text, integer)',
+    'public.release_comment_activity_email_reservation(text, integer)',
+    'public.admin_projects_with_comments(integer)',
+    'public.admin_user_project_counts()'`
+
+// Limit these functions to the service role instead of PUBLIC, anon and authenticated.
 export const backendFunctionGrantsSql = `
 DO $$
 DECLARE
@@ -5322,17 +5334,7 @@ BEGIN
     FROM pg_catalog.pg_roles WHERE rolname IN ('anon', 'authenticated');
 
   FOREACH v_name IN ARRAY ARRAY[
-    'public.write_github_repo_connection_if_admin(text, uuid, integer, text, text, text, text)',
-    'public.update_comment_review_status(uuid, text, text)',
-    'public.claim_comment_github_issue(uuid, text, uuid, integer, boolean)',
-    'public.finalize_comment_github_issue(uuid, text, uuid, integer, text, timestamptz)',
-    'public.release_comment_github_issue(uuid, text, uuid)',
-    'public.mark_comment_github_issue_uncertain(uuid, text, uuid)',
-    'public.reset_comment_github_issue_attempt(uuid, text, uuid)',
-    'public.reserve_comment_activity_email(text, integer)',
-    'public.release_comment_activity_email_reservation(text, integer)',
-    'public.admin_projects_with_comments(integer)',
-    'public.admin_user_project_counts()'
+${backendFunctionSignatures}
   ] LOOP
     v_function := to_regprocedure(v_name);
     CONTINUE WHEN v_function IS NULL;
@@ -5341,6 +5343,31 @@ BEGIN
       EXECUTE format('GRANT EXECUTE ON FUNCTION %s TO service_role', v_function);
     END IF;
   END LOOP;
+END;
+$$;
+`
+
+// PostgreSQL only warns when a role cannot change a grant, so confirm the result and stop the deploy if it differs.
+export const backendFunctionGrantsCheckSql = `
+DO $$
+DECLARE
+  v_problems text;
+BEGIN
+  SELECT string_agg(format('%s owned by %I: %s %s execute', p.oid::regprocedure, pg_get_userbyid(p.proowner),
+      r.name, CASE WHEN r.allowed THEN 'cannot' ELSE 'can' END), '; ' ORDER BY f.position, r.name)
+    INTO v_problems
+  FROM unnest(ARRAY[
+${backendFunctionSignatures}
+  ]) WITH ORDINALITY AS f(signature, position)
+  JOIN pg_catalog.pg_proc p ON p.oid = to_regprocedure(f.signature)
+  CROSS JOIN (VALUES ('public', false), ('anon', false), ('authenticated', false), ('service_role', true)) AS r(name, allowed)
+  -- CASE keeps the privilege check from running for a role that does not exist.
+  WHERE CASE WHEN r.name = 'public' OR to_regrole(r.name) IS NOT NULL
+    THEN has_function_privilege(r.name, p.oid, 'EXECUTE') <> r.allowed END;
+
+  IF v_problems IS NOT NULL THEN
+    RAISE EXCEPTION 'Backend function grants are not as expected. %. As the owner of each function, run REVOKE ALL ON FUNCTION <function> FROM PUBLIC, anon, authenticated and GRANT EXECUTE ON FUNCTION <function> TO service_role, then migrate again.', v_problems;
+  END IF;
 END;
 $$;
 `
