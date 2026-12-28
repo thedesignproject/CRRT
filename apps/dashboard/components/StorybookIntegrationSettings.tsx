@@ -7,6 +7,7 @@ import {
   type StorybookIntegration,
 } from '../api'
 import { mocksEnabled } from '../lib/mocks'
+import { formatStorybookPairingCommand } from '../lib/storybook-command'
 import { cn } from '../lib/utils'
 import { ExternalLinkIcon } from './icons'
 import { Spinner } from './primitives'
@@ -63,10 +64,10 @@ function safeStorybookUrl(value?: string) {
   }
 }
 
-function mockPairing(projectKey: string): StorybookIntegration {
+function mockPairing(): StorybookIntegration {
   return {
     state: 'waiting',
-    command: `npx @thedesignproject/crrt-storybook connect --code demo-${projectKey}`,
+    command: formatStorybookPairingCommand('demo'.padEnd(43, 'A')),
     expiresAt: new Date(Date.now() + 10 * 60_000).toISOString(),
   }
 }
@@ -156,7 +157,7 @@ export function StorybookIntegrationSettings({
     setCopyState('idle')
     try {
       const next = mocksEnabled
-        ? mockPairing(projectKey)
+        ? mockPairing()
         : await createStorybookPairing(apiBase, accessToken, projectKey)
       if (request !== sequence.current) return
       currentIntegration.current = next
