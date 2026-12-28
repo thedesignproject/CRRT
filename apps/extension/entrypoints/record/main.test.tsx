@@ -571,7 +571,15 @@ it('removes loaded media and revokes its blob URL on sign-out', async () => {
   expect(screen.getByRole('button', { name: 'Sign in to CRRT' })).toBeInTheDocument()
 })
 
-it('empties the player and its camera only when the account changes', async () => {
+it.each(['normal', 'strict'])('empties the player and its camera only when the account changes, in %s mode', async (mode) => {
+  if (mode === 'strict') vi.doMock('react-dom/client', async (original) => {
+    const client = await original<typeof import('react-dom/client')>()
+    const { createElement, StrictMode } = await import('react')
+    return { ...client, createRoot: (element: Element) => {
+      const root = client.createRoot(element)
+      return { ...root, render: (node: React.ReactNode) => root.render(createElement(StrictMode, null, node)) }
+    } }
+  })
   mocks.getRecording.mockResolvedValue({ ownerId: 'owner', id: 'local', title: 'Private recording', source: 'window', status: 'ready',
     createdAt: '2026-12-27', durationMs: 1000, authorName: 'Owner', marks: [], transcript: [], transcriptionStatus: 'ready',
     screenBlob: new Blob(['screen']), cameraBlob: new Blob(['camera']) })
@@ -592,6 +600,7 @@ it('empties the player and its camera only when the account changes', async () =
   await act(async () => signOutRecorder())
   expect(videos.map(video => video.hasAttribute('src'))).toEqual([false, false])
   expect(mocks.load.mock.contexts).toEqual(videos)
+  vi.doUnmock('react-dom/client')
 })
 
 it('drops a delayed recording read when the account changes', async () => {

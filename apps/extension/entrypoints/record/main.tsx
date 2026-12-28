@@ -510,7 +510,8 @@ function Review({ cloud, recording, screenUrl, cameraUrl, cameraSize, tab, setTa
     const shell = player.current!.parentElement!
     // A picture-in-picture request still in progress would otherwise open after the
     // player has gone and could play the recording again.
-    return () => shell.querySelectorAll('video').forEach((video) => { video.removeAttribute('src'); video.load() })
+    // Still connected means StrictMode is only replaying the effect.
+    return () => { if (!shell.isConnected) shell.querySelectorAll('video').forEach((video) => { video.removeAttribute('src'); video.load() }) }
   }, [])
   function syncCamera() {
     const screen = player.current, camera = cameraRef.current

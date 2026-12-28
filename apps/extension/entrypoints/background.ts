@@ -1,7 +1,7 @@
 import { browser } from 'wxt/browser'
 import { defineBackground } from 'wxt/utils/define-background'
 import { createExtensionSupabase, handleAuthMessage, isAuthMessage, signedInOwner } from '../lib/auth'
-import { extensionAuthStorageKey, watchExtensionAccount } from '../lib/auth-storage'
+import { extensionAuthStorageKey, storedUserId, watchExtensionAccount } from '../lib/auth-storage'
 import { relayFrameMessage } from '../lib/frame-channel'
 import { startHostedSignIn, type HostedAuthMessage } from '../lib/hosted-auth'
 import { hasAcceptedDisclosure } from '../lib/disclosure'
@@ -535,7 +535,15 @@ export default defineBackground(() => {
   const accountKey = extensionAuthStorageKey(import.meta.env.WXT_SUPABASE_URL)
   let firstSignIn = false
   browser.storage.onChanged.addListener((changes, area) => {
-    firstSignIn = area === 'local' && accountKey in changes && changes[accountKey]!.oldValue === undefined
+    const change = area === 'local' ? changes[accountKey] : undefined
+    firstSignIn = change !== undefined && change.oldValue === undefined
+    // The auth library removes a damaged session before it stores the next one. The watcher
+    // sees no account in either step, so clear an unused setup while the evidence is here.
+    if (!change || firstSignIn || change.newValue !== undefined || storedUserId(change.oldValue)) return
+    void withTabOperation(-1, async () => {
+      const current = await recordingSession()
+      if (current && !current.ownerId) await clearIntegratedRecording(current)
+    }).catch(() => undefined)
   })
   watchExtensionAccount(() => {
     const keepSetup = firstSignIn

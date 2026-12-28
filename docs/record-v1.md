@@ -37,8 +37,8 @@ stay available and capture continues. When nobody was signed in, signing in keep
 an open recorder and its source, camera and microphone choices.
 
 Closing the recorded tab ends the capture and saves it without opening the
-player. Restart checks the account before it discards the current take. If the
-new take cannot start, the controls show the error and Start recording again.
+player. In the recorder on the page, Restart checks the account before it discards
+the current take. If the new take cannot start, the controls show the error and Start recording again.
 
 The extension migrates older local recordings only when an existing cloud
 recording or upload checkpoint identifies their account. Captures with

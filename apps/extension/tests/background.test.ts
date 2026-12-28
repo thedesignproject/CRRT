@@ -780,12 +780,20 @@ it.each([
   ['one account replaces another', [[account('owner'), account('next')]]],
   ['the account changes right after a first sign-in', [[undefined, account('owner')], [account('owner'), account('next')]]],
   ['the stored session was damaged', [['{', account('next')]]],
+  ['a damaged session is removed before the next sign-in', [['{'], [undefined, account('next')]]],
   ['the stored session was empty', [[null, account('next')]]],
 ])('clears an open recorder when %s', async (_, changes) => {
   await chooseRecorderSetup()
   for (const [before, after] of changes) await changeAccount(before, after)
   expect(recordingDescriptor()).toBeUndefined()
   expect(browser.tabs.sendMessage).toHaveBeenCalledWith(7, expect.objectContaining({ type: 'record:overlay-remove' }), { frameId: 0 })
+})
+
+it('keeps a running recording when a damaged session is removed', async () => {
+  await chooseRecorderSetup()
+  Object.assign(recordingDescriptor()!, { ownerId: 'owner', snapshot: { ...chosen, status: 'recording' } })
+  await changeAccount('{')
+  expect(recordingDescriptor()).toMatchObject({ ownerId: 'owner', snapshot: { status: 'recording' } })
 })
 
 it.each([
