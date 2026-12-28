@@ -93,6 +93,12 @@ The first successful claim records its client metadata. Concurrent claims and in
 
 Do not put an account token, scoped token, verifier, or pairing code in `.storybook/crrt.json`, the Storybook build, or a URL. A login continuation can carry public connection metadata, state, and the PKCE challenge.
 
+## Sign-out
+
+`DELETE /v1/storybook/auth/exchange?connectionId=<uuid>` uses the Storybook bearer token and its exact browser origin. It returns `204` after deleting the matching session or when that session is already absent. The add-on discards the local token after `204` or `401` and offers a retry if revocation fails.
+
+Custom integrations can call `signOutStorybook({ connectionId, apiBase })` from `@thedesignproject/crrt-storybook` to end a session started with `connectStorybook` from the same import; it rejects and keeps the local token if revocation fails. The CRRT panel ships as a separate bundle, so this function cannot end the panel's own session: without a session of its own, it resolves without sending a request.
+
 ## Eligibility
 
 `GET /v1/storybook/connections/:connectionId/eligibility` requires the scoped browser token. A successful response is:
