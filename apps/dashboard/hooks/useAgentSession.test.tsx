@@ -235,3 +235,18 @@ it('opens the same selection again after a failed attempt', async () => {
   expect(createShare).toHaveBeenLastCalledWith('/api', 'token', { projectId: 'project', scopeType: 'selection', commentIds: ids })
   unmount()
 })
+
+it.each(['share', 'prompt'])('stops a copy waiting for its %s once the dashboard is gone', async (step) => {
+  const { result, rerender, unmount } = renderHook(({ ids }) => useAgentSession('/api', 'access-token', 'project', ids), { initialProps: { ids: ['c1'] } })
+  await waitFor(() => expect(result.current.session).not.toBeNull())
+  let answer!: (value: never) => void
+  const held = new Promise<never>((resolve) => { answer = resolve })
+  if (step === 'share') { rerender({ ids: ['c1', 'c2'] }); vi.mocked(createShare).mockReturnValueOnce(held) }
+  else vi.mocked(getPrompt).mockReturnValueOnce(held)
+  const copying = result.current.copyPrompt('codex')
+  unmount()
+  answer({ shareId: 'late', prompt: 'Late prompt' } as never)
+  await expect(copying).rejects.toThrow('Project changed')
+  expect(getPrompt).toHaveBeenCalledTimes(step === 'share' ? 0 : 1)
+  expect(navigator.clipboard.writeText).not.toHaveBeenCalled()
+})

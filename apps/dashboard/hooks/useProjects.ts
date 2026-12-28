@@ -8,6 +8,7 @@ import {
 } from '../api'
 import { getMockProjects, mocksEnabled } from '../lib/mocks'
 import { slugify } from '../lib/utils'
+import { useMounted } from './useMounted'
 
 export interface UseProjectsResult {
   projects: Project[]
@@ -22,8 +23,10 @@ export function useProjects(apiBase: string, accessToken: string): UseProjectsRe
   const [projects, setProjects] = useState<Project[]>([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
+  const mounted = useMounted()
 
   const refresh = useCallback(async () => {
+    if (!mounted.current) return
     setLoading(true)
     setError(null)
     if (mocksEnabled) {

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import {
   createShare,
   getPrompt,
@@ -45,6 +45,8 @@ export function useAgentSession(apiBase: string, accessToken: string, projectId:
   const previous = contextRef.current
   const contextChanged = previous.apiBase !== apiBase || previous.projectId !== projectId || previous.ownerId !== ownerId
   contextRef.current = { apiBase, projectId, ownerId, generation: previous.generation + (contextChanged ? 1 : 0) }
+  // Closing the dashboard also ends a copy that is still waiting.
+  useLayoutEffect(() => () => { contextRef.current.generation++ }, [])
   const [session, setSession] = useState<AgentSession | null>(null)
   const [projectName, setProjectName] = useState<string | null>(null)
   const [shareState, setShareState] = useState<ShareState | null>(null)

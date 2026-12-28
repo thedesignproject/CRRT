@@ -17,6 +17,7 @@ import {
   type RepoConfig,
 } from '../api'
 import { mocksEnabled } from '../lib/mocks'
+import { useMounted } from './useMounted'
 
 export interface UseProjectSettingsResult {
   members: ProjectMember[]
@@ -60,11 +61,12 @@ export function useProjectSettings(
   const currentProjectKey = useRef(projectKey)
   const refreshSequence = useRef(0)
   currentProjectKey.current = projectKey
+  const mounted = useMounted()
 
   const refresh = useCallback(async () => {
-    if (!projectKey || currentProjectKey.current !== projectKey) return
+    if (!projectKey || !mounted.current || currentProjectKey.current !== projectKey) return
     const sequence = ++refreshSequence.current
-    const isCurrent = () => currentProjectKey.current === projectKey && refreshSequence.current === sequence
+    const isCurrent = () => mounted.current && currentProjectKey.current === projectKey && refreshSequence.current === sequence
     setLoading(true)
     setError(null)
     setRepoConfigError(null)
