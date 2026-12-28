@@ -184,31 +184,74 @@ it('hands the result only to the dashboard that asks for this attempt, then asks
   expect(fetcher).not.toHaveBeenCalled()
 })
 
-it.each([[0, true], [1_400, true], [1_600, false]])('redeems the code once when the settings page answers after %i ms', async (delay, handedOver) => {
+/** A settings page and its popup sharing this window, so each message names the window it came from. */
+function openFromSettings({ delay = 0, resultDelay = delay }: { delay?: number; resultDelay?: number }) {
   vi.useFakeTimers()
   const state = `${btoa(JSON.stringify({ nonce: 'mine' }))}.signature`
-  // Both pages share this window, so each message names the window it came from.
-  const deliver = (source: unknown, after: number) => (data: unknown, origin: string) =>
+  const deliver = (source: unknown, data: unknown, origin: string, after: number) =>
     void setTimeout(() => window.dispatchEvent(new MessageEvent('message', { origin, source: source as Window, data })), after)
-  const settings = { postMessage: (_data: unknown, _origin: string) => {} }
-  const popup = { closed: false, close: vi.fn(), postMessage: deliver(settings, 0) }
-  settings.postMessage = deliver(popup, delay)
+  const settings = { postMessage: vi.fn((data: { type: string }, origin: string) => deliver(popup, data, origin, data.type === 'crrt:connect' ? resultDelay : delay)) }
+  const popup = { closed: false, close: vi.fn(), postMessage: vi.fn((data: unknown, origin: string) => deliver(settings, data, origin, 0)) }
   vi.spyOn(window, 'open').mockReturnValue(popup as unknown as Window)
   const received = vi.fn()
   function Settings() {
     const launch = useConnectionPopup('linear', received, () => {})
     return <button onClick={() => launch(`https://linear.app/oauth?state=${encodeURIComponent(state)}`, 'https://linear.app')}>Launch</button>
   }
-  render(<Settings />)
+  const settingsView = render(<Settings />)
   fireEvent.click(screen.getByText('Launch'))
   open(`?${new URLSearchParams({ provider: 'linear', connectCode: 'code', connectState: state })}`, settings)
   fetcher.mockResolvedValue(reply(review))
   const view = render(page())
   popup.close.mockImplementation(view.unmount)
-  // In small steps, so the page renders as time passes.
-  for (let passed = 0; passed < 4_000; passed += 100) await act(async () => { await vi.advanceTimersByTimeAsync(100) })
+  const messages = new Set<string>()
+  /** Moves in small steps, so the page renders as time passes, and notes every message it shows. */
+  const pass = async (ms: number) => {
+    for (let passed = 0; passed < ms; passed += 100) {
+      await act(async () => { await vi.advanceTimersByTimeAsync(100) })
+      for (const alert of screen.queryAllByRole('alert')) messages.add(alert.textContent!)
+    }
+    return [...messages]
+  }
+  return { settings, settingsView, popup, received, pass }
+}
+const uncertain = 'This connection may not have finished. Check Project settings in CRRT, and start again if it is not connected there.'
+
+it.each([[0, true], [1_400, true], [1_600, false]])('redeems the code once when the settings page answers after %i ms', async (delay, handedOver) => {
+  const { popup, received, pass } = openFromSettings({ delay })
+  expect(await pass(4_000)).toEqual([])
   expect(received).toHaveBeenCalledTimes(handedOver ? 1 : 0)
   expect(popup.close).toHaveBeenCalledTimes(handedOver ? 1 : 0)
   expect(fetcher).toHaveBeenCalledTimes(handedOver ? 0 : 1)
   expect(screen.queryAllByRole('button', { name: 'Connect Linear' })).toHaveLength(handedOver ? 0 : 1)
+})
+
+it.each([
+  ['the settings page leaves', () => {}],
+  ['the settings window closes', () => { Object.defineProperty(window, 'opener', { configurable: true, value: null }) }],
+])('explains what to check when %s right after asking', async (_name, leave) => {
+  const { settings, settingsView, popup, received, pass } = openFromSettings({})
+  const answer = popup.postMessage.getMockImplementation()!
+  popup.postMessage.mockImplementation((...message) => { answer(...message); settingsView.unmount(); leave() })
+  expect(await pass(1_400)).toEqual([])
+  expect(await pass(4_000)).toEqual([uncertain])
+  expect(screen.getByRole('heading', { name: 'Connection not finished' })).toBeInTheDocument()
+  expect(screen.queryByRole('status')).toBeNull()
+  expect(screen.queryByRole('button')).toBeNull()
+  // The result went out once and is never used here.
+  expect(settings.postMessage.mock.calls.map(([message]) => message.type)).toEqual(['crrt:connect-ready', 'crrt:connect'])
+  expect(received).not.toHaveBeenCalled()
+  expect(fetcher).not.toHaveBeenCalled()
+})
+
+it('still closes when the settings page receives the result after the message appeared', async () => {
+  const { popup, received, pass } = openFromSettings({ resultDelay: 2_500 })
+  expect(await pass(2_000)).toEqual([uncertain])
+  expect(popup.close).not.toHaveBeenCalled()
+  // Loading the page again would stop the settings page from recognizing this window.
+  expect(replace).not.toHaveBeenCalled()
+  await pass(1_000)
+  expect(popup.close).toHaveBeenCalledOnce()
+  expect(received).toHaveBeenCalledOnce()
+  expect(fetcher).not.toHaveBeenCalled()
 })

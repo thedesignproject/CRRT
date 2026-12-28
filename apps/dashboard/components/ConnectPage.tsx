@@ -9,7 +9,7 @@ import { LoginPage } from './LoginPage'
 import { Spinner } from './primitives'
 
 const PROVIDERS = { github: 'GitHub', linear: 'Linear', jira: 'Jira' }
-// How long the dashboard that opened this window has to ask for the result.
+// How long the dashboard that opened this window has to ask for the result, and then to receive it.
 const HANDOFF_MS = 1500
 
 /**
@@ -34,11 +34,16 @@ export function ConnectPage({ apiBase, accessToken, email }: { apiBase: string; 
       if (message?.type !== 'crrt:connect-request' || message.attempt !== attempt) return
       // Whoever takes the result finishes it: after this, no review can start here.
       const grant = takeConnection()
-      if (grant) opener.postMessage({ type: 'crrt:connect', ...grant }, window.location.origin)
+      if (!grant) return
+      opener.postMessage({ type: 'crrt:connect', ...grant }, window.location.origin)
+      // The dashboard closes this window when it receives the result. Give it the full time again.
+      window.clearTimeout(timer)
+      // Loading the page again here would stop the dashboard from recognizing this window.
+      timer = window.setTimeout(() => setError('This connection may not have finished. Check Project settings in CRRT, and start again if it is not connected there.'), HANDOFF_MS)
     }
+    let timer = window.setTimeout(() => setHandingOff(false), HANDOFF_MS)
     window.addEventListener('message', onMessage)
     opener.postMessage({ type: 'crrt:connect-ready', provider, attempt }, window.location.origin)
-    const timer = window.setTimeout(() => setHandingOff(false), HANDOFF_MS)
     return () => {
       window.clearTimeout(timer)
       window.removeEventListener('message', onMessage)
