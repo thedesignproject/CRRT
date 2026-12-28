@@ -3,8 +3,11 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 const sdk = vi.hoisted(() => ({ init: vi.fn(), capture: vi.fn(), identify: vi.fn(), reset: vi.fn(), logger: { info: vi.fn() } }))
 const init = sdk.init
 
+const KEY = '0b7e4c1e-0000-4000-8000-00000000abcd'
+
 afterEach(() => {
   vi.unstubAllEnvs()
+  vi.unstubAllGlobals()
   vi.resetModules()
   vi.clearAllMocks()
 })
@@ -15,6 +18,7 @@ async function load(mode = 'production', ssr = false, key = 'test-public-key', h
   vi.stubEnv('SSR', ssr)
   vi.stubEnv('VITE_POSTHOG_KEY', key)
   vi.stubEnv('VITE_POSTHOG_HOST', host)
+  vi.stubGlobal('location', { origin: 'https://crrt.ai' })
   const module = await import('./posthog')
   await module.postHogReady
   return module
@@ -70,11 +74,89 @@ describe('PostHog browser initialization', () => {
     expect(beforeSend(null)).toBeNull()
     expect(beforeSend({ event: '$autocapture', properties: { $el_text: 'Private feedback' } })).toBeNull()
   })
+  /** Sends an event the way the SDK does and returns the properties PostHog would receive. */
+  async function sent(properties: Record<string, unknown>) {
+    await load()
+    return init.mock.calls[0][1].before_send({ event: '$pageview', properties }).properties
+  }
+
+  it.each([
+    [`/dashboard/doc/${KEY}`, '/dashboard/doc/:key'],
+    [`/dashboard/DOC/${KEY}/login?code=secret`, '/dashboard/DOC/:key'],
+    [`/d/${KEY}`, '/d/:key'],
+    [`/dashboard/doc%2F${KEY}`, '/dashboard/doc/:key'],
+    [`/dashboard/doc%252F${KEY}`, '/dashboard/doc/:key'],
+    ['/dashboard/recording%3Fcode%3Dsecret', '/dashboard/recording'],
+    ['/dashboard/recording%23secret', '/dashboard/recording'],
+    ['/dashboard/recording%253Fcode%253Dsecret', '/dashboard/recording'],
+    ['/dashboard/recording%252523secret', '/dashboard/recording'],
+    ['/docs/install%3Fcode%3Dsecret', '/docs/install'],
+  ])('cleans %s in every address field', async (path, clean) => {
+    const url = `https://crrt.ai${path}`
+    const cleanUrl = `https://crrt.ai${clean}`
+    const urls = (value: string) => ({
+      $current_url: value, $referrer: value, $session_entry_url: value, $session_entry_referrer: value, $external_click_url: value,
+      $web_vitals_LCP_event: { $current_url: value, navigationURL: value, attribution: { url: value } },
+      $exception_list: [{ stacktrace: { frames: [{ filename: value, lineno: 1 }] } }],
+      $heatmap_data: { [value]: [{ x: 1, y: 2 }] },
+      utm_source: value,
+    })
+    const paths = (value: string) => ({ $pathname: value, $session_entry_pathname: value, $prev_pageview_pathname: value, $elements: [{ attr__href: value }] })
+    const initial = (value: string, pathname: string) => ({ $initial_current_url: value, $initial_referrer: value, $initial_pathname: pathname, $pathname: pathname })
+    await load()
+    expect(init.mock.calls[0][1].before_send({
+      event: '$pageleave', properties: { ...urls(url), ...paths(path) }, $set: initial(url, path), $set_once: initial(url, path),
+    })).toEqual({
+      event: '$pageleave', properties: { ...urls(cleanUrl), ...paths(clean) }, $set: initial(cleanUrl, clean), $set_once: initial(cleanUrl, clean),
+    })
+  })
+
+  it('keeps ordinary pages and other values readable next to a cleaned address', async () => {
+    const ordinary = {
+      $current_url: 'https://crrt.ai/dashboard/documents', $pathname: '/docs/install', $prev_pageview_pathname: '/', $session_entry_pathname: `/dashboard/audits/${KEY}`,
+      $initial_referrer: '$direct', $referring_domain: 'news.example.com', $session_entry_url: '', $raw_user_agent: 'Mozilla/5.0 (X11) Chrome/140.0', $timezone: 'America/New_York',
+      utm_source: 'spring_launch-2026', title: 'Feedback and/or review',
+    }
+    expect(await sent({ ...ordinary, $referrer: `https://crrt.ai/d/${KEY}` })).toEqual({ ...ordinary, $referrer: 'https://crrt.ai/d/:key' })
+  })
+
+  it('reports only which other site an address belongs to', async () => {
+    expect(await sent({
+      $referrer: 'https://customer.example/invite/secret?sig=secret', $session_entry_referrer: 'android-app://com.example.mail/secret',
+      attr__href: '//customer.example/invite/secret', $external_click_url: 'mailto:guest@example.com',
+    })).toEqual({
+      $referrer: 'https://customer.example', $session_entry_referrer: 'android-app://com.example.mail',
+      attr__href: 'https://customer.example', $external_click_url: '',
+    })
+  })
+
+  it('drops addresses it cannot read and still sends the event', async () => {
+    expect(await sent({
+      $current_url: 'https://crrt.ai/dashboard/recording%23secret%zz', $referrer: 'https://[secret', $pathname: '/dashboard/recording%3Fsecret%', count: 1,
+    })).toEqual({ $current_url: '', $referrer: '', $pathname: '', count: 1 })
+  })
+
+  it('cleans addresses inside error messages and SDK warnings', async () => {
+    expect(await sent({
+      $exception_list: [{ value: `Expected JSON from /api/v1/documents/${KEY}?token=secret but got: nothing` }, { value: `Cannot open "https://crrt.ai/d/${KEY}" (/docs/install?code=secret now)` }],
+      $$client_ingestion_warning_message: `rate limited, triggered on https://crrt.ai/dashboard/doc/${KEY}, session 1`,
+    })).toEqual({
+      $exception_list: [{ value: 'Expected JSON from /api/v1/documents/:key but got: nothing' }, { value: 'Cannot open "https://crrt.ai/d/:key" (/docs/install now)' }],
+      $$client_ingestion_warning_message: 'rate limited, triggered on https://crrt.ai/dashboard/doc/:key session 1',
+    })
+  })
+
+  it('keeps off the features that send addresses without before_send', async () => {
+    await load()
+    const config = init.mock.calls[0][1]
+    expect(config).toMatchObject({ advanced_disable_feature_flags: true, disable_session_recording: true, disable_conversations: true })
+    expect(config.logs.beforeSend({ body: 'text' })).toBeNull()
+  })
+
   it('initializes once with the configured ingestion host and error capture', async () => {
     expect((await load()).isPostHogConfigured).toBe(true)
     await import('./posthog')
     expect(init).toHaveBeenCalledTimes(1)
-    expect(init.mock.calls[0][1]).not.toHaveProperty('logs')
     expect(init).toHaveBeenCalledWith('test-public-key', expect.objectContaining({
       api_host: 'https://us.i.posthog.com',
       autocapture: false,
