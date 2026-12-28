@@ -37,6 +37,23 @@ it('renders Markdown and sanitizes executable HTML, external images, and inline 
   expect(html).toContain('<h1>Heading</h1>');expect(html).toContain('<strong>Bold</strong>');expect(html).toContain('<table>')
   for(const unsafe of ['<script','<img','style=','background=','href="javascript:'])expect(html).not.toContain(unsafe)
 })
+it('renders document content without embedded frames or inline frame sources', () => {
+  const source = [
+    '# Heading',
+    '<iframe srcdoc="&lt;p&gt;Inline document&lt;/p&gt;"></iframe>',
+    '<iframe src="about:blank"></iframe>',
+    '<p srcdoc="inline source">Body text</p>',
+    '[Reference](https://example.test/reference)',
+  ].join('\n\n')
+
+  const { container } = render(<DocumentBody source={source} />)
+
+  expect(container.querySelector('iframe, [srcdoc]')).toBeNull()
+  expect(screen.getByRole('heading', { name: 'Heading' })).toBeVisible()
+  expect(screen.getByText('Body text')).toBeVisible()
+  expect(screen.getByRole('link', { name: 'Reference' })).toHaveAttribute('href', 'https://example.test/reference')
+})
+
 it('reattaches only unique quotes with matching surrounding text',()=>{
   expect(quoteMatches(doc.body,root)).toBe(true)
   for(const change of [{quote:''},{quote:'missing'},{prefix:'wrong'},{suffix:'wrong'}])expect(quoteMatches(doc.body,{...root,...change})).toBe(false)
