@@ -1,6 +1,6 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 
-/** True when a stored path reads the same after URL parsing, so it names exactly one object. */
+/** True when a stored path is unchanged after URL parsing. */
 export function isPlainStoragePath(path: string) {
   try {
     const url = new URL(`http://storage/${path}`)
@@ -12,6 +12,8 @@ export function isPlainStoragePath(path: string) {
 
 /** Sign a stored screenshot for five minutes. Other paths have no screenshot to show. */
 export async function signScreenshot(client: SupabaseClient, path: string) {
-  if (!isPlainStoragePath(path)) return { data: null, error: { message: 'Object not found' } }
-  return client.storage.from('extension-feedback-images').createSignedUrl(path, 300)
+  // Older paths can hold a literal %20, which addresses the same object as a space.
+  const plainPath = path.replace(/%20/g, ' ')
+  if (!isPlainStoragePath(plainPath)) return { data: null, error: { message: 'Object not found' } }
+  return client.storage.from('extension-feedback-images').createSignedUrl(plainPath, 300)
 }

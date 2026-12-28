@@ -55,13 +55,16 @@ it('drains remaining public images without skipping rows when comments are delet
 
 it.each(['p', 'MyApp', 'acme.com', 'my app'])('stores a copy named after the comment for project %s, and a retry reuses it', async (key) => {
   const old = `${key}/a.png`
-  query.then = (yes: any) => Promise.resolve({ data: [{ ...row, image_url: encodeURI(`https://local.test/storage/v1/object/public/feedback-images/${old}`) }], error: null }).then(yes)
+  const stored = { ...row, image_url: encodeURI(`https://local.test/storage/v1/object/public/feedback-images/${old}`) }
+  query.update.mockImplementation((change: object) => { Object.assign(stored, change); return query })
+  query.then = (yes: any) => Promise.resolve({ data: [stored], error: null }).then(yes)
   storage.remove.mockResolvedValueOnce({ error: new Error('failed') })
   await expect(protectProjectScreenshots(key)).rejects.toThrow('Could not remove')
   await protectProjectScreenshots(key)
-  expect(storage.download.mock.calls).toEqual([[old], [old]])
-  expect(storage.upload.mock.calls.map(([path]: [string]) => path)).toEqual(['widget/c', 'widget/c'])
-  expect(storage.remove).toHaveBeenLastCalledWith([old])
+  expect(storage.download.mock.calls).toEqual([[old]])
+  expect(storage.upload.mock.calls.map(([path]: [string]) => path)).toEqual(['widget/c'])
+  expect(storage.remove.mock.calls).toEqual([[[old]], [[old]]])
+  expect(stored).toMatchObject({ image_url: null, screenshot_storage_path: 'widget/c' })
 })
 it('keeps an existing stored path when finishing an earlier run', async () => {
   query.then = (yes: any) => Promise.resolve({ data: [{ ...row, screenshot_storage_path: 'widget/p/c' }], error: null }).then(yes)
