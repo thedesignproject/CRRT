@@ -3012,6 +3012,7 @@ describe('<FeedbackWidget />', () => {
 
     it('Escape closes the Send to… dialogs before anything behind them, but not while sending', async () => {
       mockFetch()
+      vi.spyOn(window, 'open').mockReturnValue(null)
       let finishSend: (value: { issueUrl: string }) => void = () => {}
       const adapter = personalCommentsAdapter([seedComment()], {
         externalWork: {

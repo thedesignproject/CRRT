@@ -1141,7 +1141,8 @@ export function beginBillingCheckout(apiBase: string, accessToken: string) {
   return requestJson<{ url: string }>(`${apiBase}/v1/billing`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', ...authHeaders(accessToken) },
-    body: JSON.stringify({ action: 'checkout' }),
+    // Without a cycle, Cloud bills monthly.
+    body: JSON.stringify({ action: 'checkout', plan: 'pro' }),
   })
 }
 
