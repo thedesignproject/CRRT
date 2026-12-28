@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { listComments, type CommentRecord } from '../api'
 import { getMockComments, mocksEnabled } from '../lib/mocks'
-import { useLatestToken } from './useLatestToken'
+import { useMounted } from './useMounted'
 
 export interface UseCommentsResult {
   comments: CommentRecord[]
@@ -23,10 +23,10 @@ export function useComments(apiBase: string, accessToken: string, projectId: str
   const [error, setError] = useState<string | null>(null)
   const activeProjectRef = useRef<string | null>(null)
   const refreshSequence = useRef(0)
-  const token = useLatestToken(accessToken)
+  const mounted = useMounted()
 
   const loadComments = useCallback(async (background = false, canApply: () => boolean = () => true) => {
-    if (!token.current) return
+    if (!mounted.current) return
     const sequence = ++refreshSequence.current
     activeProjectRef.current = projectId
 
@@ -45,7 +45,7 @@ export function useComments(apiBase: string, accessToken: string, projectId: str
       return
     }
     try {
-      const data = await listComments(apiBase, token.current, projectId)
+      const data = await listComments(apiBase, accessToken, projectId)
       // Race guard: drop response if user switched projects mid-flight.
       if (activeProjectRef.current !== projectId || refreshSequence.current !== sequence || !canApply()) return
       setComments(data)
@@ -60,7 +60,7 @@ export function useComments(apiBase: string, accessToken: string, projectId: str
     } finally {
       if (activeProjectRef.current === projectId && refreshSequence.current === sequence) setLoading(false)
     }
-  }, [apiBase, accessToken, projectId, token])
+  }, [apiBase, accessToken, projectId])
 
   const refresh = useCallback((canApply?: () => boolean) => loadComments(false, canApply), [loadComments])
   const refreshInBackground = useCallback(() => loadComments(true), [loadComments])

@@ -4,7 +4,7 @@ import { useFeedbackMutationError } from './hooks/useFeedbackMutationError'
 import { WidgetAuthPage } from './components/WidgetAuthPage'
 import { useAccessReviewLink } from './hooks/useAccessReviewLink'
 import { SuggestedProjects } from './components/SuggestedProjects'
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { Ellipsis } from 'lucide-react'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@crrt/ui/components/dropdown-menu'
 import { InboxMoveUndo } from './components/InboxMoveUndo'
@@ -108,7 +108,7 @@ function AppRoutes() {
   if (pathname === '/widget-auth') return <WidgetAuthPage apiBase={API_BASE} accessToken={session?.access_token ?? null} />
 
   if (pathname === '/extension-auth') {
-    return <ExtensionAuthPage apiBase={API_BASE} accessToken={session?.access_token ?? null} userId={user?.id ?? null} />
+    return <ExtensionAuthPage key={user?.id} apiBase={API_BASE} accessToken={session?.access_token ?? null} userId={user?.id} />
   }
 
   if (!session || !user) {
@@ -284,6 +284,8 @@ function AuthenticatedApp({ accessToken, user, onSignOut }: { accessToken: strin
     .filter((comment) => comment.visibility === 'shared')
   const selectedAgentMeta = AGENTS.find((a) => a.id === selectedAgent) ?? AGENTS[0]
   const bulkGeneration = useRef(0)
+  // Closing the dashboard also ends a handoff or checkout that is still waiting.
+  useLayoutEffect(() => () => { bulkGeneration.current++ }, [])
   const readyUndoRequest = useRef<symbol | null>(null)
   const clearReadyUndo = useCallback(() => {
     if (readyUndoRequest.current) {
@@ -296,7 +298,6 @@ function AuthenticatedApp({ accessToken, user, onSignOut }: { accessToken: strin
     bulkGeneration.current++
     setBulkActionBusy(false)
     clearReadyUndo()
-    return () => { bulkGeneration.current++ }
   }, [selectedProject, view, accessToken, clearReadyUndo])
   const [inboxUndo,setInboxUndo]=useState<{actor:string;projectId:string;items:InboxUndoItem[]}|null>(null)
   const [readyUndo, setReadyUndo] = useState<Array<Comment & { undoVersion: string; undoImplementation?: ImplStatus; undoToken?: string; undoAction?: 'reopen' | 'reject' }>>([])
@@ -382,7 +383,7 @@ function AuthenticatedApp({ accessToken, user, onSignOut }: { accessToken: strin
 
   const projectComments = comments
   // Only asked while the empty project's checklist is on screen, and only for owners.
-  const [storybookConnected] = useStorybookConnected(API_BASE, accessToken, selectedProject, activeProject?.role === 'owner' && !commentsLoading && !commentsError && commentsProjectId === selectedProject && projectComments.length === 0)
+  const storybookConnected = useStorybookConnected(API_BASE, accessToken, selectedProject, activeProject?.role === 'owner' && !commentsLoading && !commentsError && commentsProjectId === selectedProject && projectComments.length === 0)
   const selectedBulkComments = useMemo(
     () => projectComments.filter((comment) => bulkSelectedIds.has(comment.id)),
     [bulkSelectedIds, projectComments],

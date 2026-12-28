@@ -8,11 +8,10 @@ import {
   type GitHubInstallOptions,
   type GitHubRepoConfig,
 } from '../api'
+import { useMounted } from '../hooks/useMounted'
 import { cn } from '../lib/utils'
 import { ExternalLinkIcon } from './icons'
 import { Spinner } from './primitives'
-import { createReadOrder } from '../hooks/readOrder'
-import { useLatestToken } from '../hooks/useLatestToken'
 
 type InstalledRepo = { owner: string; name: string; repoUrl: string }
 
@@ -68,7 +67,6 @@ export function GitHubRepositorySettings({ apiBase, accessToken, projectKey }: {
   accessToken: string
   projectKey: string
 }) {
-  const token = useLatestToken(accessToken)
   const [config, setConfig] = useState<GitHubRepoConfig | null>(null)
   const [loading, setLoading] = useState(true)
   const [busy, setBusy] = useState(false)
@@ -80,6 +78,7 @@ export function GitHubRepositorySettings({ apiBase, accessToken, projectKey }: {
   const [account, setAccount] = useState<string | null>(null)
   const [confirmDisconnect, setConfirmDisconnect] = useState(false)
   const popup = useRef<Window | null>(null)
+  const mounted = useMounted()
   const popupPoll = useRef<number | null>(null)
 
   const stopPopupPoll = useCallback(() => {
@@ -87,28 +86,19 @@ export function GitHubRepositorySettings({ apiBase, accessToken, projectKey }: {
     popupPoll.current = null
   }, [])
 
-  const [reads] = useState(createReadOrder)
-  const loadConfig = useCallback(async (background = false) => {
-    const read = reads.start()
-    if (!background) {
-      setLoading(true)
-      setError(null)
-    }
+  const loadConfig = useCallback(async () => {
+    setLoading(true)
+    setError(null)
     try {
-      const next = await getProjectRepoConfig(apiBase, token.current!, projectKey)
-      if (!reads.accept(read)) return
-      setConfig(next)
-      setError(null)
-      setLoading(false)
+      setConfig(await getProjectRepoConfig(apiBase, accessToken, projectKey))
     } catch (err) {
-      if (!reads.failed(read, err)) return
       setError(errorMessage(err, 'Failed to load the GitHub connection'))
+    } finally {
       setLoading(false)
     }
-  }, [apiBase, token, projectKey, reads])
+  }, [apiBase, accessToken, projectKey])
 
-  // A new token reads again behind what is on screen.
-  useEffect(() => { void loadConfig(true) }, [loadConfig, accessToken])
+  useEffect(() => { void loadConfig() }, [loadConfig])
 
   useEffect(() => {
     const callbackOrigin = new URL(apiBase, window.location.href).origin
@@ -185,15 +175,17 @@ export function GitHubRepositorySettings({ apiBase, accessToken, projectKey }: {
     try {
       const updated = await connectProjectGitHubRepo(apiBase, accessToken, projectKey, selectedRepo, installationToken)
       posthog.capture('github_repository_connected')
-      reads.supersede()
       setConfig(updated)
       setInstallationToken(null)
       setRepos([])
     } catch (err) {
-      if (!token.current) return
+      if (!mounted.current) return
       const message = errorMessage(err, 'Failed to connect the repository')
-      await loadConfig(true)
-      // Whatever that read said, the original connect error is the actionable one.
+      try {
+        setConfig(await getProjectRepoConfig(apiBase, accessToken, projectKey))
+      } catch {
+        // Keep the existing config; the original connect error is actionable.
+      }
       setError(message)
     } finally {
       setBusy(false)
@@ -204,9 +196,7 @@ export function GitHubRepositorySettings({ apiBase, accessToken, projectKey }: {
     setBusy(true)
     setError(null)
     try {
-      const updated = await disconnectProjectGitHubRepo(apiBase, accessToken, projectKey)
-      reads.supersede()
-      setConfig(updated)
+      setConfig(await disconnectProjectGitHubRepo(apiBase, accessToken, projectKey))
       setConfirmDisconnect(false)
       setOptions(null)
       setInstallationToken(null)
@@ -308,7 +298,7 @@ export function GitHubRepositorySettings({ apiBase, accessToken, projectKey }: {
 
             {busy && popup.current && <p className="text-center text-[11px] text-muted-foreground" role="status">Complete authorization in the GitHub window…</p>}
             {error && <p className="text-[11px] text-status-rejected" role="alert">{error}</p>}
-            {error && !loading && !config && <button type="button" onClick={() => { void loadConfig() }} className="text-[11px] font-semibold text-primary">Retry</button>}
+            {error && !loading && !config && <button type="button" onClick={loadConfig} className="text-[11px] font-semibold text-primary">Retry</button>}
           </div>
         )}
       </div>

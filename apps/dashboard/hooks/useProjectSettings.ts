@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useReducer, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import {
   cancelProjectInvite as apiCancelInvite,
   changeProjectMemberRole as apiChangeRole,
@@ -17,234 +17,169 @@ import {
   type RepoConfig,
 } from '../api'
 import { mocksEnabled } from '../lib/mocks'
-import { createReadOrder, lostAccess } from './readOrder'
+import { useMounted } from './useMounted'
 
 export interface UseProjectSettingsResult {
   members: ProjectMember[]
   invites: ProjectInvite[]
   repoConfig: RepoConfig | null
   repoConfigError: string | null
-  /** Nothing has loaded for this person and project yet. Later reloads keep the last result. */
   loading: boolean
   error: string | null
   isAdmin: boolean
   isOwner: boolean
-  /** An allowed-domains save is still open, possibly from a panel that has since closed. */
-  savingDomains: boolean
   refresh: () => Promise<void>
   rename: (name: string) => Promise<Project>
   updateAllowedOrigins: (domains: string[]) => Promise<Project>
-  /** The saved config, or undefined once this panel shows another person or project. */
-  saveAgentInstructions: (value: string) => Promise<RepoConfig | null | undefined>
+  saveAgentInstructions: (value: string) => Promise<RepoConfig | null>
   invite: (email: string, role?: 'admin' | 'member' | 'guest') => Promise<void>
   changeRole: (userId: string, role: ProjectMemberRole) => Promise<void>
   removeMember: (userId: string) => Promise<void>
   cancelInvite: (email: string) => Promise<void>
 }
 
-/** The saved fields of a project, for the project list. */
-export type ProjectUpdate = Pick<Project, 'publicKey'> & Partial<Project>
-
-interface LoadedSettings {
-  key: string
-  members: ProjectMember[]
-  invites: ProjectInvite[]
-  /** Null can also mean the server has none; `repoConfigKnown` tells it was read or saved. */
-  repoConfig: RepoConfig | null
-  repoConfigKnown: boolean
-  repoConfigError: string | null
-  error: string | null
-}
-
-interface Panel {
-  key: string
-  reload: () => Promise<void>
-  configSaved: (config: RepoConfig | null) => void
-  domainSaveChanged: () => void
-}
-
-// A save can outlive the panel it started in, so its result goes to every panel open for the same person and project.
-const panels = new Set<Panel>()
-const openPanels = (key: string) => [...panels].filter((panel) => panel.key === key)
-// Each domain save replaces the whole list, so a second one must wait for the first.
-const domainSaves = new Set<string>()
-
-// Saves of one value can be answered in any order. Only the newest one shows its answer; the read that follows each save settles the rest.
-const newestSave = new Map<string, symbol>()
-function startSave(value: string) {
-  const save = Symbol(value)
-  newestSave.set(value, save)
-  return () => newestSave.get(value) === save
-}
-
-const PARTLY_LOADED = 'Some settings could not be refreshed and may be out of date.'
-
 /**
  * Loads a project's members + pending invites and exposes admin-gated
  * mutations. Each mutation refetches on success so the panel reflects server
  * state. Project mutations (rename, allowlist) also bubble up via
- * `onProjectUpdated` so the project list (driven by useProjects) refreshes,
- * even when the panel has closed by then.
- *
- * Settings belong to an API base, person and project. A new token for the same
- * person only reloads them in the background.
+ * `onProjectUpdated` so the project list (driven by useProjects) refreshes.
  */
 export function useProjectSettings(
   apiBase: string,
   accessToken: string,
   projectKey: string,
   currentUserId: string,
-  onProjectUpdated?: (updated: ProjectUpdate) => void,
+  onProjectUpdated?: () => void,
 ): UseProjectSettingsResult {
-  const person = JSON.stringify([apiBase, currentUserId])
-  const key = JSON.stringify([apiBase, currentUserId, projectKey])
-  const latest = useRef({ person, accessToken, onProjectUpdated })
-  latest.current = { person, accessToken, onProjectUpdated }
-  const currentKey = useRef<string | null>(null)
-  const [reads] = useState(createReadOrder)
-  const [loaded, setLoaded] = useState<LoadedSettings | null>(null)
-  const [, domainSaveChanged] = useReducer((n: number) => n + 1, 0)
+  const [members, setMembers] = useState<ProjectMember[]>([])
+  const [invites, setInvites] = useState<ProjectInvite[]>([])
+  const [repoConfig, setRepoConfig] = useState<RepoConfig | null>(null)
+  const [repoConfigError, setRepoConfigError] = useState<string | null>(null)
+  const [loadedProjectKey, setLoadedProjectKey] = useState<string | null>(null)
+  const [loading, setLoading] = useState(true)
+  const [error, setError] = useState<string | null>(null)
+  const currentProjectKey = useRef(projectKey)
+  const refreshSequence = useRef(0)
+  currentProjectKey.current = projectKey
+  const mounted = useMounted()
 
   const refresh = useCallback(async () => {
-    if (!projectKey || currentKey.current !== key) return
-    const token = latest.current.accessToken
-    const read = reads.start()
-    const empty: LoadedSettings = { key, members: [], invites: [], repoConfig: null, repoConfigKnown: false, repoConfigError: null, error: null }
+    if (!projectKey || !mounted.current || currentProjectKey.current !== projectKey) return
+    const sequence = ++refreshSequence.current
+    const isCurrent = () => mounted.current && currentProjectKey.current === projectKey && refreshSequence.current === sequence
+    setLoading(true)
+    setError(null)
+    setRepoConfigError(null)
     if (mocksEnabled) {
-      setLoaded({ ...empty, members: [{ userId: currentUserId, email: 'you@example.com', role: 'owner', createdAt: new Date().toISOString() }] })
+      if (!isCurrent()) return
+      setMembers([{ userId: currentUserId, email: 'you@example.com', role: 'owner', createdAt: new Date().toISOString() }])
+      setInvites([])
+      setRepoConfig(null)
+      setLoadedProjectKey(projectKey)
+      setLoading(false)
       return
     }
     try {
-      // Only a passing failure keeps what an earlier read showed.
-      let invitesStale = false
-      const [members, invites] = await Promise.all([
-        listProjectMembers(apiBase, token, projectKey),
-        listProjectInvites(apiBase, token, projectKey).catch((err: unknown) => {
-          invitesStale = !lostAccess(err)
-          return [] as ProjectInvite[]
-        }),
+      const [m, i] = await Promise.all([
+        listProjectMembers(apiBase, accessToken, projectKey),
+        listProjectInvites(apiBase, accessToken, projectKey).catch(() => [] as ProjectInvite[]),
       ])
+      if (!isCurrent()) return
 
-      let repoConfig: RepoConfig | null = null
-      let repoConfigError: string | null = null
-      let repoConfigStale = false
-      const isProjectAdmin = members.some((member) => member.userId === currentUserId && (member.role === 'owner' || member.role === 'admin'))
+      let rc: RepoConfig | null = null
+      let rcError: string | null = null
+      const isProjectAdmin = m.some((member) => member.userId === currentUserId && member.role !== 'member')
       if (isProjectAdmin) {
         try {
-          repoConfig = await getProjectRepoConfig(apiBase, token, projectKey)
+          rc = await getProjectRepoConfig(apiBase, accessToken, projectKey)
         } catch (err) {
-          repoConfigError = err instanceof Error ? err.message : 'Failed to load repository configuration'
-          repoConfigStale = !lostAccess(err)
+          rcError = err instanceof Error ? err.message : 'Failed to load repository configuration'
         }
       }
-      if (!reads.accept(read)) return
-      setLoaded((previous) => {
-        const next: LoadedSettings = { ...empty, members, invites, repoConfig, repoConfigKnown: isProjectAdmin && !repoConfigError, repoConfigError }
-        if (previous?.key !== key || !isProjectAdmin) return next
-        if (invitesStale) Object.assign(next, { invites: previous.invites, error: PARTLY_LOADED })
-        if (repoConfigStale && previous.repoConfigKnown) Object.assign(next, { repoConfig: previous.repoConfig, repoConfigKnown: true, repoConfigError: null, error: PARTLY_LOADED })
-        return next
-      })
+      if (!isCurrent()) return
+
+      setMembers(m)
+      setInvites(i)
+      setRepoConfig(rc)
+      setRepoConfigError(rcError)
+      setLoadedProjectKey(projectKey)
     } catch (err) {
-      if (!reads.failed(read, err)) return
-      const message = err instanceof Error ? err.message : 'Failed to load project settings'
-      // A failed reload keeps what is on screen unless the person no longer has access.
-      setLoaded((previous) => ({ ...(previous?.key === key && !lostAccess(err) ? previous : empty), error: message }))
+      if (!isCurrent()) return
+      setMembers([])
+      setInvites([])
+      setRepoConfig(null)
+      setRepoConfigError(null)
+      setLoadedProjectKey(projectKey)
+      setError(err instanceof Error ? err.message : 'Failed to load project settings')
+    } finally {
+      if (isCurrent()) setLoading(false)
     }
-  }, [apiBase, projectKey, currentUserId, key, reads])
+  }, [apiBase, accessToken, projectKey, currentUserId])
 
-  useLayoutEffect(() => {
-    currentKey.current = key
-    const panel: Panel = {
-      key,
-      reload: () => {
-        reads.supersede()
-        return refresh()
-      },
-      configSaved: (config) => setLoaded((previous) => previous?.key === key ? { ...previous, repoConfig: config, repoConfigKnown: true, repoConfigError: null } : previous),
-      domainSaveChanged,
-    }
-    panels.add(panel)
-    return () => {
-      currentKey.current = null
-      reads.supersede()
-      panels.delete(panel)
-    }
-  }, [key, refresh, reads])
-
-  useEffect(() => { refresh() }, [refresh, accessToken])
-
-  const reload = useCallback(async () => { await Promise.all(openPanels(key).map((panel) => panel.reload())) }, [key])
-
-  // The project list outlives this panel, so it hears about a save even after the panel closed.
-  const projectSaved = useCallback((updated: ProjectUpdate) => {
-    if (latest.current.person === person) latest.current.onProjectUpdated?.(updated)
-  }, [person])
+  useEffect(() => { refresh() }, [refresh])
 
   const rename = useCallback(async (name: string) => {
-    const isNewest = startSave(`${key}:name`)
     const project = await apiRename(apiBase, accessToken, projectKey, name)
-    projectSaved({ publicKey: projectKey, ...(isNewest() && { name: project.name }) })
+    onProjectUpdated?.()
     return project
-  }, [apiBase, accessToken, projectKey, key, projectSaved])
+  }, [apiBase, accessToken, projectKey, onProjectUpdated])
 
   const updateAllowedOrigins = useCallback(async (domains: string[]) => {
-    const changed = () => openPanels(key).forEach((panel) => panel.domainSaveChanged())
-    domainSaves.add(key)
-    changed()
-    try {
-      const project = await apiUpdateAllowedOrigins(apiBase, accessToken, projectKey, domains)
-      projectSaved({ publicKey: projectKey, allowedOrigins: project.allowedOrigins })
-      return project
-    } finally {
-      domainSaves.delete(key)
-      changed()
-    }
-  }, [apiBase, accessToken, projectKey, key, projectSaved])
+    const project = await apiUpdateAllowedOrigins(apiBase, accessToken, projectKey, domains)
+    onProjectUpdated?.()
+    return project
+  }, [apiBase, accessToken, projectKey, onProjectUpdated])
 
   const saveAgentInstructions = useCallback(async (value: string) => {
-    const isNewest = startSave(`${key}:instructions`)
     // '' clears the field server-side; the response is the fresh config.
     const config = await updateProjectRepoConfig(apiBase, accessToken, projectKey, { agentInstructions: value })
-    if (isNewest()) openPanels(key).forEach((panel) => panel.configSaved(config))
-    void reload()
-    return currentKey.current === key && isNewest() ? config : undefined
-  }, [apiBase, accessToken, projectKey, key, reload])
+    if (currentProjectKey.current === projectKey) {
+      setRepoConfig(config)
+      setRepoConfigError(null)
+      setLoadedProjectKey(projectKey)
+    }
+    return config
+  }, [apiBase, accessToken, projectKey])
 
   const invite = useCallback(async (email: string, role: 'admin' | 'member' | 'guest' = 'member') => {
     await apiInvite(apiBase, accessToken, projectKey, email, role)
-    await reload()
-  }, [apiBase, accessToken, projectKey, reload])
+    await refresh()
+  }, [apiBase, accessToken, projectKey, refresh])
 
   const removeMember = useCallback(async (userId: string) => {
     await apiRemoveMember(apiBase, accessToken, projectKey, userId)
-    await reload()
-  }, [apiBase, accessToken, projectKey, reload])
+    await refresh()
+  }, [apiBase, accessToken, projectKey, refresh])
 
   const changeRole = useCallback(async (userId: string, role: ProjectMemberRole) => {
     await apiChangeRole(apiBase, accessToken, projectKey, userId, role)
-    await reload()
-  }, [apiBase, accessToken, projectKey, reload])
+    await refresh()
+  }, [apiBase, accessToken, projectKey, refresh])
 
   const cancelInvite = useCallback(async (email: string) => {
     await apiCancelInvite(apiBase, accessToken, projectKey, email)
-    await reload()
-  }, [apiBase, accessToken, projectKey, reload])
+    await refresh()
+  }, [apiBase, accessToken, projectKey, refresh])
 
-  const current = loaded?.key === key ? loaded : null
-  const members = current?.members ?? []
-  const role = members.find((m) => m.userId === currentUserId)?.role
+  const hasCurrentProject = loadedProjectKey === projectKey
+  const currentMembers = hasCurrentProject ? members : []
+  const currentInvites = hasCurrentProject ? invites : []
+  const currentRepoConfig = hasCurrentProject ? repoConfig : null
+  const currentRepoConfigError = hasCurrentProject ? repoConfigError : null
+  const currentError = hasCurrentProject ? error : null
+  const currentMember = currentMembers.find((m) => m.userId === currentUserId)
+  const currentIsAdmin = currentMember?.role === 'owner' || currentMember?.role === 'admin'
+  const currentIsOwner = currentMember?.role === 'owner'
 
   return {
-    members,
-    invites: current?.invites ?? [],
-    repoConfig: current?.repoConfig ?? null,
-    repoConfigError: current?.repoConfigError ?? null,
-    loading: current === null,
-    error: current?.error ?? null,
-    isAdmin: role === 'owner' || role === 'admin',
-    isOwner: role === 'owner',
-    savingDomains: domainSaves.has(key),
+    members: currentMembers,
+    invites: currentInvites,
+    repoConfig: currentRepoConfig,
+    repoConfigError: currentRepoConfigError,
+    loading: hasCurrentProject ? loading : true,
+    error: currentError,
+    isAdmin: currentIsAdmin,
+    isOwner: currentIsOwner,
     refresh,
     rename,
     updateAllowedOrigins,

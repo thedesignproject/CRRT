@@ -1,11 +1,9 @@
-import { useState } from 'react'
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import type { Project, ProjectMember } from '../api'
 
 vi.mock('../hooks/useProjectSettings', () => ({ useProjectSettings: vi.fn() }))
-const storybook = vi.hoisted(() => ({ checked: null as boolean | null }))
-vi.mock('../hooks/useStorybookConnected', () => ({ useStorybookConnected: () => useState(storybook.checked) }))
+vi.mock('../hooks/useStorybookConnected', () => ({ useStorybookConnected: vi.fn((..._args: unknown[]) => null as boolean | null) }))
 vi.mock('./ProjectDomainAccess', () => ({ ProjectDomainAccess: () => <div>Company access controls</div> }))
 vi.mock('./GitHubRepositorySettings', () => ({ GitHubRepositorySettings: () => null }))
 vi.mock('./LinearIntegrationSettings', () => ({ LinearIntegrationSettings: () => null }))
@@ -13,6 +11,7 @@ vi.mock('./JiraIntegrationSettings', () => ({ JiraIntegrationSettings: () => nul
 vi.mock('./StorybookIntegrationSettings', () => ({ StorybookIntegrationSettings: ({ onConnectedChange }: { onConnectedChange?: (connected: boolean) => void }) => <div>Storybook connection settings<button onClick={() => onConnectedChange?.(true)}>finish pairing</button></div> }))
 
 import { useProjectSettings } from '../hooks/useProjectSettings'
+import { useStorybookConnected } from '../hooks/useStorybookConnected'
 import { ProjectSettings } from './ProjectSettings'
 
 const project: Project = {
@@ -289,24 +288,6 @@ describe('ProjectSettings role controls', () => {
     await waitFor(() => expect(state.saveAgentInstructions).toHaveBeenCalledWith('new'))
   })
 
-  it.each([[{ agentInstructions: 'saved by server' }, 'saved by server'], [null, '']])('shows what the server saved (%j)', async (saved, shown) => {
-    const state = settings({ repoConfig: { agentInstructions: 'old' }, saveAgentInstructions: vi.fn().mockResolvedValue(saved) })
-    vi.mocked(useProjectSettings).mockReturnValue(state as never)
-    view()
-    const editor = screen.getByLabelText('Agent instructions')
-    fireEvent.change(editor, { target: { value: 'new' } })
-    fireEvent.click(screen.getAllByRole('button', { name: 'Save' }).find((button) => !button.hasAttribute('disabled'))!)
-    await waitFor(() => expect(editor).toHaveValue(shown))
-  })
-
-  it('never carries unsaved instructions to another project', () => {
-    vi.mocked(useProjectSettings).mockReturnValue(settings({ repoConfig: { agentInstructions: 'old' } }) as never)
-    const rendered = view()
-    fireEvent.change(screen.getByLabelText('Agent instructions'), { target: { value: 'draft for demo' } })
-    rendered.rerender(<ProjectSettings project={{ ...project, publicKey: 'other' }} apiBase="/api" accessToken="token" currentUserId="owner" onBack={vi.fn()} onProjectsChanged={vi.fn()} />)
-    expect(screen.getByLabelText('Agent instructions')).toHaveValue('old')
-  })
-
   it('renders loading and empty team states', () => {
     vi.mocked(useProjectSettings).mockReturnValue(settings({ loading: true, members: [] }) as never)
     const rendered = view()
@@ -397,7 +378,7 @@ it('waits for owner access before focusing, and tolerates a browser without scro
 
 it('shows a connected Storybook while collapsed, and updates after pairing', () => {
   vi.mocked(useProjectSettings).mockReturnValue(settings() as never)
-  storybook.checked = true
+  vi.mocked(useStorybookConnected).mockReturnValue(true)
   const { unmount } = render(<ProjectSettings project={project} apiBase="/api" accessToken="token" currentUserId="owner" onBack={vi.fn()} onProjectsChanged={vi.fn()} />)
   expect(screen.getByText('Connected')).toBeInTheDocument()
   const manage = screen.getByRole('button', { name: 'Manage Storybook' })
@@ -405,7 +386,7 @@ it('shows a connected Storybook while collapsed, and updates after pairing', () 
   expect(document.getElementById(manage.getAttribute('aria-controls')!)).not.toBeVisible()
   unmount()
 
-  storybook.checked = false
+  vi.mocked(useStorybookConnected).mockReturnValue(false)
   render(<ProjectSettings project={project} apiBase="/api" accessToken="token" currentUserId="owner" onBack={vi.fn()} onProjectsChanged={vi.fn()} />)
   expect(screen.getByText('Optional')).toBeInTheDocument()
   fireEvent.click(screen.getByRole('button', { name: '+ Connect Storybook' }))
@@ -413,7 +394,7 @@ it('shows a connected Storybook while collapsed, and updates after pairing', () 
   fireEvent.click(screen.getByRole('button', { name: 'Close' }))
   expect(screen.getByText('Connected')).toBeInTheDocument()
   expect(screen.getByRole('button', { name: 'Manage Storybook' })).toBeInTheDocument()
-  storybook.checked = null
+  vi.mocked(useStorybookConnected).mockReturnValue(null)
 })
 
 it('keeps company access singular across repeated settings edits',()=>{

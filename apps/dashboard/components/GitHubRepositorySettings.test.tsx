@@ -181,11 +181,11 @@ describe('<GitHubRepositorySettings />', () => {
   })
 })
 
-it.each(['open', 'closed'])('finishes a GitHub window opened before a new token, and re-reads a failed connection only while %s', async (panel) => {
-  let failConnect!: () => void
+it.each([['reads the connection again', 1], ['requests nothing more once the panel is closed', 0]])('after a failed connect, %s', async (_name, reads) => {
+  let fail!: (response: Response) => void
   const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
-    if (init?.method === 'PATCH') return new Promise<Response>((resolve) => { failConnect = () => resolve(json({ error: 'offline' }, 500)) })
-    return url.endsWith('/repo-config') ? json(null) : json({ installUrl: 'https://github.com/apps/crrt/installations/new?state=fresh', installations: [] })
+    if (init?.method === 'PATCH') return new Promise<Response>((resolve) => { fail = resolve })
+    return json(url.endsWith('/repo-config') ? repoConfig('disconnected') : { installUrl: 'https://github.com/apps/crrt/installations/new', installations: [] })
   })
   vi.stubGlobal('fetch', fetchMock)
   const popup = { closed: false } as Window
@@ -193,28 +193,13 @@ it.each(['open', 'closed'])('finishes a GitHub window opened before a new token,
   const view = render(<GitHubRepositorySettings {...props} />)
   fireEvent.click(await screen.findByRole('button', { name: 'Connect GitHub' }))
   fireEvent.click(await screen.findByRole('button', { name: 'Install the CRRT GitHub App' }))
-  view.rerender(<GitHubRepositorySettings {...props} accessToken="refreshed" />)
   act(() => { window.dispatchEvent(new MessageEvent('message', { origin: API, source: popup, data: installMessage() })) })
   fireEvent.click(await screen.findByRole('button', { name: 'Connect repository' }))
-  await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(4))
-  expect(fetchMock.mock.calls[3]![1]!.headers).toMatchObject({ Authorization: 'Bearer refreshed' })
-  if (panel === 'closed') view.unmount()
-  await act(async () => failConnect())
-  expect(fetchMock).toHaveBeenCalledTimes(panel === 'open' ? 5 : 4)
-  expect(screen.queryAllByRole('alert')).toHaveLength(panel === 'open' ? 1 : 0)
-})
-
-it.each(['answers', 'fails'])('ignores an older read that %s after the one with the new token', async (outcome) => {
-  let settle!: () => void
-  vi.stubGlobal('fetch', vi.fn()
-    .mockReturnValueOnce(new Promise<Response>((resolve) => {
-      settle = () => resolve(outcome === 'answers' ? json(repoConfig('disconnected')) : json({ error: 'Expired' }, 401))
-    }))
-    .mockResolvedValueOnce(json(repoConfig('connected'))))
-  const view = render(<GitHubRepositorySettings {...props} />)
-  view.rerender(<GitHubRepositorySettings {...props} accessToken="refreshed" />)
-  await screen.findByText('PyPranav/Portfolio-Mac')
-  await act(async () => settle())
-  expect(screen.getByText('PyPranav/Portfolio-Mac')).toBeInTheDocument()
-  expect(screen.queryByRole('alert')).toBeNull()
+  await waitFor(() => expect(fail).toBeDefined())
+  if (reads === 0) view.unmount()
+  const seen = fetchMock.mock.calls.length
+  await act(async () => { fail(json({ error: 'GitHub is down' }, 502)) })
+  await act(async () => {})
+  expect(fetchMock.mock.calls.length - seen).toBe(reads)
+  if (reads) expect(await screen.findByText('GitHub is down')).toBeInTheDocument()
 })

@@ -3,7 +3,7 @@ import { ProjectPrivacy } from './ProjectPrivacy'
 import { useEffect, useId, useRef, useState } from 'react'
 import { AGENT_INSTRUCTIONS_MAX, deleteProject, type Project, type ProjectMember, type ProjectMemberRole } from '../api'
 import { ExportProjectFeedback } from './ExportProjectFeedback'
-import { useProjectSettings, type ProjectUpdate } from '../hooks/useProjectSettings'
+import { useProjectSettings } from '../hooks/useProjectSettings'
 import { useStorybookConnected } from '../hooks/useStorybookConnected'
 import { cn } from '../lib/utils'
 import { ChevronLeftIcon, TrashIcon } from './icons'
@@ -30,32 +30,18 @@ interface ProjectSettingsProps {
   accessToken: string
   currentUserId: string
   onBack: () => void
-  onProjectsChanged: (updated?: ProjectUpdate) => void
+  onProjectsChanged: () => void
   /** Open with the Storybook setup expanded, e.g. from the Get started checklist. */
   connectStorybook?: boolean
   /** Runs after the owner deletes the project; the Danger zone shows only when set. */
   onDeleted?: () => void | Promise<void>
 }
 
-/** Text that follows its saved value, but never replaces what the same person is still typing for the same project. */
-function useDraft(saved: string, scope: string) {
-  const [text, setText] = useState(saved)
-  const source = useRef({ scope, saved })
-  useEffect(() => {
-    const previous = source.current
-    source.current = { scope, saved }
-    setText((current) => previous.scope === scope && current !== previous.saved ? current : saved)
-  }, [scope, saved])
-  return [text, setText] as const
-}
-
 export function ProjectSettings({ project, apiBase, accessToken, currentUserId, onBack, onProjectsChanged, connectStorybook = false, onDeleted }: ProjectSettingsProps) {
   const settings = useProjectSettings(apiBase, accessToken, project.publicKey, currentUserId, onProjectsChanged)
-  const { members, invites, loading, error, isAdmin, isOwner, savingDomains: domainBusy } = settings
+  const { members, invites, loading, error, isAdmin, isOwner } = settings
 
-  const editorScope = `${currentUserId}:${project.publicKey}`
-  const savedInstructions = settings.repoConfig?.agentInstructions ?? ''
-  const [name, setName] = useDraft(project.name, editorScope)
+  const [name, setName] = useState(project.name)
   const [nameBusy, setNameBusy] = useState(false)
   const [actionError, setActionError] = useState<string | null>(null)
   const [inviteEmail, setInviteEmail] = useState('')
@@ -64,14 +50,18 @@ export function ProjectSettings({ project, apiBase, accessToken, currentUserId, 
   const [pendingId, setPendingId] = useState<string | null>(null)
   const [domains, setDomains] = useState<string[]>(project.allowedOrigins)
   const [domainInput, setDomainInput] = useState('')
-  const [instructions, setInstructions] = useDraft(savedInstructions, editorScope)
+  const [domainBusy, setDomainBusy] = useState(false)
+  const [instructions, setInstructions] = useState('')
   const [instructionsBusy, setInstructionsBusy] = useState(false)
   const [transferTarget, setTransferTarget] = useState<ProjectMember | null>(null)
   const [deleteName, setDeleteName] = useState('')
   const [deleteBusy, setDeleteBusy] = useState(false)
   const [deleteError, setDeleteError] = useState<string | null>(null)
   const [storybookOpen, setStorybookOpen] = useState(connectStorybook)
-  const [storybookConnected, reportStorybook] = useStorybookConnected(apiBase, accessToken, project.publicKey, isOwner)
+  // What the open panel last reported wins over the check made when Settings opened.
+  const [storybookLive, setStorybookLive] = useState<boolean | null>(null)
+  const storybookChecked = useStorybookConnected(apiBase, accessToken, project.publicKey, isOwner)
+  const storybookConnected = storybookLive ?? storybookChecked
   const storybookPanelId = useId()
   const storybookToggleRef = useRef<HTMLButtonElement | null>(null)
   const storybookFocused = useRef(false)
@@ -90,6 +80,8 @@ export function ProjectSettings({ project, apiBase, accessToken, currentUserId, 
     storybookToggleRef.current?.focus()
   }, [connectStorybook, isOwner])
 
+  // Re-sync the name field when switching to a different project.
+  useEffect(() => { setName(project.name) }, [project.publicKey, project.name])
   useEffect(() => { setDomains(project.allowedOrigins) }, [project.publicKey, project.allowedOrigins])
   useEffect(() => {
     actionSequence.current += 1
@@ -100,6 +92,8 @@ export function ProjectSettings({ project, apiBase, accessToken, currentUserId, 
     setTransferTarget(null)
     transferTriggerRef.current = null
   }, [project.publicKey])
+  // Repo config loads async (and re-loads per project): sync when it lands.
+  useEffect(() => { setInstructions(settings.repoConfig?.agentInstructions ?? '') }, [project.publicKey, settings.repoConfig])
 
   const nameChanged = name.trim() !== '' && name.trim() !== project.name
 
@@ -129,8 +123,7 @@ export function ProjectSettings({ project, apiBase, accessToken, currentUserId, 
     setActionError(null)
     setNameBusy(true)
     try {
-      const saved = await settings.rename(name.trim())
-      setName(saved.name)
+      await settings.rename(name.trim())
     } catch (err) {
       setActionError(err instanceof Error ? err.message : 'Failed to rename project')
     } finally {
@@ -150,22 +143,24 @@ export function ProjectSettings({ project, apiBase, accessToken, currentUserId, 
   async function addDomain() {
     if (!domainValid || domainBusy) return
     setActionError(null)
+    setDomainBusy(true)
     try {
       await saveDomains([...domains, domainInput.trim()])
       setDomainInput('')
     } catch (err) {
       setActionError(err instanceof Error ? err.message : 'Failed to update allowed domains')
+    } finally {
+      setDomainBusy(false)
     }
   }
 
-  const instructionsChanged = instructions.trim() !== savedInstructions
+  const instructionsChanged = instructions.trim() !== (settings.repoConfig?.agentInstructions ?? '')
   const instructionsUnavailable = loading || settings.repoConfigError !== null
   async function saveInstructions() {
     setActionError(null)
     setInstructionsBusy(true)
     try {
-      const saved = await settings.saveAgentInstructions(instructions.trim())
-      if (saved !== undefined) setInstructions(saved?.agentInstructions ?? '')
+      await settings.saveAgentInstructions(instructions.trim())
     } catch (err) {
       setActionError(err instanceof Error ? err.message : 'Failed to save agent instructions')
     } finally {
@@ -353,7 +348,7 @@ export function ProjectSettings({ project, apiBase, accessToken, currentUserId, 
                       apiBase={apiBase}
                       accessToken={accessToken}
                       projectKey={project.publicKey}
-                      onConnectedChange={reportStorybook}
+                      onConnectedChange={setStorybookLive}
                     />
                   )}
                 </div>
@@ -408,15 +403,14 @@ export function ProjectSettings({ project, apiBase, accessToken, currentUserId, 
         <ProjectPrivacy key={`privacy:${project.publicKey}`} project={project} apiBase={apiBase} accessToken={accessToken} canEdit={isAdmin} onSaved={onProjectsChanged} />
         {isAdmin && (
           <GitHubRepositorySettings
-            key={`github:${project.publicKey}`}
             apiBase={apiBase}
             accessToken={accessToken}
             projectKey={project.publicKey}
           />
         )}
 
-        {isAdmin && <LinearIntegrationSettings key={`linear:${project.publicKey}`} apiBase={apiBase} accessToken={accessToken} projectKey={project.publicKey} />}
-        {isAdmin && <JiraIntegrationSettings key={`jira:${project.publicKey}`} apiBase={apiBase} accessToken={accessToken} projectKey={project.publicKey} />}
+        {isAdmin && <LinearIntegrationSettings apiBase={apiBase} accessToken={accessToken} projectKey={project.publicKey} />}
+        {isAdmin && <JiraIntegrationSettings apiBase={apiBase} accessToken={accessToken} projectKey={project.publicKey} />}
 
         {/* Agent instructions */}
         {isAdmin && (
