@@ -84,12 +84,24 @@ describe('Storybook integration API', () => {
     })
   })
 
+  it.each([...'AEIMQUYcgkosw048'])('accepts a pairing code ending in %s', async (last) => {
+    const validCode = code.slice(0, -1) + last
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(JSON.stringify({ code: validCode }), { status: 201 })))
+
+    await expect(createStorybookPairing('/api', 'session', 'project')).resolves.toMatchObject({
+      command: `npx @thedesignproject/crrt-storybook connect --code ${validCode}`,
+    })
+  })
+
   it.each([
     { label: 'empty response', payload: null },
     { label: 'missing code', payload: {} },
     { label: 'number', payload: { code: 123 } },
     { label: 'array', payload: { code: [code] } },
     { label: 'truncated code', payload: { code: code.slice(1) } },
+    { label: '44-character code', payload: { code: `A${code}` } },
+    { label: 'text before a valid code', payload: { code: `code ${code}` } },
+    { label: 'impossible last character', payload: { code: `${code.slice(0, -1)}B` } },
     { label: 'extra whitespace', payload: { code: `${code} ` } },
     { label: 'trailing newline', payload: { code: `${code}\n` } },
     { label: 'shell punctuation within 43 characters', payload: { code: `${code.slice(1)};` } },
