@@ -401,14 +401,14 @@ describe('the connection the sender saw', () => {
   }
 
   it('comes with Linear and Jira drafts, but not GitHub ones', async () => {
-    for (const [provider, connection] of [['linear', 'integration:workspace:team'], ['jira', 'integration:cloud:100'], ['github', undefined]]) {
+    for (const [provider, connection] of [['linear', JSON.stringify(['integration', 'workspace', 'team'])], ['jira', JSON.stringify(['integration', 'cloud', '100'])], ['github', undefined]]) {
       const res = response()
       await call({ method: 'GET', query: { commentId: 'c', provider }, headers: {} }, res)
       expect((res.body as { connection?: string }).connection).toBe(connection)
     }
   })
 
-  it.each([['linear', 'integration:workspace:team'], ['jira', 'integration:cloud:100'], ['linear', undefined]])('lets %s send with %s', async (provider, connection) => {
+  it.each([['linear', JSON.stringify(['integration', 'workspace', 'team'])], ['jira', JSON.stringify(['integration', 'cloud', '100'])], ['linear', undefined]])('lets %s send with %s', async (provider, connection) => {
     expect((await send({ provider, connection })).statusCode).toBe(201)
   })
 
@@ -418,7 +418,7 @@ describe('the connection the sender saw', () => {
   ])('stops the send before any work when the project now has %s', async (_name, change) => {
     const before = await vi.mocked(getProjectIntegration)('p', 'linear')
     vi.mocked(getProjectIntegration).mockResolvedValue(change && { ...before!, ...change })
-    const res = await send({ connection: 'integration:workspace:team' })
+    const res = await send({ connection: JSON.stringify(['integration', 'workspace', 'team']) })
     expect(res.statusCode).toBe(409)
     expect(res.body).toMatchObject({ code: 'integration_changed' })
     expect(claimCommentExternalWork).not.toHaveBeenCalled()
@@ -426,7 +426,7 @@ describe('the connection the sender saw', () => {
     expect(createLinearIssue).not.toHaveBeenCalled()
   })
 
-  it.each([null, 1, ['integration:workspace:team']])('rejects a malformed value (%j)', async (connection) => {
+  it.each([null, 1, [JSON.stringify(['integration', 'workspace', 'team'])]])('rejects a malformed value (%j)', async (connection) => {
     const res = await send({ connection })
     expect(res.statusCode).toBe(400)
     expect(res.body).toEqual({ error: 'invalid_external_work_connection' })

@@ -174,6 +174,8 @@ it('uses the selected project for authenticated extension comments', async () =>
   vi.mocked(getExternalWorkDraft).mockResolvedValueOnce({ provider: 'github', connected: true, destination: null, existing: null, draft: { title: 'T', body: 'B' } })
   await expect(tracker.externalWork?.prepare('github', 'c1')).resolves.toEqual({ destination: 'github', title: 'T', body: 'B' })
   await expect(tracker.externalWork?.send('github', 'c1', { title: 'T', body: 'B' })).resolves.toEqual({ issueUrl: existing.issueUrl })
+  vi.mocked(getExternalWorkDraft).mockResolvedValueOnce({ provider: 'linear', connected: true, destination: 'Team', connection: 'team', existing: null, draft: { title: 'T', body: 'B' } })
+  await tracker.externalWork?.prepare('linear', 'c1')
   vi.mocked(sendExternalWork).mockResolvedValueOnce({ created: true } as never)
   await expect(tracker.externalWork?.send('linear', 'c1', { title: 'T', body: 'B' })).rejects.toThrow('Tracker did not return an issue URL')
 
@@ -421,21 +423,86 @@ it('keeps sending the connection the dialog showed until the draft is prepared a
   expect(sent()).toEqual(['a', 'a', 'b'])
 })
 
-it('keeps shown connections apart by account, provider and comment', async () => {
+it.each([
+  ['after the first refusal', 1], ['before the first try', 0],
+])('ignores an older draft that arrives late, %s', async (_name, triesBefore) => {
+  resolveProjectForPage.mockResolvedValue({ publicKey: 'project', name: 'Storefront', role: 'member', capabilities: ['integrations:send'] })
+  const prepared = { provider: 'linear' as const, connected: true, existing: null, draft: { title: 'Title', body: 'Body' } }
+  let answerOlder!: () => void
+  vi.mocked(getExternalWorkDraft)
+    .mockReturnValueOnce(new Promise((resolve) => { answerOlder = () => resolve({ ...prepared, destination: 'Team B', connection: 'b' }) }))
+    .mockResolvedValueOnce({ ...prepared, destination: 'Team A', connection: 'a' })
+  vi.mocked(sendExternalWork).mockRejectedValue(new Error('changed'))
+  const page: WidgetPage = { url: location.href.split('#')[0], width: 1000, height: 1000, scrollX: 0, scrollY: 0, liveIds: ['c1'], capture: vi.fn(), selecting: vi.fn(), track: vi.fn(), highlight: vi.fn() }
+  const view = setup(false, page)
+  const askForDraft = async () => {
+    await waitFor(() => expect(view.container.querySelector('[data-fw-pin]')).not.toBeNull())
+    fireEvent.keyDown(window, { key: 'f' })
+    fireEvent.click(await view.ui.findByRole('button', { name: 'More' }))
+    fireEvent.click(view.ui.getByRole('button', { name: 'Send to…' }))
+    fireEvent.click(await view.ui.findByRole('button', { name: 'Linear' }))
+  }
+  const create = async () => {
+    fireEvent.click(view.ui.getByRole('button', { name: 'Create issue' }))
+    expect(await view.ui.findByRole('alert')).toHaveTextContent('changed')
+  }
+  await askForDraft()
+  // The project's own widget appears on the page and leaves again, which mounts a new extension widget.
+  view.rerender(<ExtensionWidget activate={false} page={{ ...page, embeddedProjectIds: ['project'] }} />)
+  expect(view.container.querySelector('[data-fw-pin]')).toBeNull()
+  view.rerender(<ExtensionWidget activate={false} page={page} />)
+  await askForDraft()
+  expect(await view.ui.findByRole('dialog')).toHaveTextContent('Team A')
+
+  for (let tries = 0; tries < triesBefore; tries++) await create()
+  await act(async () => answerOlder())
+  expect(view.ui.getByRole('dialog')).toHaveTextContent('Team A')
+  await create()
+  expect(vi.mocked(sendExternalWork).mock.calls.map((call) => call[4])).toEqual(Array(triesBefore + 1).fill('a'))
+})
+
+it('sends only the latest draft of the same account, provider and comment', async () => {
   const tracker = (userId: string) => extensionComments({ publicKey: 'project', name: 'Storefront', capabilities: ['integrations:send'] }, 'shared', undefined, 'page', undefined, userId).externalWork!
   const draft = { title: 'T', body: 'B' }
-  vi.mocked(getExternalWorkDraft).mockImplementation(async (commentId, provider = 'github', userId) => ({
-    provider, connected: true, destination: 'Somewhere', existing: null, draft,
-    ...(provider === 'github' ? {} : { connection: `${userId} ${provider} ${commentId}` }),
-  }))
-  const targets = [['linear', 'one'], ['linear', 'two'], ['jira', 'one'], ['github', 'one']] as const
-  for (const [provider, commentId] of targets) await tracker('ada').prepare(provider, commentId)
-  for (const [provider, commentId] of targets) await tracker('ada').send(provider, commentId, draft)
-  await tracker('bea').send('linear', 'one', draft)
-  await tracker('bea').prepare('linear', 'one')
-  await tracker('bea').send('linear', 'one', draft)
-  expect(vi.mocked(sendExternalWork).mock.calls.map((call) => call[4]))
-    .toEqual(['ada linear one', 'ada linear two', 'ada jira one', undefined, undefined, 'bea linear one'])
+  const prepared = (provider: 'github' | 'linear' | 'jira', connection?: string) => ({ provider, connected: true, destination: 'Somewhere', existing: null, draft, connection })
+  const outOfDate = 'This draft is out of date, so nothing was sent. Copy any edits, then close this and open it again.'
+  vi.mocked(getExternalWorkDraft).mockImplementation(async (commentId, provider = 'github', userId) =>
+    prepared(provider, provider === 'github' ? undefined : `${userId} ${provider} ${commentId}`))
+
+  await tracker('ada').prepare('linear', 'one')
+  await expect(tracker('bea').send('linear', 'one', draft)).rejects.toThrow(outOfDate)
+  await expect(tracker('ada').send('jira', 'one', draft)).rejects.toThrow(outOfDate)
+  await expect(tracker('ada').send('linear', 'two', draft)).rejects.toThrow(outOfDate)
+  expect(sendExternalWork).not.toHaveBeenCalled()
+
+  // A failed send can be tried again. A finished one cannot.
+  vi.mocked(sendExternalWork).mockRejectedValueOnce(new Error('offline'))
+  await expect(tracker('ada').send('linear', 'one', draft)).rejects.toThrow('offline')
+  await tracker('ada').send('linear', 'one', draft)
+  await expect(tracker('ada').send('linear', 'one', draft)).rejects.toThrow(outOfDate)
+
+  await tracker('ada').prepare('linear', 'one')
+  await tracker('ada').prepare('jira', 'two')
+  await expect(tracker('ada').send('linear', 'one', draft)).rejects.toThrow(outOfDate)
+  await tracker('ada').send('jira', 'two', draft)
+  await tracker('ada').prepare('github', 'one')
+  await tracker('ada').send('github', 'one', draft)
+  expect(vi.mocked(sendExternalWork).mock.calls.map((call) => call[4])).toEqual(['ada linear one', 'ada linear one', 'ada jira two', undefined])
+
+  // Without a value to check, a Linear or Jira issue is never sent.
+  vi.mocked(getExternalWorkDraft).mockRejectedValueOnce(new Error('offline'))
+  await expect(tracker('ada').prepare('linear', 'one')).rejects.toThrow('offline')
+  await expect(tracker('ada').send('linear', 'one', draft)).rejects.toThrow(outOfDate)
+
+  // A send that finishes late leaves a newer draft alone.
+  let finish!: () => void
+  await tracker('ada').prepare('linear', 'one')
+  vi.mocked(sendExternalWork).mockReturnValueOnce(new Promise((resolve) => { finish = () => resolve({ issueUrl: 'https://linear.app/issue/1', createdAt: 'now', created: true }) }))
+  const sending = tracker('ada').send('linear', 'one', draft)
+  await tracker('ada').prepare('linear', 'two')
+  finish()
+  await sending
+  await expect(tracker('ada').send('linear', 'two', draft)).resolves.toEqual({ issueUrl: expect.any(String) })
 })
 
 it('keeps the handoff dialog recoverable across preparation and send failures', async () => {

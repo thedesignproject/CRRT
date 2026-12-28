@@ -4,6 +4,7 @@ vi.mock('./supabase.js', () => ({ getServiceSupabase: vi.fn() }))
 vi.mock('./jira.js', () => ({ refreshJiraToken: vi.fn() }))
 vi.mock('./linear.js', () => ({ refreshLinearToken: vi.fn() }))
 
+import { sameConnection } from './integration-connection.js'
 import { getJiraAccessToken } from './jira-connection.js'
 import { refreshJiraToken } from './jira.js'
 import { getLinearAccessToken } from './linear-connection.js'
@@ -190,6 +191,12 @@ describe.each([
     await expect(getToken(await read())).resolves.toBe('new-access')
     expect(refresh).toHaveBeenLastCalledWith('old-refresh')
   })
+})
+
+it('never treats two destinations as the same because their parts join alike', () => {
+  const connection = (workspaceId: string, containerId: string) => ({ id: 'connection', workspaceId, containerId }) as never
+  expect(sameConnection(connection('w:x', 'y'), connection('w', 'x:y'))).toBe(false)
+  expect(sameConnection(connection('w', 'x'), connection('w', 'x'))).toBe(true)
 })
 
 it('refreshes Jira tokens, which come without scopes', async () => {

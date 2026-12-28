@@ -16,7 +16,7 @@ function isUsable({ tokenExpiresAt }: StoredIntegration) {
 
 /** Identifies a connection and its destination. Clients send it back to prove which one the person saw. */
 export function connectionKey({ id, workspaceId, containerId }: StoredIntegration) {
-  return [id, workspaceId, containerId].join(':')
+  return JSON.stringify([id, workspaceId, containerId])
 }
 
 /** True while the project still sends to the connection and destination that `expected` was read from. */
