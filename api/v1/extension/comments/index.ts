@@ -1,7 +1,6 @@
 import type { VercelRequest, VercelResponse } from '@vercel/node'
 import { requireProjectCapability, requireUser } from '../../../_lib/auth.js'
-import { createExtensionComment, ExtensionCommentError, listExtensionComments } from '../../../_lib/extension-comments.js'
-import { feedbackVisibilityForRole, type FeedbackVisibility } from '../../../_lib/project-capabilities.js'
+import { createExtensionComment, ExtensionCommentError, listExtensionComments, requireFeedbackVisibility } from '../../../_lib/extension-comments.js'
 import { handleOptions, jsonError, methodNotAllowed, setCors } from '../../../_lib/http.js'
 import { widgetCommentList } from '../../../_lib/anchor.js'
 
@@ -22,21 +21,14 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       ? await requireProjectCapability(req, res, user, projectId, req.method === 'GET' ? 'feedback:read' : 'feedback:create')
       : null
     if (projectId && !access) return
-    const requestedVisibility = req.method === 'POST' && req.body?.visibility !== undefined
-      ? req.body.visibility
-      : 'shared'
-    if (requestedVisibility !== 'shared' && requestedVisibility !== 'internal') {
-      return jsonError(req, res, 400, 'visibility must be shared or internal')
-    }
-    const visibility: FeedbackVisibility = access
-      ? feedbackVisibilityForRole(access.role, requestedVisibility)
-      : 'shared'
     if (req.method === 'GET') {
       const result = await listExtensionComments(user.userId, { ...req.query, projectId }, access?.role === 'guest' ? 'shared' : undefined)
       setCors(req, res, METHODS)
       return res.status(200).json({ ...result, items: widgetCommentList(result.items, req.query.elementPointAnchors) })
     }
-    const result = await createExtensionComment(user.userId, req.body ?? {}, projectId, user.email, visibility)
+    const { visibility: requested = 'shared' } = req.body ?? {}
+    const visibility = requireFeedbackVisibility(requested, access?.role)
+    const result = await createExtensionComment(user.userId, req.body ?? {}, projectId, user.email, access ? visibility : 'shared')
     setCors(req, res, METHODS)
     return res.status(201).json(result)
   } catch (error) {

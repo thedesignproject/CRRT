@@ -1,7 +1,6 @@
 import type { VercelRequest, VercelResponse } from '@vercel/node'
 import { requireProjectCapability, requireProjectCommentCapability, requireUser } from '../../../_lib/auth.js'
-import { assignExtensionCommentToProject, deleteExtensionComment, ExtensionCommentError, getOwnedExtensionCommentScope, updateExtensionComment } from '../../../_lib/extension-comments.js'
-import { feedbackVisibilityForRole } from '../../../_lib/project-capabilities.js'
+import { assignExtensionCommentToProject, deleteExtensionComment, ExtensionCommentError, getOwnedExtensionCommentScope, requireFeedbackVisibility, updateExtensionComment } from '../../../_lib/extension-comments.js'
 import { getStringQuery, handleOptions, jsonError, methodNotAllowed, setCors } from '../../../_lib/http.js'
 
 const METHODS = ['PATCH', 'DELETE', 'OPTIONS']
@@ -43,15 +42,11 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       const projectId = projectCandidate.trim()
       const access = await requireProjectCapability(req, res, user, projectId, 'feedback:create')
       if (!access) return
-      const requestedVisibility = req.body?.visibility ?? 'shared'
-      if (requestedVisibility !== 'shared' && requestedVisibility !== 'internal') {
-        return jsonError(req, res, 400, 'visibility must be shared or internal')
-      }
       const result = await assignExtensionCommentToProject(
         user.userId,
         commentId,
         projectId,
-        feedbackVisibilityForRole(access.role, requestedVisibility),
+        requireFeedbackVisibility(req.body.visibility ?? 'shared', access.role),
       )
       setCors(req, res, METHODS)
       return res.status(200).json(result)
