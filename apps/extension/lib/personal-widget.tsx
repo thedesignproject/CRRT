@@ -162,7 +162,7 @@ export function ExtensionWidget({ activate, page }: { activate: boolean; page?: 
   // A changed email is still the same person, so only the ID decides ownership.
   const userId = identity && identity.userId
   const comments = useMemo(
-    () => project ? extensionComments(project, visibility, setVisibility, scope, setScope, userId ?? undefined) : localComments,
+    () => project && userId ? extensionComments(project, visibility, setVisibility, scope, setScope, userId) : localComments,
     [userId, project, scope, visibility],
   )
   const embeddedWidget = Boolean(
