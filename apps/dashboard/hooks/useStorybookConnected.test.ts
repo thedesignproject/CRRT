@@ -34,6 +34,15 @@ describe('useStorybookConnected', () => {
     expect(failed.result.current).toBeNull()
   })
 
+  it('keeps the known answer while a new token checks again', async () => {
+    mocks.get.mockResolvedValueOnce({ state: 'connected' }).mockReturnValueOnce(new Promise(() => {}))
+    const { result, rerender } = renderHook(({ token }) => useStorybookConnected('/api', token, 'a', true), { initialProps: { token: 'token' } })
+    await waitFor(() => expect(result.current).toBe(true))
+    rerender({ token: 'refreshed' })
+    expect(mocks.get).toHaveBeenLastCalledWith('/api', 'refreshed', 'a')
+    expect(result.current).toBe(true)
+  })
+
   it('ignores an answer that arrives after unmount', async () => {
     let resolve!: (value: { state: string }) => void
     mocks.get.mockReturnValue(new Promise((r) => { resolve = r }))

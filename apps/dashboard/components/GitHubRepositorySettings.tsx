@@ -11,6 +11,7 @@ import {
 import { cn } from '../lib/utils'
 import { ExternalLinkIcon } from './icons'
 import { Spinner } from './primitives'
+import { useLatestToken } from '../hooks/useLatestToken'
 
 type InstalledRepo = { owner: string; name: string; repoUrl: string }
 
@@ -66,6 +67,7 @@ export function GitHubRepositorySettings({ apiBase, accessToken, projectKey }: {
   accessToken: string
   projectKey: string
 }) {
+  const token = useLatestToken(accessToken)
   const [config, setConfig] = useState<GitHubRepoConfig | null>(null)
   const [loading, setLoading] = useState(true)
   const [busy, setBusy] = useState(false)
@@ -88,13 +90,13 @@ export function GitHubRepositorySettings({ apiBase, accessToken, projectKey }: {
     setLoading(true)
     setError(null)
     try {
-      setConfig(await getProjectRepoConfig(apiBase, accessToken, projectKey))
+      setConfig(await getProjectRepoConfig(apiBase, token.current!, projectKey))
     } catch (err) {
       setError(errorMessage(err, 'Failed to load the GitHub connection'))
     } finally {
       setLoading(false)
     }
-  }, [apiBase, accessToken, projectKey])
+  }, [apiBase, token, projectKey])
 
   useEffect(() => { void loadConfig() }, [loadConfig])
 
@@ -177,9 +179,10 @@ export function GitHubRepositorySettings({ apiBase, accessToken, projectKey }: {
       setInstallationToken(null)
       setRepos([])
     } catch (err) {
+      if (!token.current) return
       const message = errorMessage(err, 'Failed to connect the repository')
       try {
-        setConfig(await getProjectRepoConfig(apiBase, accessToken, projectKey))
+        setConfig(await getProjectRepoConfig(apiBase, token.current, projectKey))
       } catch {
         // Keep the existing config; the original connect error is actionable.
       }

@@ -2,21 +2,24 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { disconnectJira, getJiraIntegration, selectJiraProject, type ProjectTrackerIntegration } from '../api'
 import { cn } from '../lib/utils'
 import { Spinner } from './primitives'
+import { useLatestToken } from '../hooks/useLatestToken'
 
 const button = 'inline-flex items-center justify-center rounded-md px-3 py-2 text-xs font-semibold transition-all disabled:opacity-50'
 
 export function JiraIntegrationSettings({ apiBase, accessToken, projectKey }: { apiBase: string; accessToken: string; projectKey: string }) {
+  const token = useLatestToken(accessToken)
   const [integration, setIntegration] = useState<ProjectTrackerIntegration | null>(null)
   const [loading, setLoading] = useState(true)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const popup = useRef<Window | null>(null)
   const load = useCallback(async () => {
+    if (!token.current) return
     setLoading(true); setError(null)
-    try { setIntegration(await getJiraIntegration(apiBase, accessToken, projectKey)) }
+    try { setIntegration(await getJiraIntegration(apiBase, token.current, projectKey)) }
     catch { setError('Could not load the Jira connection.') }
     finally { setLoading(false) }
-  }, [accessToken, apiBase, projectKey])
+  }, [token, apiBase, projectKey])
   useEffect(() => { void load() }, [load])
   useEffect(() => {
     const callbackOrigin = new URL(apiBase, window.location.href).origin
@@ -45,6 +48,7 @@ export function JiraIntegrationSettings({ apiBase, accessToken, projectKey }: { 
     setBusy(true); setError(null)
     try {
       const response = await getJiraIntegration(apiBase, accessToken, projectKey, true)
+      if (!token.current) return
       if (!response.authorizeUrl || new URL(response.authorizeUrl).origin !== 'https://auth.atlassian.com') throw new Error('invalid_authorize_url')
       popup.current = window.open(response.authorizeUrl, 'crrt-jira-connect')
       if (!popup.current) throw new Error('popup_blocked')

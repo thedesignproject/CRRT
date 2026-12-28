@@ -9,6 +9,7 @@ import { mocksEnabled } from '../lib/mocks'
 import { cn } from '../lib/utils'
 import { ExternalLinkIcon } from './icons'
 import { Spinner } from './primitives'
+import { useLatestToken } from '../hooks/useLatestToken'
 
 type LocalState = StorybookIntegration | {
   state: 'authentication_required' | 'error'
@@ -77,6 +78,7 @@ export function StorybookIntegrationSettings({
   navigateToCheckout = (url) => window.location.assign(url),
   onConnectedChange,
 }: StorybookIntegrationSettingsProps) {
+  const token = useLatestToken(accessToken)
   const [integration, setIntegration] = useState<LocalState | null>(null)
   const [busy, setBusy] = useState(false)
   const [copyState, setCopyState] = useState<'idle' | 'copied' | 'error'>('idle')
@@ -104,7 +106,7 @@ export function StorybookIntegrationSettings({
         currentIntegration.current = next
       } else {
         next = await getStorybookIntegration(
-          apiBase, accessToken, projectKey,
+          apiBase, token.current!, projectKey,
           currentIntegration.current?.state === 'waiting' ? currentIntegration.current : undefined,
         )
       }
@@ -117,7 +119,7 @@ export function StorybookIntegrationSettings({
     } finally {
       if (request === sequence.current) setBusy(false)
     }
-  }, [accessToken, apiBase, canManage, projectKey])
+  }, [token, apiBase, canManage, projectKey])
 
   const connected = integration ? integration.state === 'connected' : null
   useEffect(() => {

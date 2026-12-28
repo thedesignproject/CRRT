@@ -8,8 +8,8 @@ import { mocksEnabled } from '../lib/mocks'
  */
 export function useStorybookConnected(apiBase: string, accessToken: string, projectKey: string, enabled: boolean): boolean | null {
   const [connected, setConnected] = useState<boolean | null>(null)
+  useEffect(() => { setConnected(null) }, [apiBase, projectKey, enabled])
   useEffect(() => {
-    setConnected(null)
     if (!enabled || !projectKey || mocksEnabled) return
     let active = true
     getStorybookIntegration(apiBase, accessToken, projectKey).then(

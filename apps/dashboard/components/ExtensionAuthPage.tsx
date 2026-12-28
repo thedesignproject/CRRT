@@ -5,18 +5,19 @@ import { asset } from '../lib/routes'
 import { LoginPage } from './LoginPage'
 import { Spinner } from './primitives'
 
-export function ExtensionAuthPage({ apiBase, accessToken }: { apiBase: string; accessToken: string | null }) {
+export function ExtensionAuthPage({ apiBase, accessToken, userId }: { apiBase: string; accessToken: string | null; userId: string | null }) {
   const search = window.location.search
+  // A handoff belongs to the person, so a new token for the same person keeps the one already open.
   const scope = useMemo(
-    () => ({ apiBase, accessToken, search, request: parseExtensionAuthRequest(search) }),
-    [apiBase, accessToken, search],
+    () => ({ apiBase, userId, search, request: parseExtensionAuthRequest(search) }),
+    [apiBase, userId, search],
   )
   const inFlight = useRef<{ scope: typeof scope; pending: Promise<string> } | null>(null)
   const [failure, setFailure] = useState<{ scope: typeof scope; message: string } | null>(null)
   const parsed = scope.request
 
   useLayoutEffect(() => {
-    const { apiBase, accessToken, request, search } = scope
+    const { apiBase, request, search } = scope
     if (!accessToken || !request) {
       inFlight.current = null
       return

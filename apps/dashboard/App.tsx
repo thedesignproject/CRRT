@@ -108,7 +108,7 @@ function AppRoutes() {
   if (pathname === '/widget-auth') return <WidgetAuthPage apiBase={API_BASE} accessToken={session?.access_token ?? null} />
 
   if (pathname === '/extension-auth') {
-    return <ExtensionAuthPage apiBase={API_BASE} accessToken={session?.access_token ?? null} />
+    return <ExtensionAuthPage apiBase={API_BASE} accessToken={session?.access_token ?? null} userId={user?.id ?? null} />
   }
 
   if (!session || !user) {
@@ -296,6 +296,7 @@ function AuthenticatedApp({ accessToken, user, onSignOut }: { accessToken: strin
     bulkGeneration.current++
     setBulkActionBusy(false)
     clearReadyUndo()
+    return () => { bulkGeneration.current++ }
   }, [selectedProject, view, accessToken, clearReadyUndo])
   const [inboxUndo,setInboxUndo]=useState<{actor:string;projectId:string;items:InboxUndoItem[]}|null>(null)
   const [readyUndo, setReadyUndo] = useState<Array<Comment & { undoVersion: string; undoImplementation?: ImplStatus; undoToken?: string; undoAction?: 'reopen' | 'reject' }>>([])

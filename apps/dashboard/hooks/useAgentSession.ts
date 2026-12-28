@@ -45,6 +45,8 @@ export function useAgentSession(apiBase: string, accessToken: string, projectId:
   const previous = contextRef.current
   const contextChanged = previous.apiBase !== apiBase || previous.projectId !== projectId || previous.ownerId !== ownerId
   contextRef.current = { apiBase, projectId, ownerId, generation: previous.generation + (contextChanged ? 1 : 0) }
+  // Closing the dashboard (another person signed in, or sign-out) also ends any copy still waiting.
+  useEffect(() => () => { contextRef.current = { ...contextRef.current, generation: contextRef.current.generation + 1 } }, [])
   const [session, setSession] = useState<AgentSession | null>(null)
   const [projectName, setProjectName] = useState<string | null>(null)
   const [shareState, setShareState] = useState<ShareState | null>(null)

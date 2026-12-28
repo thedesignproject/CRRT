@@ -31,21 +31,21 @@ beforeEach(() => {
 describe('ExtensionAuthPage', () => {
   it('keeps the hosted flow on the same route while the user signs up', () => {
     window.history.replaceState({}, '', `/dashboard/extension-auth${search('b', 'signup')}`)
-    render(<ExtensionAuthPage apiBase="https://crrt.ai/api" accessToken={null} />)
+    render(<ExtensionAuthPage apiBase="https://crrt.ai/api" accessToken={null} userId={null} />)
     expect(screen.getByTestId('login')).toHaveTextContent('"initialMode":"signup"')
     expect(screen.getByTestId('login')).toHaveTextContent('/dashboard/extension-auth')
   })
 
   it('rejects malformed launch parameters before authentication', () => {
     window.history.replaceState({}, '', '/dashboard/extension-auth?state=bad')
-    render(<ExtensionAuthPage apiBase="https://crrt.ai/api" accessToken={null} />)
+    render(<ExtensionAuthPage apiBase="https://crrt.ai/api" accessToken={null} userId={null} />)
     expect(screen.getByRole('heading', { name: 'This sign-in link is invalid' })).toBeInTheDocument()
     expect(createExtensionAuthHandoff).not.toHaveBeenCalled()
   })
 
   it('does not request a handoff for malformed authenticated launches', () => {
     window.history.replaceState({}, '', '/dashboard/extension-auth?state=bad')
-    render(<ExtensionAuthPage apiBase="https://crrt.ai/api" accessToken="access" />)
+    render(<ExtensionAuthPage apiBase="https://crrt.ai/api" accessToken="access" userId="user" />)
     expect(screen.getByRole('heading', { name: 'This sign-in link is invalid' })).toBeInTheDocument()
     expect(createExtensionAuthHandoff).not.toHaveBeenCalled()
   })
@@ -53,7 +53,7 @@ describe('ExtensionAuthPage', () => {
   it('creates one handoff under strict rendering and returns to Chrome', async () => {
     const replace = vi.spyOn(window.location, 'replace').mockImplementation(() => {})
     createExtensionAuthHandoff.mockResolvedValue({ redirectUrl: `${redirectUri}?code=${'c'.repeat(43)}&state=${'a'.repeat(43)}` })
-    render(<StrictMode><ExtensionAuthPage apiBase="https://crrt.ai/api" accessToken="access" /></StrictMode>)
+    render(<StrictMode><ExtensionAuthPage apiBase="https://crrt.ai/api" accessToken="access" userId="user" /></StrictMode>)
     expect(screen.getByLabelText('Connecting')).toBeInTheDocument()
     await waitFor(() => expect(replace).toHaveBeenCalledOnce())
     expect(createExtensionAuthHandoff).toHaveBeenCalledOnce()
@@ -65,10 +65,10 @@ describe('ExtensionAuthPage', () => {
     createExtensionAuthHandoff
       .mockResolvedValueOnce({ redirectUrl: returnUrl('c') })
       .mockResolvedValueOnce({ redirectUrl: returnUrl('d') })
-    const { rerender } = render(<ExtensionAuthPage apiBase="/api" accessToken="account-a" />)
+    const { rerender } = render(<ExtensionAuthPage apiBase="/api" accessToken="account-a" userId="a" />)
     await waitFor(() => expect(replace).toHaveBeenCalledWith(returnUrl('c')))
 
-    rerender(<ExtensionAuthPage apiBase="/api" accessToken="account-b" />)
+    rerender(<ExtensionAuthPage apiBase="/api" accessToken="account-b" userId="b" />)
 
     await waitFor(() => expect(replace).toHaveBeenLastCalledWith(returnUrl('d')))
     expect(createExtensionAuthHandoff).toHaveBeenCalledTimes(2)
@@ -76,20 +76,20 @@ describe('ExtensionAuthPage', () => {
   })
 
   it.each([
-    { name: 'account', apiBase: '/api', token: 'account-b', query: search(), callback: redirectUri, state: 'a' },
-    { name: 'API base', apiBase: '/other', token: 'account-a', query: search(), callback: redirectUri, state: 'a' },
-    { name: 'challenge', apiBase: '/api', token: 'account-a', query: search('a', 'signin', { code_challenge: 'q'.repeat(43) }), callback: redirectUri, state: 'a' },
-    { name: 'redirect URI', apiBase: '/api', token: 'account-a', query: search('a', 'signin', { redirect_uri: `https://${'b'.repeat(32)}.chromiumapp.org/crrt-auth` }), callback: `https://${'b'.repeat(32)}.chromiumapp.org/crrt-auth`, state: 'a' },
-    { name: 'state', apiBase: '/api', token: 'account-a', query: search('b'), callback: redirectUri, state: 'b' },
-  ])('ignores an older pending response after the $name changes', async ({ apiBase, token, query, callback, state }) => {
+    { name: 'account', apiBase: '/api', token: 'account-b', userId: 'b', query: search(), callback: redirectUri, state: 'a' },
+    { name: 'API base', apiBase: '/other', token: 'account-a', userId: 'a', query: search(), callback: redirectUri, state: 'a' },
+    { name: 'challenge', apiBase: '/api', token: 'account-a', userId: 'a', query: search('a', 'signin', { code_challenge: 'q'.repeat(43) }), callback: redirectUri, state: 'a' },
+    { name: 'redirect URI', apiBase: '/api', token: 'account-a', userId: 'a', query: search('a', 'signin', { redirect_uri: `https://${'b'.repeat(32)}.chromiumapp.org/crrt-auth` }), callback: `https://${'b'.repeat(32)}.chromiumapp.org/crrt-auth`, state: 'a' },
+    { name: 'state', apiBase: '/api', token: 'account-a', userId: 'a', query: search('b'), callback: redirectUri, state: 'b' },
+  ])('ignores an older pending response after the $name changes', async ({ apiBase, token, userId, query, callback, state }) => {
     const replace = vi.spyOn(window.location, 'replace').mockImplementation(() => {})
     const first = deferredHandoff()
     const second = deferredHandoff()
     createExtensionAuthHandoff.mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise)
-    const { rerender } = render(<ExtensionAuthPage apiBase="/api" accessToken="account-a" />)
+    const { rerender } = render(<ExtensionAuthPage apiBase="/api" accessToken="account-a" userId="a" />)
 
     window.history.replaceState({}, '', `/dashboard/extension-auth${query}`)
-    rerender(<ExtensionAuthPage apiBase={apiBase} accessToken={token} />)
+    rerender(<ExtensionAuthPage apiBase={apiBase} accessToken={token} userId={userId} />)
     expect(createExtensionAuthHandoff).toHaveBeenCalledTimes(2)
     expect(createExtensionAuthHandoff).toHaveBeenLastCalledWith(apiBase, token, {
       state: state.repeat(43),
@@ -103,11 +103,38 @@ describe('ExtensionAuthPage', () => {
     expect(replace).toHaveBeenCalledExactlyOnceWith(returnUrl('d', state, callback))
   })
 
+  it('keeps the open handoff, and its answer, when the same person gets a new token', async () => {
+    const replace = vi.spyOn(window.location, 'replace').mockImplementation(() => {})
+    const pending = deferredHandoff()
+    createExtensionAuthHandoff.mockReturnValueOnce(pending.promise).mockRejectedValue(new Error('second handoff'))
+    const { rerender } = render(<ExtensionAuthPage apiBase="/api" accessToken="account-a" userId="a" />)
+    rerender(<ExtensionAuthPage apiBase="/api" accessToken="account-a-refreshed" userId="a" />)
+    await act(async () => { pending.resolve({ redirectUrl: returnUrl('c') }); await pending.promise })
+    rerender(<ExtensionAuthPage apiBase="/api" accessToken="account-a-again" userId="a" />)
+
+    expect(createExtensionAuthHandoff).toHaveBeenCalledOnce()
+    expect(replace).toHaveBeenCalledExactlyOnceWith(returnUrl('c'))
+    expect(screen.queryByText('second handoff')).not.toBeInTheDocument()
+  })
+
+  it('starts over for the next person after a sign-out', async () => {
+    const replace = vi.spyOn(window.location, 'replace').mockImplementation(() => {})
+    const first = deferredHandoff()
+    const second = deferredHandoff()
+    createExtensionAuthHandoff.mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise)
+    const { rerender } = render(<ExtensionAuthPage apiBase="/api" accessToken="account-a" userId="a" />)
+    rerender(<ExtensionAuthPage apiBase="/api" accessToken={null} userId={null} />)
+    rerender(<ExtensionAuthPage apiBase="/api" accessToken="account-b" userId="b" />)
+    await act(async () => { second.resolve({ redirectUrl: returnUrl('d') }); await second.promise })
+    await act(async () => { first.resolve({ redirectUrl: returnUrl('c') }); await first.promise })
+    expect(replace).toHaveBeenCalledExactlyOnceWith(returnUrl('d'))
+  })
+
   it('does not navigate if the launch query has changed before the page rerenders', async () => {
     const replace = vi.spyOn(window.location, 'replace').mockImplementation(() => {})
     const pending = deferredHandoff()
     createExtensionAuthHandoff.mockReturnValue(pending.promise)
-    render(<ExtensionAuthPage apiBase="/api" accessToken="account-a" />)
+    render(<ExtensionAuthPage apiBase="/api" accessToken="account-a" userId="a" />)
     window.history.replaceState({}, '', `/dashboard/extension-auth${search('b')}`)
 
     await act(async () => { pending.resolve({ redirectUrl: returnUrl('c') }); await pending.promise })
@@ -118,11 +145,11 @@ describe('ExtensionAuthPage', () => {
     createExtensionAuthHandoff.mockRejectedValueOnce(new Error('Previous request failed'))
     const next = deferredHandoff()
     createExtensionAuthHandoff.mockReturnValueOnce(next.promise)
-    const { rerender } = render(<ExtensionAuthPage apiBase="/api" accessToken="account-a" />)
+    const { rerender } = render(<ExtensionAuthPage apiBase="/api" accessToken="account-a" userId="a" />)
     expect(await screen.findByText('Previous request failed')).toBeInTheDocument()
-    rerender(<ExtensionAuthPage apiBase="/api" accessToken={null} />)
+    rerender(<ExtensionAuthPage apiBase="/api" accessToken={null} userId={null} />)
     expect(screen.getByTestId('login')).toBeInTheDocument()
-    rerender(<ExtensionAuthPage apiBase="/api" accessToken="account-a" />)
+    rerender(<ExtensionAuthPage apiBase="/api" accessToken="account-a" userId="a" />)
     expect(screen.queryByText('Previous request failed')).not.toBeInTheDocument()
     expect(screen.getByLabelText('Connecting')).toBeInTheDocument()
     expect(createExtensionAuthHandoff).toHaveBeenCalledTimes(2)
@@ -133,11 +160,11 @@ describe('ExtensionAuthPage', () => {
     createExtensionAuthHandoff
       .mockResolvedValueOnce({ redirectUrl: returnUrl('c') })
       .mockResolvedValueOnce({ redirectUrl: returnUrl('d') })
-    const first = render(<ExtensionAuthPage apiBase="/api" accessToken="account-a" />)
+    const first = render(<ExtensionAuthPage apiBase="/api" accessToken="account-a" userId="a" />)
     await waitFor(() => expect(replace).toHaveBeenCalledWith(returnUrl('c')))
     first.unmount()
 
-    render(<ExtensionAuthPage apiBase="/api" accessToken="account-a" />)
+    render(<ExtensionAuthPage apiBase="/api" accessToken="account-a" userId="a" />)
     await waitFor(() => expect(replace).toHaveBeenLastCalledWith(returnUrl('d')))
     expect(createExtensionAuthHandoff).toHaveBeenCalledTimes(2)
   })
@@ -145,13 +172,13 @@ describe('ExtensionAuthPage', () => {
   it('shows specific and fallback handoff failures', async () => {
     window.history.replaceState({}, '', `/dashboard/extension-auth${search('d')}`)
     createExtensionAuthHandoff.mockRejectedValueOnce(new Error('Extension is not allowed'))
-    let view = render(<ExtensionAuthPage apiBase="https://crrt.ai/api" accessToken="access" />)
+    let view = render(<ExtensionAuthPage apiBase="https://crrt.ai/api" accessToken="access" userId="user" />)
     expect(await screen.findByText('Extension is not allowed')).toBeInTheDocument()
     view.unmount()
 
     window.history.replaceState({}, '', `/dashboard/extension-auth${search('e')}`)
     createExtensionAuthHandoff.mockRejectedValueOnce('offline')
-    view = render(<ExtensionAuthPage apiBase="https://crrt.ai/api" accessToken="access" />)
+    view = render(<ExtensionAuthPage apiBase="https://crrt.ai/api" accessToken="access" userId="user" />)
     expect(await screen.findByText('Could not connect the extension')).toBeInTheDocument()
     view.unmount()
   })
@@ -159,14 +186,14 @@ describe('ExtensionAuthPage', () => {
   it('rejects an invalid server callback and ignores failures after unmount', async () => {
     window.history.replaceState({}, '', `/dashboard/extension-auth${search('f')}`)
     createExtensionAuthHandoff.mockResolvedValueOnce({ redirectUrl: 'https://evil.example/callback' })
-    let view = render(<ExtensionAuthPage apiBase="https://crrt.ai/api" accessToken="access" />)
+    let view = render(<ExtensionAuthPage apiBase="https://crrt.ai/api" accessToken="access" userId="user" />)
     expect(await screen.findByText('CRRT returned an invalid extension callback')).toBeInTheDocument()
     view.unmount()
 
     window.history.replaceState({}, '', `/dashboard/extension-auth${search('g')}`)
     let reject!: (cause: unknown) => void
     createExtensionAuthHandoff.mockReturnValueOnce(new Promise((_, fail) => { reject = fail }))
-    view = render(<ExtensionAuthPage apiBase="https://crrt.ai/api" accessToken="access" />)
+    view = render(<ExtensionAuthPage apiBase="https://crrt.ai/api" accessToken="access" userId="user" />)
     view.unmount()
     reject(new Error('late failure'))
     await Promise.resolve()

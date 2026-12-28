@@ -180,3 +180,25 @@ describe('<GitHubRepositorySettings />', () => {
     expect(fetchMock).toHaveBeenCalledTimes(2)
   })
 })
+
+it('finishes a GitHub window opened before a new token, and requests nothing after closing', async () => {
+  let failConnect!: () => void
+  const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
+    if (init?.method === 'PATCH') return new Promise<Response>((resolve) => { failConnect = () => resolve(json({ error: 'offline' }, 500)) })
+    return url.endsWith('/repo-config') ? json(null) : json({ installUrl: 'https://github.com/apps/crrt/installations/new?state=fresh', installations: [] })
+  })
+  vi.stubGlobal('fetch', fetchMock)
+  const popup = { closed: false } as Window
+  vi.spyOn(window, 'open').mockReturnValue(popup)
+  const view = render(<GitHubRepositorySettings {...props} />)
+  fireEvent.click(await screen.findByRole('button', { name: 'Connect GitHub' }))
+  fireEvent.click(await screen.findByRole('button', { name: 'Install the CRRT GitHub App' }))
+  view.rerender(<GitHubRepositorySettings {...props} accessToken="refreshed" />)
+  act(() => { window.dispatchEvent(new MessageEvent('message', { origin: API, source: popup, data: installMessage() })) })
+  fireEvent.click(await screen.findByRole('button', { name: 'Connect repository' }))
+  await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(3))
+  expect(fetchMock.mock.lastCall![1]!.headers).toMatchObject({ Authorization: 'Bearer refreshed' })
+  view.unmount()
+  await act(async () => failConnect())
+  expect(fetchMock).toHaveBeenCalledTimes(3)
+})

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import {
   checkProjectKeyAvailability as apiCheckAvailability,
   claimProject as apiClaimProject,
@@ -8,12 +8,15 @@ import {
 } from '../api'
 import { getMockProjects, mocksEnabled } from '../lib/mocks'
 import { slugify } from '../lib/utils'
+import type { ProjectUpdate } from './useProjectSettings'
+import { useLatestToken } from './useLatestToken'
 
 export interface UseProjectsResult {
   projects: Project[]
   loading: boolean
   error: string | null
-  refresh: () => Promise<void>
+  /** Reloads the list, showing `updated` (a change the server just saved) right away. */
+  refresh: (updated?: ProjectUpdate) => Promise<void>
   claimProject: (projectKey: string, name: string) => Promise<Project>
   checkAvailability: (key: string) => Promise<ProjectKeyAvailability>
 }
@@ -23,7 +26,13 @@ export function useProjects(apiBase: string, accessToken: string): UseProjectsRe
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
 
-  const refresh = useCallback(async () => {
+  const token = useLatestToken(accessToken)
+  const sequence = useRef(0)
+
+  const refresh = useCallback(async (updated?: ProjectUpdate) => {
+    if (!token.current) return
+    if (updated) setProjects((prev) => prev.map((project) => project.publicKey === updated.publicKey ? { ...project, ...updated } : project))
+    const request = ++sequence.current
     setLoading(true)
     setError(null)
     if (mocksEnabled) {
@@ -32,18 +41,19 @@ export function useProjects(apiBase: string, accessToken: string): UseProjectsRe
       return
     }
     try {
-      const data = await listProjects(apiBase, accessToken)
-      setProjects(data)
+      const data = await listProjects(apiBase, token.current)
+      // An older read may predate a save, so only the newest one counts.
+      if (request === sequence.current) setProjects(data)
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to load projects')
+      if (request === sequence.current) setError(err instanceof Error ? err.message : 'Failed to load projects')
     } finally {
-      setLoading(false)
+      if (request === sequence.current) setLoading(false)
     }
-  }, [apiBase, accessToken])
+  }, [apiBase, token])
 
   useEffect(() => {
     refresh()
-  }, [refresh])
+  }, [refresh, accessToken])
 
   const checkAvailability = useCallback(async (key: string): Promise<ProjectKeyAvailability> => {
     if (mocksEnabled) {

@@ -296,3 +296,13 @@ describe('StorybookIntegrationSettings', () => {
     expect(getStorybookIntegration).not.toHaveBeenCalled()
   })
 })
+
+it('keeps the connection command on screen when the session gets a new token', async () => {
+  const view = render(<StorybookIntegrationSettings {...props} />)
+  fireEvent.click(await screen.findByRole('button', { name: 'Connect Storybook' }))
+  await screen.findByText('Run this in your Storybook project')
+  view.rerender(<StorybookIntegrationSettings {...props} accessToken="refreshed" />)
+  expect(screen.getByText('Run this in your Storybook project')).toBeInTheDocument()
+  fireEvent.click(screen.getByRole('button', { name: 'Check connection' }))
+  await waitFor(() => expect(getStorybookIntegration).toHaveBeenLastCalledWith('/api', 'refreshed', 'demo', expect.anything()))
+})

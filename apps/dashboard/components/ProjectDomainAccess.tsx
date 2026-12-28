@@ -1,6 +1,7 @@
 import { useCallback, useMemo, useState } from 'react'
 import { domainAccessApi, type AccessRequest, type AccessRole } from '../domain-access-api'
 import { useAccessResource } from '../hooks/useAccessResource'
+import { useLatestToken } from '../hooks/useLatestToken'
 
 const button = 'rounded-md border border-border px-3 py-2 text-xs font-semibold hover:bg-accent focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary disabled:opacity-50'
 const input = 'min-w-0 rounded-md border border-border bg-background px-3 py-2 text-sm focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary'
@@ -9,10 +10,12 @@ export function ProjectDomainAccess({ apiBase, accessToken, projectKey, onMember
   apiBase: string; accessToken: string; projectKey: string; onMembersChanged: () => void
 }) {
   const api = useMemo(() => domainAccessApi(apiBase, accessToken), [apiBase, accessToken])
+  const token = useLatestToken(accessToken)
   const load = useCallback(async () => {
+    const api = domainAccessApi(apiBase, token.current!)
     const [domains, requests] = await Promise.all([api.domains(projectKey), api.requests(projectKey)])
     return { domains, requests }
-  }, [api, projectKey])
+  }, [apiBase, token, projectKey])
   const state = useAccessResource(load)
   const [domain, setDomain] = useState('')
   const disabled = state.loading || state.busy

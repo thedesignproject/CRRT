@@ -162,3 +162,31 @@ describe('<LinearIntegrationSettings />', () => {
     expect(screen.getByRole('button', { name: 'Connect Linear' })).toBeEnabled()
   })
 })
+
+it('does not open Linear for an answer that arrives after Settings closed', async () => {
+  let answer!: (value: never) => void
+  vi.mocked(getLinearIntegration)
+    .mockResolvedValueOnce({ provider: 'linear', connected: false, destinations: [] })
+    .mockReturnValueOnce(new Promise((resolve) => { answer = resolve }))
+  const open = vi.spyOn(window, 'open').mockReturnValue(null)
+  const view = render(<LinearIntegrationSettings {...props} />)
+  fireEvent.click(await screen.findByRole('button', { name: 'Connect Linear' }))
+  view.unmount()
+  await act(async () => answer({ provider: 'linear', connected: false, destinations: [], authorizeUrl: 'https://linear.app/oauth/authorize?state=signed' } as never))
+  expect(open).not.toHaveBeenCalled()
+})
+
+it('keeps the Linear connection on screen through a new token, and requests nothing after closing', async () => {
+  let disconnected!: () => void
+  vi.mocked(getLinearIntegration).mockResolvedValue(connected)
+  vi.mocked(disconnectLinear).mockReturnValue(new Promise((resolve) => { disconnected = () => resolve(undefined as never) }))
+  const view = render(<LinearIntegrationSettings {...props} />)
+  await screen.findByText(connected.workspace)
+  view.rerender(<LinearIntegrationSettings {...props} accessToken="refreshed" />)
+  expect(screen.getByText(connected.workspace)).toBeInTheDocument()
+  fireEvent.click(screen.getByRole('button', { name: 'Disconnect' }))
+  expect(disconnectLinear).toHaveBeenCalledWith(props.apiBase, 'refreshed', props.projectKey)
+  view.unmount()
+  await act(async () => disconnected())
+  expect(getLinearIntegration).toHaveBeenCalledOnce()
+})

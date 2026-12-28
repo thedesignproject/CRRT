@@ -228,7 +228,6 @@ function renderSettings(onProjectUpdated?: () => void) {
 
 it.each([
   { apiBase: '/alternate' },
-  { token: 'account-b' },
   { userId: 'member-a' },
 ])('hides current settings while a new scope loads after %j changes', async (change) => {
   const next = deferred<ProjectMember[]>()
@@ -308,31 +307,9 @@ it('drops a save result after switching accounts on the same project', async () 
   await waitFor(() => expect(result.current.loading).toBe(false))
   await act(async () => {
     pending.resolve(repoConfig('a', 'new instructions'))
-    await expect(saving).resolves.toBeNull()
+    await expect(saving).resolves.toBeUndefined()
   })
   expect(result.current.repoConfig).toBeNull()
-})
-
-it('updates instructions in the current scope and ignores an older save when a new refresh wins', async () => {
-  vi.mocked(listProjectMembers).mockResolvedValue([admin('a')])
-  vi.mocked(getProjectRepoConfig).mockResolvedValueOnce(repoConfig('a', 'initial'))
-    .mockResolvedValueOnce(repoConfig('a', 'refreshed'))
-  vi.mocked(updateProjectRepoConfig).mockResolvedValueOnce(repoConfig('a', 'saved'))
-  const { result } = renderSettings()
-  await waitFor(() => expect(result.current.loading).toBe(false))
-
-  await act(() => result.current.saveAgentInstructions('saved'))
-  expect(result.current.repoConfig?.agentInstructions).toBe('saved')
-
-  const pending = deferred<RepoConfig>()
-  vi.mocked(updateProjectRepoConfig).mockReturnValueOnce(pending.promise)
-  const saving = result.current.saveAgentInstructions('obsolete')
-  await act(() => result.current.refresh())
-  await act(async () => {
-    pending.resolve(repoConfig('a', 'obsolete'))
-    await expect(saving).resolves.toBeNull()
-  })
-  expect(result.current.repoConfig?.agentInstructions).toBe('refreshed')
 })
 
 it('keeps a newer refresh when two same-scope refreshes complete out of order', async () => {
@@ -350,34 +327,198 @@ it('does not request settings without a project', () => {
   expect(listProjectMembers).not.toHaveBeenCalled()
 })
 
-it.each([
-  { method: 'rename', setup: renameProject, run: (state: ReturnType<typeof useProjectSettings>) => state.rename('Updated') },
-  { method: 'updateAllowedOrigins', setup: updateProjectAllowedOrigins, run: (state: ReturnType<typeof useProjectSettings>) => state.updateAllowedOrigins([]) },
-])('only notifies the current project list after $method', async ({ setup, run }) => {
-  const project: Project = { publicKey: 'a', slug: 'a', name: 'Updated', allowedOrigins: [], createdAt: '', updatedAt: '' }
-  vi.mocked(listProjectMembers).mockResolvedValue([])
-  const updated = vi.fn()
-  const pending = deferred<Project>()
-  vi.mocked(setup).mockResolvedValueOnce(project).mockReturnValueOnce(pending.promise).mockResolvedValueOnce(project)
-  const { result, rerender } = renderSettings(updated)
-  await act(() => run(result.current))
-  expect(updated).toHaveBeenCalledOnce()
-  const saving = run(result.current)
-  rerender({ ...initialScope, token: 'account-b' })
-  await act(async () => { pending.resolve(project); await saving })
-  expect(updated).toHaveBeenCalledOnce()
-
-  const withoutCallback = renderSettings()
-  await act(() => run(withoutCallback.result.current))
-})
-
 it('only exposes a settings load error for the scope that received it', async () => {
   const next = deferred<ProjectMember[]>()
   vi.mocked(listProjectMembers).mockRejectedValueOnce(new Error('Project settings unavailable')).mockReturnValueOnce(next.promise)
   const { result, rerender } = renderSettings()
   await waitFor(() => expect(result.current.error).toBe('Project settings unavailable'))
-  rerender({ ...initialScope, token: 'account-b' })
+  rerender({ ...initialScope, token: 'account-b', userId: 'member-a' })
   expect(result.current.error).toBeNull()
   await act(async () => { next.resolve([]); await next.promise })
   expect(result.current).toMatchObject({ error: null, loading: false })
+})
+
+describe('when the same person gets a new token', () => {
+  const refreshed = { ...initialScope, token: 'account-a-refreshed' }
+
+  async function openSettings(onProjectUpdated?: () => void) {
+    vi.mocked(listProjectMembers).mockResolvedValue([admin('a')])
+    vi.mocked(getProjectRepoConfig).mockResolvedValue(repoConfig('a', 'before'))
+    const hook = renderSettings(onProjectUpdated)
+    await waitFor(() => expect(hook.result.current.isAdmin).toBe(true))
+    return hook
+  }
+
+  it('keeps showing the loaded settings and reloads them with the new token', async () => {
+    vi.mocked(listProjectInvites).mockResolvedValueOnce([adminInvite])
+    const { result, rerender } = await openSettings()
+    const next = deferred<ProjectMember[]>()
+    vi.mocked(listProjectMembers).mockReturnValueOnce(next.promise)
+    vi.mocked(getProjectRepoConfig).mockResolvedValueOnce(repoConfig('a', 'after'))
+
+    rerender(refreshed)
+    expect(result.current).toMatchObject({ loading: false, isAdmin: true, invites: [adminInvite], repoConfig: { agentInstructions: 'before' } })
+    await act(async () => { next.resolve([admin('a')]); await next.promise })
+    expect(result.current).toMatchObject({ isAdmin: true, invites: [], repoConfig: { agentInstructions: 'after' } })
+    expect(listProjectMembers).toHaveBeenLastCalledWith('/api', 'account-a-refreshed', 'a')
+    expect(getProjectRepoConfig).toHaveBeenLastCalledWith('/api', 'account-a-refreshed', 'a')
+  })
+
+  it.each([
+    ['keeps them on screen when the reload fails', new Error('offline'), true],
+    ['keeps them on screen when the server fails', Object.assign(new Error('offline'), { status: 500 }), true],
+    ['hides them when access is gone', Object.assign(new Error('offline'), { status: 403 }), false],
+    ['reports a failure that is not an Error', 'offline', true],
+  ])('%s', async (_name, failure, kept) => {
+    const { result, rerender } = await openSettings()
+    vi.mocked(listProjectMembers).mockRejectedValueOnce(failure)
+    rerender(refreshed)
+    await waitFor(() => expect(result.current.error).toBe(failure instanceof Error ? 'offline' : 'Failed to load project settings'))
+    expect(result.current).toMatchObject({ isAdmin: kept, repoConfig: kept ? { agentInstructions: 'before' } : null })
+  })
+
+  it.each(['a token refresh', 'another reload'])('shows saved instructions that finish after %s', async (event) => {
+    const { result, rerender } = await openSettings()
+    const pending = deferred<RepoConfig>()
+    vi.mocked(updateProjectRepoConfig).mockReturnValueOnce(pending.promise)
+    const saving = result.current.saveAgentInstructions('saved')
+    if (event === 'a token refresh') rerender(refreshed)
+    else await act(() => result.current.invite('new@example.com'))
+    await act(async () => { pending.resolve(repoConfig('a', 'saved')); await saving })
+    await expect(saving).resolves.toMatchObject({ agentInstructions: 'saved' })
+    expect(result.current.repoConfig?.agentInstructions).toBe('saved')
+  })
+
+  it.each(['fulfilled', 'rejected'])('prefers a save over an older read that is %s later', async (outcome) => {
+    const { result, rerender } = await openSettings()
+    const read = deferred<RepoConfig>()
+    vi.mocked(getProjectRepoConfig).mockReturnValueOnce(read.promise)
+    vi.mocked(updateProjectRepoConfig).mockResolvedValueOnce(repoConfig('a', 'saved'))
+    rerender(refreshed)
+    await waitFor(() => expect(getProjectRepoConfig).toHaveBeenCalledTimes(2))
+    await act(() => result.current.saveAgentInstructions('saved'))
+    await act(async () => {
+      if (outcome === 'fulfilled') read.resolve(repoConfig('a', 'before'))
+      else read.reject('offline')
+      await read.promise.catch(() => {})
+    })
+    expect(result.current).toMatchObject({ repoConfig: { agentInstructions: 'saved' }, repoConfigError: null })
+
+    // Later reads count again.
+    vi.mocked(getProjectRepoConfig).mockRejectedValueOnce('offline')
+    await act(() => result.current.refresh())
+    expect(result.current.repoConfigError).toBe('Failed to load repository configuration')
+  })
+
+  it('tells an emptied config apart from a save that no longer belongs here', async () => {
+    const { result } = await openSettings()
+    vi.mocked(updateProjectRepoConfig).mockResolvedValueOnce(null)
+    await act(async () => { await expect(result.current.saveAgentInstructions('')).resolves.toBeNull() })
+    expect(result.current.repoConfig).toBeNull()
+  })
+
+  it.each([
+    ['invite', inviteProjectMember, (state: ReturnType<typeof useProjectSettings>) => state.invite('new@example.com')],
+    ['role change', changeProjectMemberRole, (state: ReturnType<typeof useProjectSettings>) => state.changeRole('target', 'admin')],
+  ])('reloads the team after an %s that finishes later', async (_name, api, run) => {
+    const { result, rerender } = await openSettings()
+    const pending = deferred<never>()
+    vi.mocked(api).mockReturnValueOnce(pending.promise)
+    const saving = run(result.current)
+    rerender(refreshed)
+    await waitFor(() => expect(listProjectMembers).toHaveBeenCalledTimes(2))
+    const target: ProjectMember = { ...admin('a'), userId: 'target' }
+    vi.mocked(listProjectMembers).mockResolvedValue([admin('a'), target])
+    vi.mocked(listProjectInvites).mockResolvedValue([adminInvite])
+    await act(async () => { pending.resolve({} as never); await saving })
+    expect(result.current).toMatchObject({ members: [admin('a'), target], invites: [adminInvite] })
+    expect(listProjectMembers).toHaveBeenLastCalledWith('/api', 'account-a-refreshed', 'a')
+  })
+
+  it('brings saves from a closed panel to the panel open now', async () => {
+    const first = await openSettings()
+    const instructions = deferred<RepoConfig>()
+    const invited = deferred<never>()
+    vi.mocked(updateProjectRepoConfig).mockReturnValueOnce(instructions.promise)
+    vi.mocked(inviteProjectMember).mockReturnValueOnce(invited.promise)
+    const saving = Promise.all([first.result.current.saveAgentInstructions('saved'), first.result.current.invite('new@example.com')])
+    first.unmount()
+    const { result } = await openSettings()
+    await act(async () => { instructions.resolve(repoConfig('a', 'saved')); await instructions.promise })
+    expect(result.current.repoConfig?.agentInstructions).toBe('saved')
+
+    vi.mocked(listProjectInvites).mockResolvedValue([adminInvite])
+    await act(async () => { invited.resolve({} as never); await saving })
+    expect(result.current.invites).toEqual([adminInvite])
+  })
+
+  it('takes a save that lands while the reopened panel is still loading', async () => {
+    const first = await openSettings()
+    const save = deferred<RepoConfig>()
+    vi.mocked(updateProjectRepoConfig).mockReturnValueOnce(save.promise)
+    const saving = first.result.current.saveAgentInstructions('saved')
+    first.unmount()
+    const read = deferred<RepoConfig>()
+    vi.mocked(getProjectRepoConfig).mockReturnValueOnce(read.promise)
+    const { result } = renderSettings()
+    await waitFor(() => expect(getProjectRepoConfig).toHaveBeenCalledTimes(2))
+    await act(async () => { save.resolve(repoConfig('a', 'saved')); await saving })
+    expect(result.current.loading).toBe(true)
+    await act(async () => { read.resolve(repoConfig('a', 'before')); await read.promise })
+    expect(result.current.repoConfig?.agentInstructions).toBe('saved')
+  })
+})
+
+describe.each([
+  { method: 'rename', api: renameProject, run: (state: ReturnType<typeof useProjectSettings>) => state.rename('Updated'), update: { publicKey: 'a', name: 'Updated' } },
+  { method: 'updateAllowedOrigins', api: updateProjectAllowedOrigins, run: (state: ReturnType<typeof useProjectSettings>) => state.updateAllowedOrigins(['one.example']), update: { publicKey: 'a', allowedOrigins: ['one.example'] } },
+])('project list after $method', ({ api, run, update }) => {
+  const project: Project = { publicKey: 'a', slug: 'a', name: 'Updated', allowedOrigins: ['one.example'], createdAt: '', updatedAt: '' }
+  beforeEach(() => { vi.mocked(listProjectMembers).mockResolvedValue([]) })
+
+  it.each(['stays open', 'gets a new token', 'closes'])('hears about the save when Settings %s', async (event) => {
+    const updated = vi.fn()
+    const pending = deferred<Project>()
+    vi.mocked(api).mockReturnValueOnce(pending.promise)
+    const hook = renderSettings(updated)
+    const saving = run(hook.result.current)
+    if (event === 'gets a new token') hook.rerender({ ...initialScope, token: 'account-a-refreshed' })
+    if (event === 'closes') hook.unmount()
+    await act(async () => { pending.resolve(project); await saving })
+    expect(updated).toHaveBeenCalledExactlyOnceWith(update)
+  })
+
+  it('does not hear about a save by the previous person', async () => {
+    const updated = vi.fn()
+    const pending = deferred<Project>()
+    vi.mocked(api).mockReturnValueOnce(pending.promise)
+    const hook = renderSettings(updated)
+    const saving = run(hook.result.current)
+    hook.rerender({ ...initialScope, token: 'account-b', userId: 'member-a' })
+    await act(async () => { pending.resolve(project); await saving })
+    expect(updated).not.toHaveBeenCalled()
+  })
+
+  it('is optional', async () => {
+    vi.mocked(api).mockResolvedValueOnce(project)
+    const hook = renderSettings()
+    await act(async () => { await expect(run(hook.result.current)).resolves.toBe(project) })
+  })
+})
+
+it('reports a domain save as open, also to a panel opened later by the same person only', async () => {
+  vi.mocked(listProjectMembers).mockResolvedValue([])
+  const pending = deferred<Project>()
+  vi.mocked(updateProjectAllowedOrigins).mockReturnValueOnce(pending.promise)
+  const first = renderSettings()
+  let saving!: Promise<unknown>
+  act(() => { saving = first.result.current.updateAllowedOrigins(['one.example']) })
+  expect(first.result.current.savingDomains).toBe(true)
+  first.unmount()
+  const reopened = renderSettings()
+  const other = renderHook(() => useProjectSettings('/api', 'account-b', 'a', 'member-a'))
+  expect(reopened.result.current.savingDomains).toBe(true)
+  expect(other.result.current.savingDomains).toBe(false)
+  await act(async () => { pending.reject(new Error('offline')); await expect(saving).rejects.toThrow('offline') })
+  expect(reopened.result.current.savingDomains).toBe(false)
 })
