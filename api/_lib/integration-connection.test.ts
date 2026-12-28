@@ -124,6 +124,15 @@ describe.each([
     expect(stored()).toEqual({ access: `reply${first}-access`, refresh: `reply${first}-refresh` })
   })
 
+  it('keeps the first saved tokens when they have no expiry', async () => {
+    refresh.mockResolvedValueOnce({ ...issued('first'), expiresAt: null }).mockResolvedValueOnce(issued('second'))
+    const copy = await read()
+    await expect(getToken(copy)).resolves.toBe('first-access')
+    await expect(getToken(copy)).resolves.toBe('first-access')
+    expect(stored()).toEqual({ access: 'first-access', refresh: 'first-refresh' })
+    expect(row.token_expires_at).toBeNull()
+  })
+
   it('uses the stored tokens when the refresh is refused because another request refreshed first', async () => {
     const copy = await read()
     refresh.mockResolvedValueOnce(issued('new')).mockRejectedValueOnce(new Error('refused'))
@@ -140,7 +149,7 @@ describe.each([
 
   it('stops when the newer stored token has expired too', async () => {
     refresh.mockImplementationOnce(async () => {
-      row.access_token_ciphertext = encryptToken('also-expired')
+      Object.assign(row, { access_token_ciphertext: encryptToken('also-expired'), token_expires_at: new Date(1).toISOString() })
       return issued('new')
     })
     await expect(getToken(await read())).rejects.toThrow('integration_changed')

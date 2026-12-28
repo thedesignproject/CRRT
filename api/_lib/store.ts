@@ -1486,11 +1486,10 @@ export async function updateProjectIntegrationWorkspaceDestination(input: {
   return data ? mapProjectIntegration(data as ProjectIntegrationRow) : null
 }
 
-/** Saves refreshed tokens only over the access token ciphertext they replace; every save writes a new one. */
-// shortcut: the ciphertext travels in the request address, which fits access tokens up to about 5,500 characters; compare token_expires_at if a provider issues longer ones.
+/** Saves refreshed tokens only while the expiry they were refreshed for is still stored; every refresh changes it. */
 export async function updateProjectIntegrationTokens(input: {
   id: string
-  replaces: string
+  replacesExpiry: string
   accessTokenCiphertext: string
   refreshTokenCiphertext: string | null
   tokenExpiresAt: string | null
@@ -1507,7 +1506,7 @@ export async function updateProjectIntegrationTokens(input: {
     .from('project_integrations')
     .update(update as never)
     .eq('id', input.id)
-    .eq('access_token_ciphertext', input.replaces)
+    .eq('token_expires_at', input.replacesExpiry)
     .select(PROJECT_INTEGRATION_COLUMNS)
     .maybeSingle()
   if (error) throw new Error(error.message)

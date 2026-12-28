@@ -36,7 +36,8 @@ export async function getIntegrationAccessToken(
   })
   const saved = tokens && await updateProjectIntegrationTokens({
     id: integration.id,
-    replaces: integration.accessTokenCiphertext,
+    // Always set here: a token without an expiry is never refreshed.
+    replacesExpiry: integration.tokenExpiresAt!,
     accessTokenCiphertext: encryptToken(tokens.accessToken),
     refreshTokenCiphertext: tokens.refreshToken ? encryptToken(tokens.refreshToken) : integration.refreshTokenCiphertext,
     tokenExpiresAt: tokens.expiresAt,
