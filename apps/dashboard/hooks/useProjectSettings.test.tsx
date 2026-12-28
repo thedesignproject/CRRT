@@ -17,11 +17,13 @@ vi.mock('../api', () => ({
 }))
 
 import {
+  cancelProjectInvite,
   changeProjectMemberRole,
   getProjectRepoConfig,
   inviteProjectMember,
   listProjectInvites,
   listProjectMembers,
+  removeProjectMember,
   updateProjectRepoConfig,
   renameProject,
   updateProjectAllowedOrigins,
@@ -87,6 +89,19 @@ describe('useProjectSettings repo config', () => {
     await act(() => result.current.invite('guest@example.com', 'guest'))
     expect(inviteProjectMember).toHaveBeenCalledWith('/api', 'token', 'a', 'guest@example.com', 'guest')
     expect(listProjectMembers).toHaveBeenCalledTimes(2)
+  })
+
+  it('reloads the team after removals, and shows it even when invites cannot be read', async () => {
+    vi.mocked(listProjectMembers).mockResolvedValue([admin('a')])
+    vi.mocked(listProjectInvites).mockRejectedValue(new Error('forbidden'))
+    const { result } = renderHook(() => useProjectSettings('/api', 'token', 'a', 'admin-a'))
+    await waitFor(() => expect(result.current).toMatchObject({ members: [admin('a')], invites: [], error: null }))
+
+    await act(() => result.current.removeMember('target'))
+    expect(removeProjectMember).toHaveBeenCalledWith('/api', 'token', 'a', 'target')
+    await act(() => result.current.cancelInvite('guest@example.com'))
+    expect(cancelProjectInvite).toHaveBeenCalledWith('/api', 'token', 'a', 'guest@example.com')
+    expect(listProjectMembers).toHaveBeenCalledTimes(3)
   })
 
   it('represents the current user as owner in mock mode', async () => {

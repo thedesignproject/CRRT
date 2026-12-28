@@ -181,7 +181,7 @@ describe('<GitHubRepositorySettings />', () => {
   })
 })
 
-it('finishes a GitHub window opened before a new token, and requests nothing after closing', async () => {
+it.each(['open', 'closed'])('finishes a GitHub window opened before a new token, and re-reads a failed connection only while %s', async (panel) => {
   let failConnect!: () => void
   const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
     if (init?.method === 'PATCH') return new Promise<Response>((resolve) => { failConnect = () => resolve(json({ error: 'offline' }, 500)) })
@@ -197,8 +197,9 @@ it('finishes a GitHub window opened before a new token, and requests nothing aft
   act(() => { window.dispatchEvent(new MessageEvent('message', { origin: API, source: popup, data: installMessage() })) })
   fireEvent.click(await screen.findByRole('button', { name: 'Connect repository' }))
   await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(3))
-  expect(fetchMock.mock.lastCall![1]!.headers).toMatchObject({ Authorization: 'Bearer refreshed' })
-  view.unmount()
+  expect(fetchMock.mock.calls[2]![1]!.headers).toMatchObject({ Authorization: 'Bearer refreshed' })
+  if (panel === 'closed') view.unmount()
   await act(async () => failConnect())
-  expect(fetchMock).toHaveBeenCalledTimes(3)
+  expect(fetchMock).toHaveBeenCalledTimes(panel === 'open' ? 4 : 3)
+  expect(screen.queryAllByRole('alert')).toHaveLength(panel === 'open' ? 1 : 0)
 })

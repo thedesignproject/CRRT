@@ -288,6 +288,24 @@ describe('ProjectSettings role controls', () => {
     await waitFor(() => expect(state.saveAgentInstructions).toHaveBeenCalledWith('new'))
   })
 
+  it.each([[{ agentInstructions: 'saved by server' }, 'saved by server'], [null, '']])('shows what the server saved (%j)', async (saved, shown) => {
+    const state = settings({ repoConfig: { agentInstructions: 'old' }, saveAgentInstructions: vi.fn().mockResolvedValue(saved) })
+    vi.mocked(useProjectSettings).mockReturnValue(state as never)
+    view()
+    const editor = screen.getByLabelText('Agent instructions')
+    fireEvent.change(editor, { target: { value: 'new' } })
+    fireEvent.click(screen.getAllByRole('button', { name: 'Save' }).find((button) => !button.hasAttribute('disabled'))!)
+    await waitFor(() => expect(editor).toHaveValue(shown))
+  })
+
+  it('never carries unsaved instructions to another project', () => {
+    vi.mocked(useProjectSettings).mockReturnValue(settings({ repoConfig: { agentInstructions: 'old' } }) as never)
+    const rendered = view()
+    fireEvent.change(screen.getByLabelText('Agent instructions'), { target: { value: 'draft for demo' } })
+    rendered.rerender(<ProjectSettings project={{ ...project, publicKey: 'other' }} apiBase="/api" accessToken="token" currentUserId="owner" onBack={vi.fn()} onProjectsChanged={vi.fn()} />)
+    expect(screen.getByLabelText('Agent instructions')).toHaveValue('old')
+  })
+
   it('renders loading and empty team states', () => {
     vi.mocked(useProjectSettings).mockReturnValue(settings({ loading: true, members: [] }) as never)
     const rendered = view()
