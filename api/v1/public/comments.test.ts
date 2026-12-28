@@ -419,6 +419,7 @@ describe('api/v1/public/comments', () => {
       { userId: 'u1', email: 'a@example.com', role: 'admin', createdAt: '' },
       { userId: 'u2', email: null, role: 'member', createdAt: '' },
       { userId: 'u3', email: 'b@example.com', role: 'member', createdAt: '' },
+      { userId: 'u4', email: 'guest@example.com', role: 'guest', createdAt: '' },
     ])
 
     const res = mockRes()
@@ -441,9 +442,10 @@ describe('api/v1/public/comments', () => {
     expect(vi.mocked(reserveCommentActivityEmail).mock.invocationCallOrder[0]).toBeLessThan(
       vi.mocked(listProjectMembers).mock.invocationCallOrder[0],
     )
-    expect(canSendCommentActivityEmail).toHaveBeenCalledWith(['a@example.com', 'b@example.com'])
+    expect(canSendCommentActivityEmail).toHaveBeenCalledWith(['a@example.com', 'b@example.com', 'guest@example.com'])
     expect(sendCommentActivityEmail).toHaveBeenCalledWith({
       recipients: ['a@example.com', 'b@example.com'],
+      guestRecipients: ['guest@example.com'],
       projectName: 'Demo',
       pageUrl: 'https://example.com',
       authorName: 'Mira',
@@ -649,6 +651,8 @@ describe('api/v1/public/comments', () => {
         body: 'Hello',
       },
     }), res)
+
+    await flushMicrotasks()
 
     expect(res.statusCode).toBe(201)
     expect(releaseCommentActivityEmailReservation).toHaveBeenCalledWith('demo-project', 3)

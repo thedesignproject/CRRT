@@ -69,6 +69,7 @@ describe('comment activity email helpers', () => {
   it('builds single and batch email copy with escaped HTML', () => {
     const single = buildCommentActivityEmail({
       recipients: [],
+      guestRecipients: [],
       projectName: '<Demo>',
       pageUrl: 'https://example.com?a=<b>',
       authorName: 'Mira & Co',
@@ -83,6 +84,7 @@ describe('comment activity email helpers', () => {
 
     const batch = buildCommentActivityEmail({
       recipients: [],
+      guestRecipients: [],
       projectName: 'Demo',
       pageUrl: 'https://example.com',
       authorName: null,
@@ -95,6 +97,7 @@ describe('comment activity email helpers', () => {
 
   const input = {
     recipients: ['a@example.com', 'a@example.com', ' b@example.com '],
+    guestRecipients: [] as string[],
     projectName: 'Demo', pageUrl: 'https://example.com', authorName: null,
     activityCount: 1, dashboardUrl: 'https://crrt.ai/dashboard',
   }
@@ -136,6 +139,22 @@ describe('comment activity email helpers', () => {
     expect(batches.map((batch) => batch.length)).toEqual([100, 100, 1])
     expect(batches.flat().map((message) => message.to)).toEqual(recipients.map((email) => [email]))
     expect(batches.flat().every((message) => message.from === 'Team <other@example.com>')).toBe(true)
+  })
+
+  it('queues guests in their own batches after everyone else', async () => {
+    process.env.RESEND_API_KEY = 'key'
+    const recipients = Array.from({ length: 101 }, (_, i) => `member${i}@example.com`)
+    const guests = Array.from({ length: 101 }, (_, i) => `guest${i}@example.com`)
+    await sendCommentActivityEmail({ ...input, recipients, guestRecipients: [' member0@example.com ', ...guests, 'guest0@example.com'] }, 'delivery')
+    const batches = vi.mocked(enqueueCommentEmail).mock.calls[0][1]
+      .map((body) => JSON.parse(body).map((message: { to: string[] }) => message.to[0]))
+    expect(batches).toEqual([recipients.slice(0, 100), recipients.slice(100), guests.slice(0, 100), guests.slice(100)])
+  })
+
+  it('queues guests when they are the only recipients', async () => {
+    process.env.RESEND_API_KEY = 'key'
+    expect(await sendCommentActivityEmail({ ...input, recipients: [], guestRecipients: ['guest@example.com'] }, 'delivery')).toEqual({ skipped: false })
+    expect(vi.mocked(enqueueCommentEmail).mock.calls[0][1]).toHaveLength(1)
   })
 
   it('never sends when durable persistence fails', async () => {

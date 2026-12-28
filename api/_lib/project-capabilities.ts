@@ -29,6 +29,10 @@ export function canProject(role: ProjectRole, capability: ProjectCapability) {
   return CAPABILITIES[role].includes(capability)
 }
 
+export function canSeeComment(role: ProjectRole, visibility?: FeedbackVisibility) {
+  return role !== 'guest' || visibility !== 'internal'
+}
+
 export function projectFeedbackAllowed(role: ProjectRole, privateProject = false, feedbackAccess = 'team') {
   return !privateProject || feedbackAccess === 'team' || (feedbackAccess === 'admins' && (role === 'owner' || role === 'admin'))
 }
