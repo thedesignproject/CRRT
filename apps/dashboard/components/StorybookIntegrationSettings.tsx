@@ -126,13 +126,16 @@ export function StorybookIntegrationSettings({
     if (connected !== null) onConnectedChange?.(connected)
   }, [connected, onConnectedChange])
 
+  const lastLoad = useRef<typeof load | null>(null)
   useEffect(() => {
-    sequence.current += 1
-    currentIntegration.current = null
-    setIntegration(null)
+    if (lastLoad.current !== load) {
+      lastLoad.current = load
+      currentIntegration.current = null
+      setIntegration(null)
+    } else if (currentIntegration.current?.state === 'waiting') return // A new token leaves the one-time command on screen.
     void load()
-    return () => { sequence.current += 1 }
-  }, [load])
+  }, [load, accessToken])
+  useEffect(() => () => { sequence.current += 1 }, [load])
 
   useEffect(() => {
     if (integration?.state !== 'waiting' || !integration.expiresAt) return
