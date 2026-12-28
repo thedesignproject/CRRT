@@ -81,7 +81,8 @@ describe('extension comment item endpoint', () => {
     vi.mocked(requireProjectCapability).mockResolvedValueOnce({ role: 'guest' })
     response = res()
     await call({ method: 'PATCH', query: { commentId: 'c' }, body: { projectId: 'p', visibility: 'internal' }, headers: {} }, response)
-    expect(assignExtensionCommentToProject).toHaveBeenLastCalledWith('u', 'c', 'p', 'shared')
+    expect(response.statusCode).toBe(403)
+    expect(assignExtensionCommentToProject).toHaveBeenCalledTimes(2)
 
     response = res()
     await call({ method: 'PATCH', query: { commentId: 'c' }, body: { projectId: 'p', visibility: 'secret' }, headers: {} }, response)

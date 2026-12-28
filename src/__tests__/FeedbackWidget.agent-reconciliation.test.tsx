@@ -2,9 +2,14 @@ import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { beforeEach, afterEach, expect, it, vi } from 'vitest'
 import type { WidgetPage } from '../components/FeedbackWidget/types'
 
-const mocks = vi.hoisted(() => ({ login: null as any, list: vi.fn() }))
+const mocks = vi.hoisted(() => ({ login: null as any, list: vi.fn(), reconcile: undefined as (() => void) | undefined }))
 vi.mock('../components/FeedbackWidget/useWidgetLogin', () => ({ useWidgetLogin: () => mocks.login }))
-vi.mock('../components/AgentBridgeModal', () => ({ AgentBridgeModal: ({ onFeedbackChanged, onClose }: any) => <div><button onClick={onFeedbackChanged}>Reconcile Agent feedback</button><button onClick={onClose}>Close test Agent</button></div> }))
+vi.mock('../components/AgentBridgeModal', () => ({
+  AgentBridgeModal: ({ onFeedbackChanged, onClose }: { onFeedbackChanged: () => void; onClose: () => void }) => {
+    mocks.reconcile = onFeedbackChanged
+    return <div><button onClick={onFeedbackChanged}>Reconcile Agent feedback</button><button onClick={onClose}>Close test Agent</button></div>
+  },
+}))
 vi.mock('../lib/screenshotCapture', () => ({ useScreenshotCapture: () => ({ image: null, previewUrl: null, status: 'idle', capture: vi.fn(), clear: vi.fn(), toBase64: async () => null }) }))
 import { FeedbackWidget } from '../components/FeedbackWidget'
 
@@ -67,4 +72,20 @@ it('keeps the current feed when Agent reconciliation fails', async () => {
   await act(async () => { fireEvent.click(screen.getByText('Reconcile Agent feedback')) })
   await act(async () => { fireEvent.click(screen.getByText('Close test Agent')); fireEvent.keyDown(window, { key: 'f' }) })
   await waitFor(() => expect(screen.getByText('Current feedback')).toBeInTheDocument())
+})
+
+it('ignores an Agent callback retained from a previous account', async () => {
+  const url = 'https://site.test/current'
+  mocks.list.mockResolvedValue([comment('Current feedback', url)])
+  const currentPage = page(url)
+  const view = render(<FeedbackWidget projectId="p" page={currentPage} />)
+  await act(async () => { fireEvent.keyDown(window, { key: 'A', shiftKey: true }) })
+  const reconcile = mocks.reconcile!
+  mocks.login = { ...mocks.login, session: null, comments: undefined }
+  view.rerender(<FeedbackWidget projectId="p" page={currentPage} />)
+  const previousRequests = mocks.list.mock.calls.length
+  const guestRequests = vi.mocked(fetch).mock.calls.length
+  await act(async () => { reconcile() })
+  expect(mocks.list).toHaveBeenCalledTimes(previousRequests)
+  expect(fetch).toHaveBeenCalledTimes(guestRequests)
 })

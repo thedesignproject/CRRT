@@ -5,6 +5,7 @@ import { reserveExtensionComment } from './extension-comment-limit.js'
 import { uploadExtensionScreenshot } from './extension-screenshot-upload.js'
 import { processExtensionImageCleanup } from './extension-image-cleanup.js'
 import { fromLegacyStatus } from './status.js'
+import type { FeedbackVisibility, ProjectRole } from './project-capabilities.js'
 
 const BUCKET = 'extension-feedback-images'
 const SELECT = 'id,project_id,source,created_by_user_id,url,page_hostname,x,y,element,comment,status,visibility,image_url,screenshot_storage_path,author_name,created_at,updated_at,target_type,anchor'
@@ -20,6 +21,14 @@ export class ExtensionCommentError extends Error {
   constructor(public status: number, message: string) {
     super(message)
   }
+}
+
+export function requireFeedbackVisibility(requested: unknown, role?: ProjectRole): FeedbackVisibility {
+  if (requested !== 'shared' && requested !== 'internal') throw new ExtensionCommentError(400, 'visibility must be shared or internal')
+  if (requested === 'internal' && role === 'guest') {
+    throw new ExtensionCommentError(403, 'You can’t send Internal feedback in this project. Nothing was sent. Choose Shared to send it to everyone in the project.')
+  }
+  return requested
 }
 
 type CommentRow = {

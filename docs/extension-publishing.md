@@ -3,7 +3,7 @@
 The extension has its own version in `apps/extension/package.json`. Neither the
 root npm package version nor `packages/crrt-storybook/package.json` controls it.
 Only `extension-v*` tags submit an extension release. The npm packages keep their
-existing `v*` and `crrt-storybook-v*` release triggers.
+widget and Storybook tag conventions (`v*` and `crrt-storybook-v*`).
 
 ## One-time setup
 

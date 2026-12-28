@@ -13,7 +13,8 @@ Read only the guides relevant to the task:
 Changes affecting the published widget need an npm release, not just a merge.
 Related PRs can share one release; dashboard/backend/landing-only changes do not need one.
 
-Update the version and changelog, merge the release PR, then **create and push its tag**.
+Update the version and changelog, merge the release PR, **create and push its tag**,
+then dispatch the publish workflow from `trunk`.
 Follow [the release commands](docs/npm-releases.md). Only call it released after npm
 shows the new version. Customers must update their dependency and redeploy.
 
