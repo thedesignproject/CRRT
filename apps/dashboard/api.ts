@@ -1,4 +1,5 @@
 import { responseError } from './lib/response-error'
+import { formatStorybookPairingCommand, INVALID_STORYBOOK_PAIRING } from './lib/storybook-command'
 export interface Project {
   publicKey: string
   slug: string
@@ -404,7 +405,7 @@ function normalizeBillingSummary(value: BillingSummary | LegacyBillingSummary): 
   }
 }
 
-async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {
+async function requestJson<T>(url: string, init?: RequestInit, invalidJsonMessage?: string): Promise<T> {
   const response = await fetch(url, init)
   const text = await response.text()
 
@@ -415,6 +416,7 @@ async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {
   try {
     return JSON.parse(text) as T
   } catch {
+    if (invalidJsonMessage) throw new Error(invalidJsonMessage)
     const preview = text.slice(0, 80).replace(/\s+/g, ' ').trim()
     throw new Error(`Expected JSON from ${url} but got: ${preview || '(empty body)'}. Is the API server running?`)
   }
@@ -1106,19 +1108,21 @@ export async function getStorybookIntegration(
 }
 
 export async function createStorybookPairing(apiBase: string, accessToken: string, projectKey: string): Promise<StorybookIntegration> {
-  const pairing = await requestJson<StorybookPairingResponse>(
+  const pairing = await requestJson<StorybookPairingResponse | null>(
     `${apiBase}/v1/storybook/pairings`,
     {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', ...authHeaders(accessToken) },
       body: JSON.stringify({ projectKey }),
     },
+    INVALID_STORYBOOK_PAIRING,
   )
+  const { code, expiresAt, connectionId } = pairing ?? {}
   return {
     state: 'waiting',
-    command: `npx @thedesignproject/crrt-storybook connect --code ${pairing.code}`,
-    expiresAt: pairing.expiresAt,
-    connectionId: pairing.connectionId,
+    command: formatStorybookPairingCommand(code),
+    expiresAt,
+    connectionId,
   }
 }
 
@@ -1137,7 +1141,8 @@ export function beginBillingCheckout(apiBase: string, accessToken: string) {
   return requestJson<{ url: string }>(`${apiBase}/v1/billing`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', ...authHeaders(accessToken) },
-    body: JSON.stringify({ action: 'checkout' }),
+    // Without a cycle, Cloud bills monthly.
+    body: JSON.stringify({ action: 'checkout', plan: 'pro' }),
   })
 }
 

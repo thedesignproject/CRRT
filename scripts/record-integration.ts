@@ -5,7 +5,7 @@ import { createServer } from 'node:http'
 import { randomUUID } from 'node:crypto'
 import { mkdtemp, readFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { basename, join } from 'node:path'
 import postgres from 'postgres'
 import { getServiceSupabase, getSupabase } from '../api/_lib/supabase.js'
 import { digest, rpc } from '../api/_lib/record/core.js'
@@ -225,7 +225,14 @@ try {
   assert.equal(ready.events[0].target.pageUrl, 'https://example.test/#//[')
   assert.equal(ready.recording.markCount, 1)
   assert.equal(ready.recording.authorId, owner.id)
-  assert.equal(ready.artifacts.filter((a: any) => ['thumbnail', 'keyframe', 'crop'].includes(a.kind)).length, 3)
+  const derived = (await recordingArtifacts(id)).filter(artifact => ['thumbnail', 'keyframe', 'crop'].includes(artifact.kind))
+  assert.equal(derived.length, 3)
+  for (const artifact of derived) {
+    assert.notEqual(artifact.id, basename(artifact.path, '.jpg'))
+    assert.equal(ready.artifacts.find((entry: any) => entry.id === artifact.id)?.kind, artifact.kind)
+  }
+  assert.equal(ready.keyframes[0].artifact_id, derived.find(artifact => artifact.kind === 'keyframe')?.id)
+  assert.equal(ready.keyframes[0].crop_artifact_id, derived.find(artifact => artifact.kind === 'crop')?.id)
   const privatePlayback = ready.artifacts.find((a: any) => a.kind === 'screen')
   assert.equal((await fetch(privatePlayback.url)).status, 200)
   assert.equal((await fetch(privatePlayback.url, { headers: { Range: 'bytes=0-9' } })).status, 206)
@@ -238,6 +245,7 @@ try {
     values(${owner.id},'pro','price_record_local_pro','active',now()-interval '1 day',now()+interval '29 days')`
   const key = randomUUID()
   const payload = await api(`recordings/${id}/agent-payload`, owner.token, 'POST', { requestKey: key })
+  assert.deepEqual(new Set(payload.artifactAccess.map((entry: any) => entry.id)), new Set(derived.map(artifact => artifact.id)))
   assert.equal((await fetch(payload.artifactAccess[0].url)).status, 200)
   assert.equal(payload.sha256, (await api(`recordings/${id}/agent-payload`, owner.token, 'POST', { requestKey: key })).sha256)
   assert.equal((await api('recordings/capabilities', owner.token)).usage.agentPayloadsToday, 1)

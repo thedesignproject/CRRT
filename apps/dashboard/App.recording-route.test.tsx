@@ -14,7 +14,7 @@ vi.mock('./components/ExtensionCommentsPage', () => ({ ExtensionCommentsPage: ()
 vi.mock('./lib/supabase', () => ({ supabase: { auth: {} } }))
 vi.mock('./components/RecordingSharePage', () => ({ RecordingSharePage: ({ ownerToken }: { ownerToken?: string }) => <p>{ownerToken ? `Owner ${ownerToken}` : 'Anonymous recording'}</p> }))
 import { App } from './App'
-beforeEach(() => { auth.value = { session: null, user: null, loading: true, signOut: vi.fn() }; data.projects = []; localStorage.clear() })
+beforeEach(() => { auth.value = { session: null, user: null, loading: true, signOut: vi.fn() }; data.projects = []; localStorage.clear(); vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new Error('offline'))) })
 it('opens human share links without waiting for or requiring dashboard authentication', () => {
   history.replaceState(null, '', '/recording#capability')
   render(<App />)
