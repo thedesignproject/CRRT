@@ -77,7 +77,7 @@ export const Panel = () => {
   useEffect(() => {
     visibleScope.current = scope;
     void refreshConnection();
-    const remove = subscribeScopedSessions(() => { void refreshConnection(); });
+    const remove = subscribeScopedSessions(changedKey => { if (changedKey === scope) void refreshConnection(); });
     const focus = () => { if (authStatusRef.current[scope] !== "signing-in") void refreshConnection(); };
     window.addEventListener("focus", focus);
     return () => { visibleScope.current = ""; revision.current++; remove(); window.removeEventListener("focus", focus); };
@@ -88,9 +88,8 @@ export const Panel = () => {
     setAuthStatus(scope, "signing-in");
     try {
       await connectStorybook({ connectionId: crrt.connectionId, projectId: crrt.projectId, apiBase: crrt.apiBase, dashboardUrl: crrt.dashboardUrl });
-      // The person may have switched stories; only the visible connection's result belongs in the panel.
-      if (visibleScope.current === scope) void refreshConnection();
     } catch (error) {
+      // The person may have switched stories; only the visible connection's error belongs in the panel.
       if (visibleScope.current !== scope) return;
       revision.current++;
       setConnection({ kind: "authentication_required", message: error instanceof Error ? error.message : "Sign in again." });

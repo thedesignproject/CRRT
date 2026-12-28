@@ -8,19 +8,20 @@ export interface AuthConnection {
 }
 type Session = { accessToken: string; expiresAt: string; displayName: string };
 const sessions = new Map<string, Session>();
-const listeners = new Set<() => void>();
+const listeners = new Set<(changedKey: string) => void>();
 const proof = /^[A-Za-z0-9_-]{43}$/;
 type SessionScope = Pick<AuthConnection, "connectionId" | "apiBase">;
 export const key = (input: SessionScope) =>
   `${(input.apiBase ?? DEFAULT_API_BASE).replace(/\/+$/, "")}|${input.connectionId}`;
-function changed() { for (const listener of listeners) listener(); }
-export function subscribeScopedSessions(listener: () => void) {
+function changed(changedKey: string) { for (const listener of listeners) listener(changedKey); }
+/** The listener receives the API address and connection ID whose session changed, as `address|id`. */
+export function subscribeScopedSessions(listener: (changedKey: string) => void) {
   listeners.add(listener);
   return () => { listeners.delete(listener); };
 }
 export function clearScopedSession(input: SessionScope, expectedToken?: string) {
   if (expectedToken !== undefined && sessions.get(key(input))?.accessToken !== expectedToken) return;
-  if (sessions.delete(key(input))) changed();
+  if (sessions.delete(key(input))) changed(key(input));
 }
 export function getScopedToken(input: SessionScope): string | undefined {
   const session = sessions.get(key(input));
@@ -33,9 +34,8 @@ export function hasScopedSession(input: SessionScope): boolean {
 }
 
 export async function signOutStorybook(input: SessionScope): Promise<void> {
-  const session = sessions.get(key(input));
-  if (!session) return;
-  const { accessToken } = session;
+  const accessToken = sessions.get(key(input))?.accessToken;
+  if (!accessToken) return;
   const apiBase = safeUrl(input.apiBase ?? DEFAULT_API_BASE).href.replace(/\/+$/, "");
   const query = new URLSearchParams({ connectionId: input.connectionId });
   const response = await fetch(`${apiBase}/v1/storybook/auth/exchange?${query}`, {
@@ -110,6 +110,6 @@ export async function connectStorybook(input: AuthConnection): Promise<void> {
       throw new Error("CRRT returned an invalid session. Sign in again.");
     }
     sessions.set(key(input), result as Session);
-    changed();
+    changed(key(input));
   } finally { popup.close(); }
 }

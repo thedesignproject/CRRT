@@ -18,6 +18,8 @@ type Reply = () => Response | Promise<Response>;
 let onCheck: ((scope: string) => Response | Promise<Response> | undefined) | undefined;
 let onDelete: Reply;
 const deletes: string[] = [];
+const checks: string[] = [];
+let showFeedback: boolean;
 
 vi.mock('storybook/manager-api', () => ({
   useParameter: () => parameters,
@@ -26,7 +28,10 @@ vi.mock('storybook/manager-api', () => ({
 }));
 vi.mock('../src/runtime-config', () => ({ getInjectedCrrtParameters: () => ({}) }));
 vi.mock('../src/components/ComplianceSection', () => ({ ComplianceSection: () => null }));
-vi.mock('../src/components/FeedbackSection', () => ({ FeedbackSection: () => null }));
+vi.mock('../src/components/FeedbackSection', async (original) => {
+  const { FeedbackSection } = await original<typeof import('../src/components/FeedbackSection')>();
+  return { FeedbackSection: (props: React.ComponentProps<typeof FeedbackSection>) => showFeedback ? <FeedbackSection {...props} /> : null };
+});
 
 function deferred() {
   let resolve!: (response: Response) => void;
@@ -63,7 +68,8 @@ beforeEach(() => {
   parameters = a;
   onCheck = undefined;
   onDelete = ended;
-  deletes.length = windows.length = 0;
+  showFeedback = false;
+  deletes.length = checks.length = windows.length = 0;
   vi.spyOn(window, 'open').mockImplementation(openWindow);
   vi.stubGlobal('fetch', vi.fn(async (url: string, options: RequestInit = {}) => {
     if (options.method === 'DELETE') { deletes.push(url); return onDelete(); }
@@ -72,6 +78,7 @@ beforeEach(() => {
         accessToken: `crrt_widget_${'t'.repeat(43)}`, displayName: 'Ada', expiresAt: new Date(Date.now() + 60_000).toISOString(),
       });
     }
+    checks.push(url);
     if (!new Headers(options.headers).has('Authorization')) return Response.json({ code: 'authentication_required' }, { status: 401 });
     return onCheck?.(url) ?? ready();
   }));
@@ -221,7 +228,9 @@ describe.each([['plain', React.Fragment], ['StrictMode', React.StrictMode]] as c
     onCheck = url => url.includes(b.connectionId) ? denied() : undefined;
     fireEvent.click(await signInButton());
     await waitFor(() => expect(windows).toHaveLength(1));
+    const before = checks.length;
     window.dispatchEvent(new Event('focus'));
+    expect(checks).toHaveLength(before);
     expect(screen.getByText('Finish signing in in the CRRT window…')).toBeTruthy();
 
     // B can sign in, and A finishing afterwards leaves B's own state on screen.
@@ -268,5 +277,74 @@ describe.each([['plain', React.Fragment], ['StrictMode', React.StrictMode]] as c
     act(() => { end.click(); end.click(); });
     await signInButton();
     expect(deletes).toHaveLength(1);
+  });
+
+  it('checks access once per sign-in, including when it replaces a session', async () => {
+    show();
+    await signInButton();
+    onCheck = denied;
+    for (let attempt = 0; attempt < 2; attempt++) {
+      checks.length = 0;
+      await signIn();
+      await screen.findByText("This CRRT project isn't available to your account.");
+      expect(checks).toHaveLength(1);
+    }
+  });
+
+  describe.each([['another connection', b], ['the same ID on another API address', preview]])('while %s is on screen', (_name, other) => {
+    describe.each(['sign-out', 'sign-in'])("A's %s completing", (action) => {
+      /** Start the action on A; the returned function completes it. */
+      async function startOnA() {
+        if (action === 'sign-in') {
+          const { length } = windows;
+          fireEvent.click(await signInButton());
+          await waitFor(() => expect(windows).toHaveLength(length + 1));
+          return () => windows[length].finish();
+        }
+        await signIn();
+        await screen.findByText('Connected to CRRT');
+        const revoke = deferred();
+        onDelete = () => revoke.promise;
+        fireEvent.click(await signOutButton());
+        return () => revoke.resolve(ended());
+      }
+      async function complete(finish: () => void) {
+        checks.length = 0;
+        onCheck = never;
+        await act(async () => { finish(); });
+        await waitFor(() => expect(Boolean(getScopedToken(a))).toBe(action === 'sign-in'));
+        expect(checks).toEqual([]);
+      }
+
+      it('keeps the feedback being typed', async () => {
+        const switchTo = show();
+        switchTo(other);
+        await signIn();
+        await screen.findByText('Connected to CRRT');
+        switchTo(a);
+        const finish = await startOnA();
+        showFeedback = true;
+        switchTo(other);
+        const field = await screen.findByLabelText('Feedback for this component') as HTMLTextAreaElement;
+        field.focus();
+        fireEvent.change(field, { target: { value: 'half a sentence' } });
+        await complete(finish);
+        expect(document.activeElement).toBe(field);
+        expect(field.value).toBe('half a sentence');
+        expect((await signOutButton()).disabled).toBe(false);
+      });
+
+      it('keeps the sign-in button and its message', async () => {
+        const switchTo = show();
+        const finish = await startOnA();
+        switchTo(other);
+        vi.mocked(window.open).mockReturnValueOnce(null);
+        fireEvent.click(await signInButton());
+        await screen.findByText('Allow popups for this Storybook, then sign in again.');
+        await complete(finish);
+        expect(screen.getByText('Allow popups for this Storybook, then sign in again.')).toBeTruthy();
+        expect((await signInButton()).disabled).toBe(false);
+      });
+    });
   });
 });
