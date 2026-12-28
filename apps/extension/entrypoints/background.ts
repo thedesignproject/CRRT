@@ -1,6 +1,6 @@
 import { browser } from 'wxt/browser'
 import { defineBackground } from 'wxt/utils/define-background'
-import { createExtensionSupabase, handleAuthMessage, isAuthMessage } from '../lib/auth'
+import { createExtensionSupabase, handleAuthMessage, isAuthMessage, signedInOwner } from '../lib/auth'
 import { watchExtensionAccount } from '../lib/auth-storage'
 import { relayFrameMessage } from '../lib/frame-channel'
 import { startHostedSignIn, type HostedAuthMessage } from '../lib/hosted-auth'
@@ -243,7 +243,7 @@ async function recordingSurfacePointer(message: any, sender: unknown) {
   await browser.tabs.sendMessage(current.tabId, { type: 'record:overlay-pointer', sessionId: current.sessionId, x: message.x, y: message.y }, { frameId: 0 })
 }
 
-async function recordingSurfaceCommand(message: any, sender: unknown, signal: AbortSignal, start: (current: RecordingSessionDescriptor) => Promise<void>) {
+async function recordingSurfaceCommand(message: any, sender: unknown, signal: AbortSignal, requireOwner: (current: RecordingSessionDescriptor) => Promise<unknown>, start: (current: RecordingSessionDescriptor) => Promise<void>) {
   const run = await withRecordingOperation(signal, async () => {
     const current = await recordingSession()
     signal.throwIfAborted()
@@ -264,6 +264,8 @@ async function recordingSurfaceCommand(message: any, sender: unknown, signal: Ab
     return async () => {
       signal.throwIfAborted()
       if (command.kind === 'start') return start(current)
+      // Restarting discards the current take, so find out first whether a new one is allowed.
+      if (command.kind === 'restart') await requireOwner(current)
       if (command.kind === 'mark.added') {
         const point = command.mark.points[command.mark.points.length - 1]!
         const target = await resolveRecordingTargetForTab(current.tabId, point.x, point.y)
@@ -271,7 +273,8 @@ async function recordingSurfaceCommand(message: any, sender: unknown, signal: Ab
         command.mark = { ...command.mark, ...(target ? { target } : {}) }
       }
       signal.throwIfAborted()
-      await browser.runtime.sendMessage({ type: 'record:offscreen-command', target: 'offscreen', sessionId: current.sessionId, command })
+      const response = await browser.runtime.sendMessage({ type: 'record:offscreen-command', target: 'offscreen', sessionId: current.sessionId, command })
+      if (!response?.ok) throw new Error(response?.error || 'Recording controls disconnected.')
     }
   })
   await run?.()
@@ -307,6 +310,8 @@ async function startOffscreenRecording(current: RecordingSessionDescriptor, sign
     const url = new URL('/record-permissions.html', browser.runtime.getURL('/private.html'))
     url.search = new URLSearchParams({ session: current.sessionId, camera: current.snapshot.cameraEnabled ? '1' : '0', microphone: current.snapshot.microphoneEnabled ? '1' : '0' }).toString()
     await browser.windows.create({ url: url.toString(), type: 'popup', width: 760, height: 520 })
+    // Nothing is captured until access is granted; after a restart the controls still show the last take.
+    await browser.tabs.sendMessage(current.tabId, { type: 'record:surface-state', sessionId: current.sessionId, snapshot: current.snapshot }, { frameId: 0 }).catch(() => undefined)
     return
   }
   const tab = await browser.tabs.get(current.tabId)
@@ -356,6 +361,8 @@ async function handleOffscreenFinished(message: any, signal: AbortSignal) {
   await browser.tabs.sendMessage(current.tabId, { type: 'record:overlay-remove', sessionId: current.sessionId }, { frameId: 0 }).catch(() => undefined)
   await storeRecordingSession(null)
   await closePermissionWindow(current)
+  // The recorded tab may have closed while the file was being saved.
+  if (!await browser.tabs.get(current.tabId).catch(() => null)) return
   signal.throwIfAborted()
   await browser.windows.create({
     url: new URL(`/record.html?recording=${encodeURIComponent(message.recordingId)}`, browser.runtime.getURL('/private.html')).toString(),
@@ -533,19 +540,24 @@ export default defineBackground(() => {
     }).catch(() => undefined)
   })
 
+  async function requireRecordingOwner(current: RecordingSessionDescriptor) {
+    const ownerId = await signedInOwner(await authClient())
+    if (!ownerId) throw new Error('Sign in to CRRT to record.')
+    if (current.ownerId && current.ownerId !== ownerId) throw new Error('Recording account changed. Start a new recording.')
+    return ownerId
+  }
+
   async function startOwnedRecording(
     current: RecordingSessionDescriptor,
     signal: AbortSignal,
     changes?: Pick<Partial<RecordingSessionDescriptor>, 'snapshot' | 'permissionWindowId'>,
   ) {
-    const account = await handleAuthMessage(await authClient(), { type: 'auth:get' })
-    if (!account?.userId) throw new Error('Sign in to CRRT to record.')
-    if (current.ownerId && current.ownerId !== account.userId) throw new Error('Recording account changed. Start a new recording.')
+    const ownerId = await requireRecordingOwner(current)
     const scoped = await withRecordingOperation(signal, async () => {
       const latest = await recordingSession()
       signal.throwIfAborted()
       if (latest?.sessionId !== current.sessionId) throw new Error('Recording setup expired. Start a new recording.')
-      const next = { ...latest, ...changes, ownerId: account.userId }
+      const next = { ...latest, ...changes, ownerId }
       await storeRecordingSession(next)
       return next
     })
@@ -585,6 +597,7 @@ export default defineBackground(() => {
         void browser.runtime.sendMessage({ type: 'auth:session-ready' }).catch(() => undefined)
         return { ok: true, data }
       }
+      if ((message as { type?: unknown } | null)?.type === 'auth:owner') return { ok: true, data: await signedInOwner(await authClient()) }
       if (isAuthMessage(message)) return { ok: true, data: await handleAuthMessage(await authClient(), message) }
       if ((message as { type?: unknown } | null)?.type === 'auth:open-popup') {
         await browser.action.openPopup()
@@ -607,9 +620,9 @@ export default defineBackground(() => {
       }
       if ((message as { type?: unknown } | null)?.type === 'record:session-create') {
         const input = message as { tabId?: unknown; sessionId?: unknown; snapshot?: unknown; ownerId?: unknown }
-        const account = await handleAuthMessage(await authClient(), { type: 'auth:get' })
-        if (!account?.userId || input.ownerId !== account.userId) throw new Error('Recording account changed. Start a new recording.')
-        const data = await withRecordingOperation(signal, () => createRecordingSession(input.tabId, input.sessionId, input.snapshot, account.userId, sender, signal))
+        const ownerId = await signedInOwner(await authClient())
+        if (!ownerId || input.ownerId !== ownerId) throw new Error('Recording account changed. Start a new recording.')
+        const data = await withRecordingOperation(signal, () => createRecordingSession(input.tabId, input.sessionId, input.snapshot, ownerId, sender, signal))
         return { ok: true, data }
       }
       if ((message as { type?: unknown } | null)?.type === 'record:session-sync') {
@@ -632,7 +645,7 @@ export default defineBackground(() => {
         return { ok: true }
       }
       if ((message as { type?: unknown } | null)?.type === 'record:surface-command') {
-        await recordingSurfaceCommand(message, sender, signal, current => startOwnedRecording(current, signal))
+        await recordingSurfaceCommand(message, sender, signal, requireRecordingOwner, current => startOwnedRecording(current, signal))
         return { ok: true }
       }
       if ((message as { type?: unknown } | null)?.type === 'comment:is-active') {
@@ -664,7 +677,8 @@ export default defineBackground(() => {
     void withTabOperation(-1, async () => {
       const current = await recordingSession()
       if (!current || ![current.tabId, current.controllerTabId].includes(tabId)) return
-      await cancelIntegratedRecording(current)
+      void browser.runtime.sendMessage({ type: 'record:offscreen-tab-closed', target: 'offscreen', sessionId: current.sessionId }).catch(() => undefined)
+      await clearIntegratedRecording(current)
     })
   })
   browser.tabs.onUpdated.addListener((tabId, changeInfo, tab) => {

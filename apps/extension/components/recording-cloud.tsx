@@ -88,6 +88,8 @@ export function RecordingCloud({ recording, changed, signal }: { recording: Loca
     setBusy(true); setError('')
     try {
       const updated = await syncRecording(candidate, changed, reupload)
+      // An upload started before this view opened reports only its result here.
+      if (!signal.aborted && updated.cloud && !current.current.cloud?.finalized) remember(updated)
       if (updated.cloud?.deleted) setPlayback(undefined)
     }
     catch (error) { setError((error as Error).message) }

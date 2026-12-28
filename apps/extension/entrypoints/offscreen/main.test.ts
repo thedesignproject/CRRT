@@ -13,7 +13,7 @@ const mocks = vi.hoisted(() => ({
 const authStorage = vi.hoisted(() => ({
   session: vi.fn(),
 }))
-vi.mock('../../lib/comments-api', () => ({ extensionSession: authStorage.session }))
+vi.mock('../../lib/comments-api', () => ({ extensionOwner: async () => (await authStorage.session())?.userId ?? null }))
 
 vi.mock('wxt/browser', () => ({ browser: { runtime: {
   sendMessage: mocks.sendMessage,
@@ -366,4 +366,74 @@ it('ignores a delayed annotation from a retired session after a different accoun
   await waitFor(() => expect(acknowledged).toHaveBeenCalledWith({ ok: true }))
   mocks.listener!({ type: 'record:offscreen-command', target: 'offscreen', sessionId: 'replacement', command: { kind: 'finish' } })
   await waitFor(() => expect(mocks.saveRecording).toHaveBeenCalledWith(expect.objectContaining({ ownerId: 'next', marks: [] })))
+})
+
+const command = (kind: string, sessionId = ownerStart.sessionId) => {
+  const reply = vi.fn()
+  mocks.listener!({ type: 'record:offscreen-command', target: 'offscreen', sessionId, command: { kind } }, {}, reply)
+  return reply
+}
+const closeTab = (sessionId = ownerStart.sessionId) => { mocks.listener!({ type: 'record:offscreen-tab-closed', target: 'offscreen', sessionId }) }
+async function recordWithSlowEncoder(source = 'tab') {
+  const active = capture()
+  let encoded!: () => void
+  active.stop.mockReturnValue(new Promise(resolve => { encoded = () => resolve({ screenBlob: new Blob(['media']) }) }))
+  mocks.startCapture.mockResolvedValue(active)
+  await import('./main')
+  mocks.listener!({ ...ownerStart, snapshot: { status: 'setup', source } })
+  await act(async () => { await vi.advanceTimersByTimeAsync(3_200) })
+  return { active, encoded: () => act(async () => { encoded() }) }
+}
+
+it.each(['Done', 'the shared track ending', 'nothing else'])('saves the take when its tab closes after %s', async (before) => {
+  const { active, encoded } = await recordWithSlowEncoder()
+  if (before === 'Done') command('finish')
+  if (before === 'the shared track ending') active.screenTrack.dispatchEvent(new Event('ended'))
+  closeTab('another-session')
+  closeTab()
+  await encoded()
+  expect(mocks.saveRecording).toHaveBeenCalledOnce()
+  expect(mocks.saveRecording).toHaveBeenCalledWith(expect.objectContaining({ ownerId: 'owner' }))
+})
+
+it('still drops a take whose tab closed if the account changes before it is saved', async () => {
+  const { encoded } = await recordWithSlowEncoder()
+  command('finish'); closeTab(); changeOwner()
+  await encoded()
+  expect(mocks.saveRecording).not.toHaveBeenCalled()
+})
+
+it('reports a failed save after the tab closed', async () => {
+  mocks.saveRecording.mockRejectedValueOnce(new Error('Disk full'))
+  const { encoded } = await recordWithSlowEncoder()
+  closeTab()
+  await encoded()
+  expect(mocks.sendMessage).toHaveBeenCalledWith(expect.objectContaining({ type: 'record:offscreen-error', error: 'Disk full' }))
+})
+
+it('drops a window capture, or a countdown, when the tab with its controls closes', async () => {
+  const { active, encoded } = await recordWithSlowEncoder('window')
+  closeTab()
+  await encoded()
+  expect(active.stop).toHaveBeenCalled()
+  const next = capture(); mocks.startCapture.mockResolvedValue(next)
+  mocks.listener!(ownerStart)
+  await waitFor(() => expect(next.pause).toHaveBeenCalled())
+  closeTab()
+  await waitFor(() => expect(next.stop).toHaveBeenCalled())
+  expect(mocks.saveRecording).not.toHaveBeenCalled()
+})
+
+it.each([[{ ok: false, error: 'Sign in to CRRT to record.' }, 'Sign in to CRRT to record.'], [undefined, 'Could not restart']])('reports a restart that could not begin: %j', async (answer, error) => {
+  await recordWithSlowEncoder().then(({ encoded }) => encoded())
+  mocks.sendMessage.mockImplementation(async (message) => message.type === 'record:offscreen-restart' ? answer : { ok: true })
+  const restarted = command('restart')
+  await waitFor(() => expect(restarted).toHaveBeenCalledWith({ ok: false, error: expect.stringContaining(error) }))
+  const sent = mocks.sendMessage.mock.calls.map(([message]) => message).filter(message => message.type !== 'record:offscreen-restart')
+  expect(sent[sent.length - 2]).toMatchObject({ type: 'record:offscreen-state', snapshot: { status: 'countdown', source: 'tab', durationMs: 0 } })
+  expect(sent[sent.length - 1]).toMatchObject({ type: 'record:offscreen-error', error: expect.stringContaining(error) })
+
+  const finished = command('finish')
+  await waitFor(() => expect(finished).toHaveBeenCalledWith({ ok: false, error: 'Nothing is being recorded. Start a new recording.' }))
+  expect(mocks.saveRecording).not.toHaveBeenCalled()
 })

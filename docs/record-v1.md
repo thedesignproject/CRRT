@@ -27,16 +27,25 @@ loopback Docker database. Never point the integration tests at hosted services.
 
 ## Local recordings in the Chrome extension
 
-Sign in to create or open a local recording. The extension associates saved
-captures with the account that started recording. Signing out or switching
-accounts closes the previous account’s review and library views and stops
-any unfinished capture.
+Sign in to create or open a local recording; recording is free with an account.
+The extension associates saved captures with the account that started recording.
+Signing out or switching accounts closes the previous account’s review and
+library views, including a picture-in-picture window, and discards any
+unfinished capture. The popup asks before its Sign out button does that.
+An expired session or a connection problem is not a sign-out: local recordings
+stay available and capture continues.
+
+Closing the recorded tab ends the capture and saves it without opening the
+player. Restart checks the account before it discards the current take. If the
+new take cannot start, the controls show the error and Start recording again.
 
 The extension migrates older local recordings only when an existing cloud
 recording or upload checkpoint identifies their account. Captures with
-unknown or conflicting ownership remain on disk and are excluded from the
-library, direct links, and upload. The extension never assigns those captures
-to the next account to sign in. Uploaded recordings remain available to their
+unknown or conflicting ownership remain unchanged on disk and are excluded from
+the library, direct links, and upload. The Recordings page tells a signed-in
+person how many there are and offers the original files as downloads, showing
+only each date and length. The extension never assigns those captures to an
+account. Uploaded recordings remain available to their
 owners through the dashboard.
 
 ## Contract

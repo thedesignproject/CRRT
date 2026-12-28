@@ -210,7 +210,8 @@ it('defaults the recording to the page destination, attaches it after upload, an
   mocks.projects.mockResolvedValue(projects)
   mocks.resolve.mockResolvedValue({ publicKey: 'store', name: 'Storefront' })
   const initial = { ...recording(), pageUrl: 'https://store.test/cart' }
-  mocks.sync.mockResolvedValue({ ...recording(true), pageUrl: 'https://store.test/cart' })
+  let uploaded!: () => void
+  mocks.sync.mockReturnValue(new Promise(resolve => { uploaded = () => resolve({ ...recording(true), pageUrl: 'https://store.test/cart' }) }))
   const changed = vi.fn()
   const view = render(<RecordingCloud signal={new AbortController().signal} recording={initial} changed={changed} />)
   const picker = await screen.findByRole('combobox', { name: 'Recording project' })
@@ -219,6 +220,7 @@ it('defaults the recording to the page destination, attaches it after upload, an
   await waitFor(() => expect(picker).toHaveValue('store'))
   // Nothing is attached before the cloud copy exists.
   expect(mocks.attach).not.toHaveBeenCalled()
+  await act(async () => uploaded())
   view.rerender(<RecordingCloud signal={new AbortController().signal} recording={{ ...recording(true), pageUrl: 'https://store.test/cart' }} changed={changed} />)
   await waitFor(() => expect(mocks.attach).toHaveBeenCalledWith(expect.objectContaining({ id: 'local' }), 'store'))
   await waitFor(() => expect(changed).toHaveBeenCalledWith(expect.objectContaining({ projectKey: 'store' })))
@@ -398,4 +400,26 @@ it.each([
   expect(await screen.findByText(/Could not move this recording/)).toBeInTheDocument()
   await waitFor(() => expect(picker).toHaveValue(expected))
   view.unmount()
+})
+
+it.each([false, true])('adopts an upload that was already running when the review opened, unless the owner left (%s)', async (left) => {
+  let settle!: () => void
+  mocks.sync.mockReturnValue(new Promise(resolve => { settle = () => resolve(recording(true)) }))
+  const owner = new AbortController(), changed = vi.fn()
+  render(<RecordingCloud signal={owner.signal} recording={recording()} changed={changed} />)
+  if (left) owner.abort()
+  await act(async () => settle())
+  if (left) expect(changed).not.toHaveBeenCalled()
+  else expect(changed).toHaveBeenCalledWith(expect.objectContaining({ cloud: expect.objectContaining({ finalized: true }) }))
+})
+
+it('does not copy a share link that arrives after the owner left', async () => {
+  let answer!: () => void
+  mocks.request.mockReturnValue(new Promise(resolve => { answer = () => resolve({ shareId: 'capability' }) }))
+  const owner = new AbortController()
+  render(<RecordingCloud signal={owner.signal} recording={recording(false)} changed={vi.fn()} />)
+  fireEvent.click(screen.getByRole('button', { name: 'Copy share link' }))
+  owner.abort()
+  await act(async () => answer())
+  expect(navigator.clipboard.writeText).not.toHaveBeenCalled()
 })

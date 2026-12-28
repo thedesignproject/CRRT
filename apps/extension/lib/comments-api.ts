@@ -39,6 +39,12 @@ export async function extensionSession() {
   return response.data
 }
 
+export async function extensionOwner() {
+  const response = await browser.runtime.sendMessage({ type: 'auth:owner' }) as { ok: true; data: string | null } | { ok: false; error: string }
+  if (!response?.ok) throw new Error(response?.error || 'CRRT authentication is unavailable')
+  return response.data
+}
+
 async function request<T>(path: string, init?: RequestInit, expectedAccessToken?: string): Promise<T> {
   const session = await extensionSession()
   if(expectedAccessToken !== undefined && session?.accessToken !== expectedAccessToken)throw new Error('Sign-in changed; import stopped. Your local feedback is retained.')

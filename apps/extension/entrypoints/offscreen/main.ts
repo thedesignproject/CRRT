@@ -2,7 +2,7 @@ import { browser } from 'wxt/browser'
 import { startRecordingCapture, type RecordingCapture } from '../../lib/recording-capture'
 import { captureRecordingTitle, initialRecorderState, recorderReducer, type LocalRecording, type RecorderState } from '../../lib/recording'
 import { saveLocalRecording } from '../../lib/recording-store'
-import { extensionSession } from '../../lib/comments-api'
+import { extensionOwner } from '../../lib/comments-api'
 import { sessionSnapshot, type RecordingSessionSnapshot, type RecordingSurfaceCommand } from '../../lib/recording-session'
 import { hasRecordingPermissions } from '../../lib/recording-permissions'
 
@@ -40,10 +40,9 @@ async function begin(message: any) {
   if (active) return false
   const startingGeneration = ++generation
   captureSessionId = message.sessionId
-  const account = await extensionSession()
+  const ownerId = await extensionOwner()
   if (generation !== startingGeneration) return false
-  if (!account?.userId || account.userId !== message.ownerId) throw new Error('Sign in to the account that started this recording.')
-  const ownerId = account.userId
+  if (!ownerId || ownerId !== message.ownerId) throw new Error('Sign in to the account that started this recording.')
   const initial = { ...initialRecorderState, ...message.snapshot } as RecorderState
   const capture = await startRecordingCapture({
     source: initial.source,
@@ -147,7 +146,18 @@ async function invalidateRecording() {
   if (active) await discard(active)
 }
 
+// Closing the recorded tab ends the capture like Done does. Only a capture with
+// nothing to keep yet, or one that never showed that tab, is thrown away.
+async function closeTab(sessionId: string) {
+  if (sessionId !== captureSessionId) return
+  const session = active
+  if (session?.finishing || (session?.state.source === 'tab' && session.state.status !== 'countdown')) {
+    await finish(session).catch(error => fail(sessionId, error))
+  } else await invalidateRecording()
+}
+
 async function applyCommand(sessionId: string, command: RecordingSurfaceCommand) {
+  if (command.kind === 'finish' && active?.sessionId !== sessionId) throw new Error('Nothing is being recorded. Start a new recording.')
   if (sessionId !== captureSessionId) return
   if (command.kind === 'cancel') { await invalidateRecording(); return }
   const session = active
@@ -158,7 +168,10 @@ async function applyCommand(sessionId: string, command: RecordingSurfaceCommand)
     const restartingGeneration = generation
     await discard(session)
     if (generation !== restartingGeneration) return
-    await browser.runtime.sendMessage({ type: 'record:offscreen-restart', target: 'background', sessionId: session.sessionId, ownerId: session.ownerId })
+    // The old take is gone, so stop showing it as recording while the new one is set up.
+    await emit(sessionId, sessionSnapshot(recorderReducer(recorderReducer(session.state, { type: 'recording.restarted' }), { type: 'countdown.started' })))
+    const restarted = await browser.runtime.sendMessage({ type: 'record:offscreen-restart', target: 'background', sessionId, ownerId: session.ownerId })
+    if (!restarted?.ok) throw new Error(restarted?.error || 'Could not restart this recording. Try again.')
     return
   }
   if (command.kind === 'pause.toggle') {
@@ -181,6 +194,10 @@ browser.runtime.onMessage.addListener((message: any, _sender, respond) => {
   if (message?.target !== 'offscreen') return
   if (message.type === 'record:offscreen-account-invalidated') {
     void invalidateRecording()
+    return
+  }
+  if (message.type === 'record:offscreen-tab-closed') {
+    void closeTab(message.sessionId)
     return
   }
   if (message.type === 'record:permissions-check') {

@@ -148,6 +148,8 @@ function AccountRecorder({ account: { ownerId, signal } }: { account: RecordingA
     const capture = captureRef.current
     captureRef.current = null
     void capture?.stop().catch(() => undefined)
+    // Chrome keeps a removed video playing in its picture-in-picture window.
+    void document.exitPictureInPicture?.().catch(() => undefined)
     const sessionId = sessionRef.current
     sessionRef.current = null
     if (sessionId) void send({ type: 'record:session-stop', sessionId }).catch(() => undefined)

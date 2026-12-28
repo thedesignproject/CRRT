@@ -5,9 +5,12 @@ export function extensionAuthStorageKey(url: string) {
   return `sb-${new URL(url).hostname.split('.')[0]}-auth-token`
 }
 
-function storedUserId(value: unknown): unknown {
+export function storedUserId(value: unknown): string | undefined {
   if (typeof value !== 'string') return undefined
-  try { return JSON.parse(value)?.user?.id } catch { return undefined }
+  try {
+    const id = JSON.parse(value)?.user?.id
+    return typeof id === 'string' && id ? id : undefined
+  } catch { return undefined }
 }
 
 export function watchExtensionAccount(changed: () => void) {

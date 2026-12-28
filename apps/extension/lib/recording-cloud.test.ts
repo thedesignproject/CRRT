@@ -106,7 +106,7 @@ it.each([null, { ok: false }, { ok: true }, { ok: true, data: {} }])('requires a
 it('passes authenticated owner requests and playback to the shared client', async () => {
   await ownerRecordRequest('recordings/id', { title: 'Edit' }, 'PATCH')
   expect(mocks.request).toHaveBeenLastCalledWith('https://record-api.test/api', 'recordings/id', 'owner-token', { title: 'Edit' }, 'PATCH')
-  await readRecordingPlayback('id')
+  await readRecordingPlayback('id', 'owner')
   expect(mocks.request).toHaveBeenLastCalledWith('https://record-api.test/api', 'recordings/id/playback', 'owner-token', undefined, undefined)
 })
 it('persists create/share and upload checkpoints before idempotent finalization', async () => {
@@ -328,4 +328,17 @@ it('rejects a legacy cloud owner that conflicts with the local owner', async () 
   input.cloudUploadOwnerId = 'other'
   await expect(syncRecording(input, vi.fn())).rejects.toThrow('account that uploaded')
   expect(mocks.request).not.toHaveBeenCalled()
+})
+
+it('never reads playback, attaches a project or makes any owner request as another account', async () => {
+  mocks.auth.mockResolvedValue({ ok: true, data: { accessToken: 'other-token', userId: 'other' } })
+  const cloud = { id: 'remote', authorId: 'owner', shareId: null, manifest: {} as never, uploads: {} }
+  await expect(readRecordingPlayback('remote', 'owner')).rejects.toThrow('account that owns')
+  await expect(attachRecordingProject({ ...local(), cloud }, 'store')).rejects.toThrow('account that owns')
+  expect(mocks.request).not.toHaveBeenCalled()
+})
+
+it('reports a temporary sign-in failure as itself', async () => {
+  mocks.auth.mockResolvedValue({ ok: false, error: 'CRRT could not refresh your sign-in.' })
+  await expect(recordingToken('owner')).rejects.toThrow('could not refresh')
 })

@@ -17,7 +17,8 @@ export type CloudRecording = {
 export const recordingApi = import.meta.env.WXT_API_BASE
 async function recordingSession(ownerId?: string) {
   const response = await browser.runtime.sendMessage({ type: 'auth:get' })
-  if (!response?.ok || !response.data?.accessToken) throw new Error('Sign in to CRRT to upload recordings.')
+  if (response?.error) throw new Error(response.error)
+  if (!response?.data?.accessToken) throw new Error('Sign in to CRRT to upload recordings.')
   const session = response.data as SessionSummary
   if (ownerId !== undefined && session.userId !== ownerId) throw new Error('Sign in to the account that owns this recording.')
   return session

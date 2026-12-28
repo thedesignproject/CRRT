@@ -30,6 +30,8 @@ const objectStore = {
 }
 
 const legacyStore = {
+  getAll: () => request([...legacyRows.values()]),
+  get: (id: string) => request(legacyRows.get(id), requestFailure ? new Error('get failed') : undefined),
   openCursor() {
     const pending = { result: null as unknown, onsuccess: null as (() => void) | null }
     const entries = [...legacyRows.entries()]
@@ -46,8 +48,8 @@ const legacyStore = {
 const database = {
   objectStoreNames: { contains: () => hasLegacy },
   createObjectStore: vi.fn(() => objectStore), close: vi.fn(),
-  transaction: vi.fn(() => {
-    const tx: Record<string, unknown> = { objectStore: () => objectStore, oncomplete: null, onerror: null, error: new Error('transaction failed') }
+  transaction: vi.fn((name: string, _mode: string) => {
+    const tx: Record<string, unknown> = { objectStore: () => name === 'recordings' ? legacyStore : objectStore, oncomplete: null, onerror: null, error: new Error('transaction failed') }
     setTimeout(() => {
       const handler = transactionAbort ? tx.onabort : transactionFailure ? tx.onerror : tx.oncomplete
       if (typeof handler === 'function') handler({})
@@ -133,4 +135,34 @@ it('rejects an aborted transaction instead of reporting a durable save', async (
   const store = await import('./recording-store')
   transactionAbort = true
   await expect(store.getLocalRecording('ada', 'x')).rejects.toThrow('interrupted')
+})
+
+it('ignores damaged owner values without losing the rest of the upgrade', async () => {
+  const store = await import('./recording-store')
+  hasLegacy = true
+  const { ownerId: _, ...legacy } = older
+  const damaged = [{ id: 'ada' }, ['ada'], 7, '']
+  damaged.forEach((authorId, index) => legacyRows.set(`damaged-${index}`, { ...legacy, id: `damaged-${index}`, cloud: { authorId } as never }))
+  legacyRows.set('good', { ...legacy, id: 'good', cloudUploadOwnerId: 'ada' })
+  expect((await store.listLocalRecordings('ada')).map(row => row.id)).toEqual(['good'])
+  expect((await store.listUnlinkedRecordings()).map(row => row.id)).toEqual(['damaged-0', 'damaged-1', 'damaged-2', 'damaged-3'])
+})
+
+it('offers unlinked recordings as a date, a length and their original files only', async () => {
+  const store = await import('./recording-store')
+  await store.saveLocalRecording(older)
+  expect(await store.listUnlinkedRecordings()).toEqual([])
+  hasLegacy = true
+  expect(await store.listUnlinkedRecordings()).toEqual([])
+  const screenBlob = new Blob(['screen']), cameraBlob = new Blob(['camera']), audioBlob = new Blob(['audio'])
+  const { ownerId: _, ...legacy } = older
+  legacyRows.set('full', { ...legacy, id: 'full', screenBlob, cameraBlob, audioBlob })
+  legacyRows.set('video', { ...legacy, id: 'video', screenBlob, cameraBlob: new Blob() })
+  expect(await store.listUnlinkedRecordings()).toEqual(['full', 'video'].map(id => ({ id, createdAt: older.createdAt, durationMs: older.durationMs })))
+  expect(await store.unlinkedRecordingMedia('full')).toEqual([['', screenBlob], ['-camera', cameraBlob], ['-audio', audioBlob]])
+  expect(await store.unlinkedRecordingMedia('video')).toEqual([['', screenBlob]])
+  expect(await store.unlinkedRecordingMedia('missing')).toEqual([])
+  expect(database.transaction.mock.calls.filter(([name]) => name === 'recordings').every(([, mode]) => mode === 'readonly')).toBe(true)
+  requestFailure = true
+  await expect(store.unlinkedRecordingMedia('full')).rejects.toThrow('get failed')
 })

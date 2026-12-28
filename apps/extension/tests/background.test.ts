@@ -41,7 +41,10 @@ const browser = vi.hoisted(() => ({
 }))
 vi.mock('wxt/browser', () => ({ browser }))
 vi.mock('wxt/utils/define-background', () => ({ defineBackground: vi.fn((main) => main) }))
-vi.mock('../lib/auth', () => ({ createExtensionSupabase: vi.fn(() => 'client'), handleAuthMessage: vi.fn(), isAuthMessage: vi.fn() }))
+vi.mock('../lib/auth', () => {
+  const handleAuthMessage = vi.fn()
+  return { createExtensionSupabase: vi.fn(() => 'client'), handleAuthMessage, isAuthMessage: vi.fn(), signedInOwner: async () => (await handleAuthMessage())?.userId ?? null }
+})
 vi.mock('../lib/hosted-auth', () => ({ startHostedSignIn: vi.fn() }))
 const hasAcceptedDisclosure = vi.hoisted(() => vi.fn())
 vi.mock('../lib/disclosure', () => ({ hasAcceptedDisclosure }))
@@ -862,4 +865,60 @@ it('rejects a legacy controller from the previous owner before creating a descri
   await expect(send({ type: 'record:session-create', ownerId: 'old', tabId: 7, sessionId: 'old', snapshot: {} }, controller))
     .resolves.toMatchObject({ ok: false, error: expect.stringContaining('account changed') })
   expect(state.session['crrt:recording-session']).toBeUndefined()
+})
+
+const recordingSurface = { url: 'https://example.com', tab: { id: 7 }, frameId: 0 }
+function activeRecording() {
+  ;(background as unknown as () => void)()
+  vi.mocked(isAuthMessage).mockReturnValue(false)
+  state.session['crrt:recording-session'] = { sessionId: 'active', ownerId: 'owner', tabId: 7, revision: 1, surfaceFrameId: 0, snapshot: { status: 'recording', source: 'tab', marks: [] } }
+  return (kind: string) => send({ type: 'record:surface-command', sessionId: 'active', command: { kind } }, recordingSurface)
+}
+
+it('lets a take finish when its tab closes, without opening the player', async () => {
+  activeRecording()
+  browser.runtime.sendMessage.mockRejectedValueOnce(new Error('No offscreen receiver'))
+  state.removed!(7)
+  await vi.waitFor(() => expect(state.session['crrt:recording-session']).toBeUndefined())
+  expect(browser.runtime.sendMessage.mock.calls).toEqual([[{ type: 'record:offscreen-tab-closed', target: 'offscreen', sessionId: 'active' }]])
+  await send({ type: 'record:offscreen-finished', target: 'background', sessionId: 'active', recordingId: 'saved' })
+  expect(browser.windows.create).not.toHaveBeenCalled()
+})
+
+it('does not open the player when the tab closed just before the take was reported', async () => {
+  activeRecording()
+  browser.tabs.get.mockRejectedValueOnce(new Error('No tab with id: 7'))
+  await expect(send({ type: 'record:offscreen-finished', target: 'background', sessionId: 'active', recordingId: 'saved' })).resolves.toEqual({ ok: true })
+  expect(browser.windows.create).not.toHaveBeenCalled()
+  expect(state.session['crrt:recording-session']).toBeUndefined()
+})
+
+it('checks the account before a restart discards the current take', async () => {
+  const run = activeRecording()
+  vi.mocked(handleAuthMessage).mockRejectedValueOnce(new Error('CRRT sign-in is in progress.'))
+  await expect(run('restart')).resolves.toEqual({ ok: false, error: 'CRRT sign-in is in progress.' })
+  expect(browser.runtime.sendMessage).not.toHaveBeenCalled()
+  await expect(run('restart')).resolves.toEqual({ ok: true })
+  expect(browser.runtime.sendMessage).toHaveBeenCalledWith(expect.objectContaining({ type: 'record:offscreen-command', command: { kind: 'restart' } }))
+})
+
+it.each([[{ ok: false, error: 'Nothing is being recorded.' }, 'Nothing is being recorded.'], [undefined, 'Recording controls disconnected.']])('does not report a successful Done when the recorder answers %j', async (answer, error) => {
+  const run = activeRecording()
+  browser.runtime.sendMessage.mockResolvedValueOnce(answer)
+  await expect(run('finish')).resolves.toEqual({ ok: false, error })
+})
+
+it('stops showing the last take when a restart has to ask for device access', async () => {
+  activeRecording()
+  browser.runtime.sendMessage.mockResolvedValueOnce({ granted: false })
+  browser.tabs.sendMessage.mockRejectedValueOnce(new Error('Controls unavailable'))
+  await expect(send({ type: 'record:offscreen-restart', target: 'background', sessionId: 'active', ownerId: 'owner' }, { url: 'chrome-extension://extension-id/offscreen.html' })).resolves.toEqual({ ok: true })
+  expect(browser.tabs.sendMessage).toHaveBeenCalledWith(7, { type: 'record:surface-state', sessionId: 'active', snapshot: expect.objectContaining({ status: 'setup' }) }, { frameId: 0 })
+})
+
+it('reports who is signed in', async () => {
+  activeRecording()
+  await expect(send({ type: 'auth:owner' })).resolves.toEqual({ ok: true, data: 'owner' })
+  vi.mocked(handleAuthMessage).mockResolvedValueOnce(null)
+  await expect(send({ type: 'auth:owner' })).resolves.toEqual({ ok: true, data: null })
 })

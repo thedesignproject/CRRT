@@ -19,7 +19,7 @@ const authStorage = vi.hoisted(() => ({
   session: vi.fn(),
 }))
 vi.hoisted(() => vi.stubEnv('WXT_SUPABASE_URL', 'https://project.supabase.test'))
-vi.mock('../../lib/comments-api', () => ({ extensionSession: authStorage.session }))
+vi.mock('../../lib/comments-api', () => ({ extensionOwner: async () => (await authStorage.session())?.userId ?? null }))
 
 vi.mock('wxt/browser', () => ({ browser: { storage: { onChanged: {
     addListener: (listener: (changes: Record<string, unknown>, area: string) => void) => authStorage.listeners.add(listener),
@@ -531,7 +531,7 @@ it('drops a delayed recording read when the account changes', async () => {
   mocks.getRecording.mockReturnValueOnce(new Promise(resolve => { finish = resolve }))
   await load('?recording=local')
   await act(async () => signOutRecorder())
-  await act(async () => finish({ id: 'local', title: 'Late capture', screenBlob: new Blob(['old']) }))
+  await act(async () => finish({ id: 'local', title: 'Late capture', marks: [], transcript: [], transcriptionStatus: 'ready', screenBlob: new Blob(['old']), cameraBlob: new Blob(['old']) }))
   expect(URL.createObjectURL).not.toHaveBeenCalled()
   expect(screen.queryByText('Late capture')).toBeNull()
 })
@@ -575,4 +575,46 @@ it('stops the overlay if its creation completed after sign-out', async () => {
   await act(async () => signOutRecorder())
   await act(async () => complete())
   expect(mocks.sendMessage).toHaveBeenCalledWith({ type: 'record:session-stop', sessionId: creation.sessionId })
+})
+
+it.each(['encoding', 'saving'])('drops a finished take when its owner signs out while it is %s', async (stage) => {
+  const active = capture()
+  let release!: () => void
+  mocks.startCapture.mockResolvedValue(active)
+  if (stage === 'encoding') vi.mocked(active.stop).mockReturnValue(new Promise(resolve => { release = () => resolve({ screenBlob: new Blob(['screen']) }) }))
+  else mocks.saveRecording.mockReturnValue(new Promise(resolve => { release = () => resolve('saved') }))
+  await load('?')
+  fireEvent.click(screen.getByRole('button', { name: /Start recording/ }))
+  await act(async () => { await vi.advanceTimersByTimeAsync(3_200) })
+  fireEvent.click(screen.getByRole('button', { name: 'Done' }))
+  await waitFor(() => expect(release).toBeTypeOf('function'))
+  if (stage === 'saving') await waitFor(() => expect(mocks.saveRecording).toHaveBeenCalled())
+  await act(async () => signOutRecorder())
+  await act(async () => release())
+  if (stage === 'encoding') expect(mocks.saveRecording).not.toHaveBeenCalled()
+  expect(URL.createObjectURL).not.toHaveBeenCalled()
+  expect(location.search).toBe('')
+})
+
+it('does not start encoding when the owner signs out during the countdown', async () => {
+  const active = capture()
+  mocks.startCapture.mockResolvedValue(active)
+  await load('?')
+  fireEvent.click(screen.getByRole('button', { name: /Start recording/ }))
+  await act(async () => { await vi.advanceTimersByTimeAsync(1_200) })
+  await act(async () => signOutRecorder())
+  await act(async () => { await vi.advanceTimersByTimeAsync(5_000) })
+  expect(active.stop).toHaveBeenCalled()
+  expect(active.resume).not.toHaveBeenCalled()
+})
+
+it('closes picture-in-picture when the owner signs out', async () => {
+  const exit = vi.fn().mockRejectedValue(new Error('No picture-in-picture window'))
+  Object.defineProperty(document, 'exitPictureInPicture', { configurable: true, value: exit })
+  try {
+    await load('?')
+    expect(exit).not.toHaveBeenCalled()
+    await act(async () => signOutRecorder())
+    expect(exit).toHaveBeenCalledOnce()
+  } finally { Reflect.deleteProperty(document, 'exitPictureInPicture') }
 })

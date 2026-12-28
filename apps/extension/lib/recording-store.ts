@@ -11,6 +11,8 @@ function hasIndexedDb() {
   return typeof indexedDB !== 'undefined'
 }
 
+const ownerValue = (value: unknown) => typeof value === 'string' && value ? value : undefined
+
 function database(): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
     const request = indexedDB.open(DATABASE, VERSION)
@@ -24,10 +26,10 @@ function database(): Promise<IDBDatabase> {
         const cursor = legacy.result
         if (!cursor) return
         const recording = cursor.value as Omit<LocalRecording, 'ownerId'>
-        const cloudOwner = recording.cloud?.authorId
-        const uploadOwner = recording.cloudUploadOwnerId
+        const cloudOwner = ownerValue(recording.cloud?.authorId)
+        const uploadOwner = ownerValue(recording.cloudUploadOwnerId)
         const ownerId = cloudOwner || uploadOwner
-        // An unowned or conflicting capture stays in the legacy store, inaccessible in the UI.
+        // An unowned or conflicting capture stays in the legacy store, where it can only be downloaded.
         if (ownerId && (!cloudOwner || !uploadOwner || cloudOwner === uploadOwner)) {
           store.add({ ...recording, ownerId })
           cursor.delete()
@@ -87,4 +89,31 @@ export function deleteLocalRecording(ownerId: string, id: string) {
   requireOwner(ownerId)
   if (!hasIndexedDb()) { memory.delete(memoryKey(ownerId, id)); return Promise.resolve(undefined) }
   return transaction('readwrite', (store) => store.delete([ownerId, id]))
+}
+
+export type UnlinkedRecording = Pick<LocalRecording, 'id' | 'createdAt' | 'durationMs'>
+
+// Captures the upgrade could not link to an account. Read-only: nothing writes to this store.
+async function readUnlinked<T>(operation: (store: IDBObjectStore) => IDBRequest<T>): Promise<T | undefined> {
+  if (!hasIndexedDb()) return undefined
+  const db = await database()
+  try {
+    if (!db.objectStoreNames.contains(LEGACY_STORE)) return undefined
+    return await new Promise<T>((resolve, reject) => {
+      const request = operation(db.transaction(LEGACY_STORE, 'readonly').objectStore(LEGACY_STORE))
+      request.onsuccess = () => resolve(request.result)
+      request.onerror = () => reject(request.error)
+    })
+  } finally { db.close() }
+}
+
+export async function listUnlinkedRecordings(): Promise<UnlinkedRecording[]> {
+  const rows = await readUnlinked<LocalRecording[]>(store => store.getAll()) ?? []
+  return rows.map(({ id, createdAt, durationMs }) => ({ id, createdAt, durationMs }))
+}
+
+export async function unlinkedRecordingMedia(id: string) {
+  const recording = await readUnlinked<LocalRecording | undefined>(store => store.get(id))
+  return [['', recording?.screenBlob], ['-camera', recording?.cameraBlob], ['-audio', recording?.audioBlob]]
+    .filter((part): part is [string, Blob] => part[1] instanceof Blob && part[1].size > 0)
 }

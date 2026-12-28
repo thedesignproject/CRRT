@@ -2,10 +2,10 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 const { local } = vi.hoisted(() => ({ local: { get: vi.fn(), set: vi.fn(), remove: vi.fn() } }))
 vi.mock('wxt/browser', () => ({ browser: { storage: { local } } }))
-vi.mock('@supabase/supabase-js', () => ({ createClient: vi.fn() }))
+vi.mock('@supabase/supabase-js', async (original) => ({ ...await original<typeof import('@supabase/supabase-js')>(), createClient: vi.fn() }))
 
-import { createClient } from '@supabase/supabase-js'
-import { createExtensionSupabase, handleAuthMessage, isAuthMessage } from './auth'
+import { AuthRetryableFetchError, createClient } from '@supabase/supabase-js'
+import { createExtensionSupabase, handleAuthMessage, isAuthMessage, signedInOwner, withExclusiveAuth } from './auth'
 
 beforeEach(() => {
   vi.clearAllMocks()
@@ -81,5 +81,25 @@ describe('extension auth', () => {
     await expect(handleAuthMessage(client as never, { type: 'auth:get' })).resolves.toEqual({ accessToken: 'token', email: 'u@example.com', userId: 'user-1' })
     finishRead(result)
     await expect(first).resolves.toEqual({ accessToken: 'token', email: 'u@example.com', userId: 'user-1' })
+  })
+})
+
+it('explains a sign-in that could not be refreshed', async () => {
+  const client = { auth: { getSession: vi.fn().mockResolvedValue({ data: { session: null }, error: new AuthRetryableFetchError('{}', 503) }) } }
+  await expect(handleAuthMessage(client as never, { type: 'auth:get' })).rejects.toThrow('Check your connection and try again.')
+})
+
+it('knows the signed-in owner without refreshing, but not while a sign-in is unverified', async () => {
+  const client = { auth: {} }
+  const stored = (value: unknown) => local.get.mockResolvedValueOnce({ 'sb-project-auth-token': value })
+  stored(JSON.stringify({ expires_at: 1, user: { id: 'user-1' } }))
+  await expect(signedInOwner(client as never)).resolves.toBe('user-1')
+  for (const value of [undefined, '{invalid', '{}', JSON.stringify({ user: { id: '' } }), JSON.stringify({ user: { id: { a: 1 } } })]) {
+    stored(value)
+    await expect(signedInOwner(client as never)).resolves.toBeNull()
+  }
+  await withExclusiveAuth(client as never, async () => {
+    stored(JSON.stringify({ user: { id: 'unverified' } }))
+    await expect(signedInOwner(client as never)).rejects.toThrow('in progress')
   })
 })

@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { browser } from 'wxt/browser'
-import { extensionSession } from './comments-api'
+import { extensionOwner } from './comments-api'
 import { watchExtensionAccount } from './auth-storage'
 
 export type RecordingAccount = { ownerId: string; signal: AbortSignal; revision: number }
@@ -10,20 +10,24 @@ export function useRecordingAccount() {
   useEffect(() => {
     let revision = 0
     let signedIn = false
+    let retry: number | undefined
     let controller = new AbortController()
     function load() {
+      window.clearTimeout(retry)
       controller.abort()
       controller = new AbortController()
       const { signal } = controller
       const currentRevision = ++revision
       signedIn = false
-      setAccount(undefined)
-      void extensionSession().then((session) => {
+      setAccount(current => current === null ? null : undefined)
+      void extensionOwner().then((ownerId) => {
         if (signal.aborted) return
-        signedIn = Boolean(session?.userId)
-        setAccount(session?.userId ? { ownerId: session.userId, signal, revision: currentRevision } : null)
+        signedIn = Boolean(ownerId)
+        setAccount(ownerId ? { ownerId, signal, revision: currentRevision } : null)
       }, () => {
-        if (!signal.aborted) setAccount(null)
+        if (signal.aborted) return
+        setAccount(null)
+        retry = window.setTimeout(load, 2_000)
       })
     }
     function sessionReady(message: { type?: string }) {
@@ -34,6 +38,7 @@ export function useRecordingAccount() {
     browser.runtime.onMessage.addListener(sessionReady)
     load()
     return () => {
+      window.clearTimeout(retry)
       controller.abort()
       unwatch()
       browser.runtime.onMessage.removeListener(sessionReady)

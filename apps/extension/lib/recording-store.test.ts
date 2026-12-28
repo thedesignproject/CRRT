@@ -1,6 +1,6 @@
 import { beforeEach, expect, it } from 'vitest'
 import type { LocalRecording } from './recording'
-import { deleteLocalRecording, getLocalRecording, listLocalRecordings, saveLocalRecording } from './recording-store'
+import { deleteLocalRecording, getLocalRecording, listLocalRecordings, listUnlinkedRecordings, saveLocalRecording } from './recording-store'
 
 const recording = (id: string, createdAt: string): LocalRecording => ({ ownerId: 'owner',
   id, createdAt, title: id, source: 'tab', status: 'ready', durationMs: 1_000,
@@ -19,6 +19,7 @@ it('saves, sorts, reads, and deletes local recordings', async () => {
   expect((await getLocalRecording('owner', 'older'))?.title).toBe('older')
   await deleteLocalRecording('owner', 'older')
   expect(await getLocalRecording('owner', 'older')).toBeUndefined()
+  expect(await listUnlinkedRecordings()).toEqual([])
 })
 
 it('partitions memory fallback and rejects missing owners', async () => {
