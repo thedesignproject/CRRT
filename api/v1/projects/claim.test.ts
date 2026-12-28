@@ -72,21 +72,13 @@ describe('api/v1/projects/claim', () => {
 
     vi.mocked(claimProject).mockResolvedValueOnce({ publicKey: 'k' } as never)
     res = mockRes()
-    await call({ method: 'POST', body: { projectKey: 'k' }, query: {}, headers: {} }, res)
+    await call({ method: 'POST', body: { projectKey: 'k', name: '  Acme  ' }, query: {}, headers: {} }, res)
     expect(res.statusCode).toBe(200)
-    expect(claimProject).toHaveBeenCalledWith('u', 'k', undefined)
-    // The claimer owns the project, with the same access shape as GET /v1/projects.
+    expect(claimProject).toHaveBeenLastCalledWith('u', 'k', 'Acme')
     expect(res.body).toEqual({
       publicKey: 'k', role: 'owner',
       capabilities: ['feedback:read', 'feedback:create', 'feedback:manage', 'agent:operate', 'integrations:send', 'project:manage'],
     })
-
-    // name is trimmed and forwarded for the create-and-claim path
-    vi.mocked(claimProject).mockResolvedValueOnce({ publicKey: 'k' } as never)
-    res = mockRes()
-    await call({ method: 'POST', body: { projectKey: 'k', name: '  Acme  ' }, query: {}, headers: {} }, res)
-    expect(res.statusCode).toBe(200)
-    expect(claimProject).toHaveBeenLastCalledWith('u', 'k', 'Acme')
 
     // over-long name → 400 before claimProject runs
     res = mockRes()
@@ -98,11 +90,13 @@ describe('api/v1/projects/claim', () => {
     res = mockRes()
     await call({ method: 'POST', body: { projectKey: 'k' }, query: {}, headers: {} }, res)
     expect(res.statusCode).toBe(404)
+    expect(claimProject).toHaveBeenLastCalledWith('u', 'k', undefined)
 
     vi.mocked(claimProject).mockRejectedValueOnce(new Error('already_claimed'))
     res = mockRes()
     await call({ method: 'POST', body: { projectKey: 'k' }, query: {}, headers: {} }, res)
     expect(res.statusCode).toBe(409)
+    expect(res.body).toMatchObject({ error: 'Project key is already in use' })
 
     vi.mocked(claimProject).mockRejectedValueOnce(new Error('db down'))
     res = mockRes()

@@ -43,19 +43,27 @@ describe('built public pages', () => {
     window.document.write(read('index.html'))
     const schema = JSON.parse(window.document.querySelector('script[type="application/ld+json"]')!.textContent!)
     expect(schema).toMatchObject({ '@context': 'https://schema.org', '@type': 'SoftwareApplication', name: 'CRRT', url: 'https://crrt.ai/' })
-    const scripts = [...window.document.querySelectorAll('script[src]')]
-    const analyticsUrl = 'https://www.googletagmanager.com/gtag/js?id=G-JQN2RFQPL3'
-    expect(scripts.filter(script => script.getAttribute('src') === analyticsUrl)).toHaveLength(1)
-    for (const script of scripts) {
+    for (const script of window.document.querySelectorAll('script[src]')) {
       const src = script.getAttribute('src')!
-      if (src === analyticsUrl) {
-        expect(script.hasAttribute('async')).toBe(true)
-      } else {
-        expect(src).toMatch(/^\/assets\//)
-        expect(existsSync(resolve(dist, src.slice(1)))).toBe(true)
-      }
+      expect(src).toMatch(/^\/assets\//)
+      expect(existsSync(resolve(dist, src.slice(1)))).toBe(true)
     }
     window.happyDOM.abort()
+  })
+
+  it.each([
+    'app-shell.html',
+    ...publicPages.map(({ path }) => path === '/' ? 'index.html' : `${path.slice(1)}/index.html`),
+  ])('loads Google Analytics only through the entry that cleans its hits at %s', path => {
+    const html = read(path)
+    expect(html).toContain(`src="/${JSON.parse(read('.vite/manifest.json'))['index.html'].file}"`)
+    expect(html).not.toMatch(/googletagmanager\.com|google-analytics\.com|\bgtag\s*\(/)
+  })
+
+  it('ships the Google tag and its property in the landing entry bundle', () => {
+    const bundle = read(JSON.parse(read('.vite/manifest.json'))['index.html'].file)
+    expect(bundle).toContain('https://www.googletagmanager.com/gtag/js?id=')
+    expect(bundle).toContain('G-JQN2RFQPL3')
   })
 
   it('keeps lazy decorative figures out of the static server renderer', () => {
@@ -172,6 +180,11 @@ describe('routing boundaries', () => {
     expect(staticAssetRoutes.find(route => new RegExp(route.src).test('/dashboard/assets/app-123.js'))?.headers['Cache-Control']).toContain('immutable')
     expect(staticAssetRoutes.some(route => new RegExp(route.src).test('/resources'))).toBe(false)
   })
+})
+
+it('loads Google Analytics in the dashboard only through the entry that cleans its hits', () => {
+  expect(readFileSync(resolve(root, 'apps/dashboard/index.html'), 'utf8')).not.toMatch(/googletagmanager\.com|google-analytics\.com|\bgtag\s*\(/)
+  expect(readFileSync(resolve(root, 'apps/dashboard/main.tsx'), 'utf8')).toContain("import '../google-analytics'")
 })
 
 it('validates OpenAPI 3.1 and maps every documented operation to an existing authenticated handler', async () => {
