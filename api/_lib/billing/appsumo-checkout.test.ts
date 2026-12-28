@@ -198,7 +198,7 @@ it.each(['retrieve', 'expire'] as const)('succeeds when Stripe fails to %s, and 
   await expect(redeemAppsumoCode(user.userId, 'VALID')).resolves.toEqual({ redeemed: true })
   expect(open()).toHaveLength(1); expect(row().checkout_session_id).toBe('cs_1')
   // Short single tries keep the answer inside the API time limit.
-  expect(api[call].mock.lastCall!.at(-1)).toEqual({ timeout: 5_000, maxNetworkRetries: 0 })
+  expect(api[call].mock.lastCall!.slice(-1)[0]).toEqual({ timeout: 5_000, maxNetworkRetries: 0 })
   expect(await billingSummary(user.userId)).toMatchObject({ status: 'free' })
   expect(open()).toHaveLength(0)
 })
