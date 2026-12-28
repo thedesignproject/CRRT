@@ -363,6 +363,32 @@ describe('<PremiumAgentBridge />', () => {
       expect(apiMocks.eligibility).toHaveBeenCalledTimes(calls)
     })
 
+    it('detaches the billing window before waiting for the reply', async () => {
+      await openCheckout()
+      const slow = deferred<{ url: string }>()
+      const next = popup()
+      vi.mocked(window.open).mockReturnValueOnce(next as never)
+      apiMocks.upgrade.mockReturnValueOnce(slow.promise)
+      await act(async () => { fireEvent.click(button('Upgrade plan')) })
+      expect(next.opener).toBeNull()
+      expect(next.location.href).toBe('')
+      await act(async () => { slow.resolve({ url: 'https://checkout.stripe.com/c/next' }) })
+      expect(next.location.href).toBe('https://checkout.stripe.com/c/next')
+    })
+
+    it('does not resume rechecking when access is lost after it was ready', async () => {
+      await openCheckout()
+      apiMocks.eligibility.mockResolvedValue({ state: 'ready', comments })
+      await tick('focus')
+      apiMocks.createSession.mockRejectedValueOnce(new WidgetRequestError(402, 'upgrade_required'))
+      await act(async () => { fireEvent.click(button('Send to agent')) })
+      expect(document.body.textContent).toContain('Agent is a premium feature')
+      const calls = apiMocks.eligibility.mock.calls.length
+      await tick('focus')
+      await tick('timer')
+      expect(apiMocks.eligibility).toHaveBeenCalledTimes(calls)
+    })
+
     it('keeps the handoff when a slow retry returns after access is ready', async () => {
       await openCheckout()
       const slow = deferred<{ url: string }>()

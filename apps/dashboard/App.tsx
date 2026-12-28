@@ -5,8 +5,9 @@ import { useFeedbackMutationError } from './hooks/useFeedbackMutationError'
 import { WidgetAuthPage } from './components/WidgetAuthPage'
 import { useAccessReviewLink } from './hooks/useAccessReviewLink'
 import { SuggestedProjects } from './components/SuggestedProjects'
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { Ellipsis } from 'lucide-react'
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { Ellipsis, ExternalLink } from 'lucide-react'
+import { buttonVariants } from '@crrt/ui/components/button'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@crrt/ui/components/dropdown-menu'
 import { InboxMoveUndo } from './components/InboxMoveUndo'
 import type { InboxUndoItem, RuleDecision } from './api'
@@ -27,6 +28,7 @@ import { BillingPage } from './components/BillingPage'
 import { UserMenu } from './components/UserMenu'
 import { TrialOffer } from './components/TrialOffer'
 import { useProjectGate } from './hooks/useProjectGate'
+import { billingAvailabilityOnce } from './lib/billing-availability'
 import { DashboardShell } from './components/DashboardShell'
 import { CommentList } from './components/CommentList'
 import { CommentDetail } from './components/CommentDetail'
@@ -296,12 +298,15 @@ function AuthenticatedApp({ accessToken, user, onSignOut }: { accessToken: strin
   useEffect(() => {
     bulkGeneration.current++
     setBulkActionBusy(false)
+    setUpgradeError('')
     clearReadyUndo()
+    return () => { bulkGeneration.current++ }
   }, [selectedProject, view, accessToken, clearReadyUndo])
   const [inboxUndo,setInboxUndo]=useState<{actor:string;projectId:string;items:InboxUndoItem[]}|null>(null)
   const [readyUndo, setReadyUndo] = useState<Array<Comment & { undoVersion: string; undoImplementation?: ImplStatus; undoToken?: string; undoAction?: 'reopen' | 'reject' }>>([])
   const [bulkActionBusy, setBulkActionBusy] = useState(false)
-  const [bulkActionError, setBulkActionError] = useState('')
+  const [bulkActionError, setBulkActionError] = useState<ReactNode>('')
+  const [upgradeError, setUpgradeError] = useState('')
   const [pendingBulkSelection, setPendingBulkSelection] = useState<{ projectKey: string; commentIds: string[] } | null>(null)
   const [bulkTransitionNotice, setBulkTransitionNotice] = useState('')
   const [addProjectError, setAddProjectError] = useState<string | null>(null)
@@ -631,14 +636,14 @@ function AuthenticatedApp({ accessToken, user, onSignOut }: { accessToken: strin
 
   const openAgentUpgrade = useCallback(async () => {
     const generation = bulkGeneration.current
-    setBulkActionError('')
+    setUpgradeError('')
     try {
       const checkout = await beginBillingCheckout(API_BASE, accessToken)
       if (generation !== bulkGeneration.current) return
       window.location.assign(requireStripeBillingUrl(checkout.url))
     } catch (error) {
       if (generation !== bulkGeneration.current) return
-      setBulkActionError(error instanceof Error ? error.message : 'Could not open plan upgrade.')
+      setUpgradeError(error instanceof Error ? error.message : 'Could not open plan upgrade.')
     }
   }, [accessToken])
 
@@ -683,14 +688,24 @@ function AuthenticatedApp({ accessToken, user, onSignOut }: { accessToken: strin
       if (generation !== bulkGeneration.current) return
       const requestError = error as Error & { code?: string }
       if (requestError.code === 'upgrade_required') {
-        await openAgentUpgrade()
+        // Only an explicit upgrade may start a checkout: a new one replaces any that is still open.
+        const billing = await billingAvailabilityOnce(API_BASE, user.id, accessToken)
+        if (generation !== bulkGeneration.current) return
+        setBulkActionError(billing
+          ? <span className="flex flex-wrap items-center justify-between gap-2">
+              Agent needs a paid plan. Your selection is still here.
+              <a href={route('/billing')} target="_blank" rel="noopener noreferrer" className={buttonVariants({ variant: 'outline', size: 'sm' })}>
+                Choose a plan <ExternalLink aria-hidden="true" /><span className="sr-only">(opens in a new tab)</span>
+              </a>
+            </span>
+          : 'Agent needs a paid plan, but billing isn’t available right now. Your selection is still here.')
       } else {
         setBulkActionError(requestError.message || 'Could not send the selected feedback to Agent.')
       }
     } finally {
       if (generation === bulkGeneration.current) setBulkActionBusy(false)
     }
-  }, [accessToken, allSelectedReady, applyBulkAction, bulkActionBusy, openAgentUpgrade, selectedAgentMeta, selectedBulkComments, bulkSelectedIds, commentsProjectId, selectedProject, adoptSession, clearReadyUndo])
+  }, [accessToken, allSelectedReady, applyBulkAction, bulkActionBusy, user.id, selectedAgentMeta, selectedBulkComments, bulkSelectedIds, commentsProjectId, selectedProject, adoptSession, clearReadyUndo])
 
   const toggleSelectAllVisible = useCallback(() => {
     if (bulkActionBusy) return
@@ -936,7 +951,11 @@ function AuthenticatedApp({ accessToken, user, onSignOut }: { accessToken: strin
         theme={theme}
         toggleTheme={() => setTheme((t) => t === 'light' ? 'dark' : 'light')}
         user={user}
-        onSignOut={onSignOut}
+        onSignOut={() => {
+          // Signing out takes a request; leave the pages that start a checkout so a late reply can't open it.
+          if (view === 'settings' || agentView) setView('feedback')
+          onSignOut()
+        }}
         superadmin={superadmin}
         superAdminActive={view === 'super-admin'}
         onOpenSuperAdmin={() => setView('super-admin')}
@@ -945,6 +964,7 @@ function AuthenticatedApp({ accessToken, user, onSignOut }: { accessToken: strin
       <TrialOffer apiBase={API_BASE} accessToken={accessToken} userId={user.id} />
       {accessReviewNotice}
       {mutation.error && <p role="alert" className="border-b border-border bg-card p-4 text-sm">{mutation.error}</p>}
+      {upgradeError && <p role="alert" className="border-b border-border bg-card p-4 text-sm">{upgradeError}</p>}
       {newProjectOpen ? (
         <NewProjectPage
           key={newProjectRun}

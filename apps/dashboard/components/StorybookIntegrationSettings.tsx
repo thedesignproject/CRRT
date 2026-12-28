@@ -175,13 +175,16 @@ export function StorybookIntegrationSettings({
   }
 
   async function upgrade() {
+    const request = ++sequence.current
     setBusy(true)
     try {
       const checkout = await beginBillingCheckout(apiBase, accessToken)
+      if (request !== sequence.current) return
       navigateToCheckout(requireStripeBillingUrl(checkout.url))
     } catch (error) {
-      setIntegration(errorState(error))
-      setBusy(false)
+      if (request === sequence.current) setIntegration(errorState(error))
+    } finally {
+      if (request === sequence.current) setBusy(false)
     }
   }
 

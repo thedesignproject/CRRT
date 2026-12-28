@@ -161,6 +161,30 @@ describe('StorybookIntegrationSettings', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent('Checkout unavailable')
   })
 
+  it.each([
+    ['project change', 'success'], ['project change', 'error'],
+    ['account change', 'success'], ['account change', 'error'],
+    ['unmount', 'success'], ['unmount', 'error'],
+  ])('ignores a checkout reply that arrives after %s (%s)', async (change, reply) => {
+    const navigate = vi.fn()
+    let settle!: () => void
+    vi.mocked(getStorybookIntegration).mockRejectedValueOnce(requestError('Payment required', 402))
+    vi.mocked(beginBillingCheckout).mockReturnValueOnce(new Promise((resolve, reject) => {
+      settle = () => reply === 'success' ? resolve({ url: 'https://checkout.stripe.com/c/late' }) : reject(new Error('Late failure'))
+    }))
+    const view = render(<StorybookIntegrationSettings {...props} navigateToCheckout={navigate} />)
+    fireEvent.click(await screen.findByRole('button', { name: 'Upgrade to Pro' }))
+    if (change === 'unmount') view.unmount()
+    else {
+      view.rerender(<StorybookIntegrationSettings {...props} {...(change === 'project change' ? { projectKey: 'other' } : { accessToken: 'other-session' })} navigateToCheckout={navigate} />)
+      expect(await screen.findByRole('button', { name: 'Connect Storybook' })).toBeEnabled()
+    }
+    await act(async () => { settle() })
+    expect(navigate).not.toHaveBeenCalled()
+    expect(screen.queryByRole('alert')).toBeNull()
+    if (change !== 'unmount') expect(screen.getByRole('button', { name: 'Connect Storybook' })).toBeEnabled()
+  })
+
   it('uses the default checkout navigation', async () => {
     const assign = vi.spyOn(window.location, 'assign').mockImplementation(() => undefined as never)
     vi.mocked(getStorybookIntegration).mockResolvedValue({ state: 'upgrade_required' })
@@ -169,6 +193,8 @@ describe('StorybookIntegrationSettings', () => {
 
     fireEvent.click(await screen.findByRole('button', { name: 'Upgrade to Pro' }))
     await waitFor(() => expect(assign).toHaveBeenCalledWith('https://checkout.stripe.com/c/default'))
+    // Coming back with the browser's Back button must not find the control stuck.
+    expect(screen.getByRole('button', { name: 'Upgrade to Pro' })).toBeEnabled()
   })
 
   it('falls back to a useful message for empty request errors', async () => {

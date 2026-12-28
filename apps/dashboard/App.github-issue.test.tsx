@@ -56,7 +56,7 @@ vi.mock('./api', () => ({
 }))
 vi.mock('./lib/billing-availability', () => ({
   billingStatusOnce: async () => ({ enabled: false, trialAvailable: false, planRequired: false }),
-  trialOfferOnce: async () => false,
+  trialOfferOnce: async () => false, billingAvailabilityOnce: async () => false,
 }))
 vi.mock('./hooks/useProjectData', () => ({
   useNextSteps: (...args: unknown[]) => { fixtures.nextSteps(...args); return { data: null, error: null, reload: fixtures.reloadSteps } },
@@ -540,7 +540,7 @@ describe('<App /> GitHub issue wiring', () => {
     expect(await screen.findByRole('status')).toHaveTextContent('1 selected item copied for Codex.')
   })
 
-  it('sends an unpaid owner to checkout without dropping the selected feedback', async () => {
+  it('tells an unpaid owner when billing is unavailable without dropping the selected feedback', async () => {
     fixtures.comments.push({
       id: 'comment-1', projectId: 'project-1', pageUrl: 'https://example.com/a', selector: 'body', x: 10, y: 20,
       body: 'Paid handoff', reviewStatus: 'accepted', implementationStatus: 'unassigned', claimedByAgentId: null,
@@ -556,12 +556,12 @@ describe('<App /> GitHub issue wiring', () => {
     fireEvent.click(screen.getByRole('button', { name: 'toggle test comment' }))
     fireEvent.click(screen.getByRole('button', { name: 'Copy as prompt' }))
 
-    await waitFor(() => expect(fixtures.beginCheckout).toHaveBeenCalledWith('https://crrt.ai/api', 'session-token'))
-    expect(assign).toHaveBeenCalledWith('https://checkout.stripe.com/c/session')
+    expect(await screen.findByRole('alert')).toHaveTextContent('Agent needs a paid plan, but billing isn’t available right now.')
+    expect(screen.queryByRole('link', { name: /Choose a plan/ })).toBeNull(); expect(fixtures.beginCheckout).not.toHaveBeenCalled(); expect(assign).not.toHaveBeenCalled()
     expect(screen.getByTestId('bulk-state')).toHaveTextContent('bulk:comment-1')
   })
 
-  it('keeps the selection when a handoff changes or checkout cannot open', async () => {
+  it('keeps the selection when a handoff changes or is refused', async () => {
     fixtures.comments.push({
       id: 'comment-1', projectId: 'project-1', pageUrl: 'https://example.com/a', selector: 'body', x: 10, y: 20,
       body: 'Retry handoff', reviewStatus: 'accepted', implementationStatus: 'unassigned', claimedByAgentId: null,
@@ -576,10 +576,10 @@ describe('<App /> GitHub issue wiring', () => {
     await screen.findByText('Feedback changed. Review the selection and retry.')
     expect(screen.getByTestId('bulk-state')).toHaveTextContent('bulk:comment-1')
 
-    fixtures.createShare.mockRejectedValueOnce(Object.assign(new Error('Upgrade'), { code: 'upgrade_required' }))
-    fixtures.beginCheckout.mockRejectedValueOnce(new Error('Checkout unavailable'))
+    fixtures.createShare.mockRejectedValueOnce(Object.assign(new Error('Ask the project owner to upgrade the plan'), { code: 'owner_upgrade_required' }))
     fireEvent.click(screen.getByRole('button', { name: 'Copy as prompt' }))
-    await screen.findByText('Checkout unavailable')
+    await screen.findByText('Ask the project owner to upgrade the plan')
+    expect(screen.queryByRole('link', { name: /Choose a plan/ })).toBeNull()
     expect(screen.getByTestId('bulk-state')).toHaveTextContent('bulk:comment-1')
   })
 
@@ -1135,43 +1135,16 @@ it('selects a notification target when its feedback arrives later', async () => 
  view.rerender(<App />)
  await waitFor(() => expect(screen.getByTestId('detail')).toHaveTextContent(':shared'))
 })
-it('blocks a rejected Agent upgrade destination before navigating', async () => {
+it.each(['before','after'])('discards a refused handoff when the selection is cleared %s the billing check starts', async step => {
  fixtures.comments = [readyFeedback('comment-1')]
- fixtures.createShare.mockRejectedValueOnce(Object.assign(new Error('Upgrade'), { code: 'upgrade_required' }))
- fixtures.beginCheckout.mockResolvedValueOnce({ url: 'javascript:' })
- const assign = vi.spyOn(window.location, 'assign').mockImplementation(() => {})
+ let refuse!: (value: unknown) => void
+ fixtures.createShare.mockReturnValueOnce(new Promise((_, reject) => { refuse = reject }))
  render(<App />)
  fireEvent.click(await screen.findByRole('button', { name: 'enter bulk' }))
  fireEvent.click(screen.getByRole('button', { name: 'toggle test comment' }))
  fireEvent.click(screen.getByRole('button', { name: 'Copy as prompt' }))
-
- expect(await screen.findByRole('alert')).toHaveTextContent('Billing returned an invalid destination')
- expect(assign).not.toHaveBeenCalled()
-})
-it('reports a non-Error checkout failure', async () => {
- fixtures.comments = [readyFeedback('comment-1')]
- fixtures.createShare.mockRejectedValueOnce(Object.assign(new Error('Upgrade'), {code:'upgrade_required'}))
- fixtures.beginCheckout.mockRejectedValueOnce('offline')
- render(<App />)
- fireEvent.click(await screen.findByRole('button', { name: 'enter bulk' }))
- fireEvent.click(screen.getByRole('button', { name: 'toggle test comment' }))
- fireEvent.click(screen.getByRole('button', { name: 'Copy as prompt' }))
- await screen.findByText('Could not open plan upgrade.')
-})
-it.each(['success','failure'])('discards a canceled checkout %s', async step => {
- fixtures.comments = [readyFeedback('comment-1')]
- fixtures.createShare.mockRejectedValueOnce(Object.assign(new Error('Upgrade'), {code:'upgrade_required'}))
- let finish!: (value: any) => void; let fail!: (value: any) => void
- fixtures.beginCheckout.mockReturnValueOnce(new Promise((resolve,reject) => { finish=resolve; fail=reject }))
- const assign = vi.spyOn(window.location,'assign').mockImplementation(() => {})
- render(<App />)
- fireEvent.click(await screen.findByRole('button', { name: 'enter bulk' }))
- fireEvent.click(screen.getByRole('button', { name: 'toggle test comment' }))
- fireEvent.click(screen.getByRole('button', { name: 'Copy as prompt' }))
- await waitFor(() => expect(fixtures.beginCheckout).toHaveBeenCalled())
- fireEvent.keyDown(window,{key:'Escape'})
- await act(async () => { if(step==='success') finish({url:'https://checkout.stripe.com/c/stale'}); else fail(new Error('old checkout')) })
- expect(assign).not.toHaveBeenCalled()
+ if (step === 'before') fireEvent.keyDown(window,{key:'Escape'})
+ await act(async () => { refuse(Object.assign(new Error('Upgrade'), {code:'upgrade_required'})); if (step === 'after') { await Promise.resolve(); fireEvent.keyDown(window,{key:'Escape'}) } })
  expect(screen.queryByRole('alert')).toBeNull()
 })
 
