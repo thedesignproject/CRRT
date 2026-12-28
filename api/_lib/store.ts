@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto'
 import { getPrivilegedHeaders, getServiceSupabase } from './supabase.js'
 import { issueScreenshotUrl } from './issue-screenshot.js'
 import {
@@ -1388,10 +1389,27 @@ export async function getProjectIntegration(projectKey: string, provider: Extern
     .eq('provider', provider)
     .maybeSingle()
   if (error) throw new Error(error.message)
-  return data ? mapProjectIntegration(data as ProjectIntegrationRow) : null
+  const row = data as ProjectIntegrationRow | null
+  // A row without credentials only records a disconnect.
+  return row?.access_token_ciphertext ? mapProjectIntegration(row) : null
 }
 
-export async function upsertProjectIntegration(input: {
+/** Changes on every connect and disconnect, but not on token refreshes or destination changes. */
+export async function getProjectIntegrationVersion(projectKey: string, provider: ExternalIntegrationProvider) {
+  const { data, error } = await getSupabase()
+    .from('project_integrations')
+    .select('id')
+    .eq('project_key', projectKey)
+    .eq('provider', provider)
+    .maybeSingle()
+  if (error) throw new Error(error.message)
+  return (data as { id: string } | null)?.id ?? null
+}
+
+/** Saves connection `id` only over version `replaces`. Repeating a save that already worked does nothing. */
+export async function saveProjectIntegration(input: {
+  id: string
+  replaces: string | null
   projectKey: string
   provider: ExternalIntegrationProvider
   accessTokenCiphertext: string
@@ -1400,31 +1418,32 @@ export async function upsertProjectIntegration(input: {
   grantedScopes?: string | null
   workspaceId: string
   workspaceName: string
-  containerId: string | null
-  containerName: string | null
+  containerId: string
+  containerName: string
   createdBy: string
 }) {
-  const now = new Date().toISOString()
-  const { data, error } = await getSupabase()
-    .from('project_integrations')
-    .upsert({
-      project_key: input.projectKey,
-      provider: input.provider,
-      access_token_ciphertext: input.accessTokenCiphertext,
-      refresh_token_ciphertext: input.refreshTokenCiphertext,
-      token_expires_at: input.tokenExpiresAt,
-      granted_scopes: input.grantedScopes ?? null,
-      workspace_id: input.workspaceId,
-      workspace_name: input.workspaceName,
-      container_id: input.containerId,
-      container_name: input.containerName,
-      created_by: input.createdBy,
-      updated_at: now,
-    } as never, { onConflict: 'project_key,provider' })
-    .select(PROJECT_INTEGRATION_COLUMNS)
-    .single()
-  if (error) throw new Error(error.message)
-  return mapProjectIntegration(data as ProjectIntegrationRow)
+  const row = {
+    id: input.id,
+    project_key: input.projectKey,
+    provider: input.provider,
+    access_token_ciphertext: input.accessTokenCiphertext,
+    refresh_token_ciphertext: input.refreshTokenCiphertext,
+    token_expires_at: input.tokenExpiresAt,
+    granted_scopes: input.grantedScopes ?? null,
+    workspace_id: input.workspaceId,
+    workspace_name: input.workspaceName,
+    container_id: input.containerId,
+    container_name: input.containerName,
+    created_by: input.createdBy,
+    updated_at: new Date().toISOString(),
+  } as never
+  const { data, error } = input.replaces
+    ? await getSupabase().from('project_integrations').update(row).eq('id', input.replaces).select('id')
+    : await getSupabase().from('project_integrations').insert(row).select('id')
+  // 23505: another connection was made since this one was prepared.
+  if (error && error.code !== '23505') throw new Error(error.message)
+  if (data?.length) return
+  if ((await getProjectIntegration(input.projectKey, input.provider))?.id !== input.id) throw new Error('integration_changed')
 }
 
 export async function updateProjectIntegrationDestination(
@@ -1494,12 +1513,23 @@ export async function updateProjectIntegrationTokens(input: {
 }
 
 export async function deleteProjectIntegration(projectKey: string, provider: ExternalIntegrationProvider) {
-  const { error } = await getSupabase()
-    .from('project_integrations')
-    .delete()
-    .eq('project_key', projectKey)
-    .eq('provider', provider)
-  if (error) throw new Error(error.message)
+  // Erase the credentials but keep a new version, so an earlier confirmation cannot reconnect it.
+  const { error } = await getSupabase().from('project_integrations').update({
+    id: randomUUID(),
+    access_token_ciphertext: '',
+    refresh_token_ciphertext: null,
+    token_expires_at: null,
+    granted_scopes: null,
+    workspace_id: '',
+    workspace_name: '',
+    container_id: null,
+    container_name: null,
+    updated_at: new Date().toISOString(),
+  } as never).eq('project_key', projectKey).eq('provider', provider)
+  if (!error) return
+  // A lapsed plan refuses updates (and new connections), but people can always disconnect.
+  const removed = await getSupabase().from('project_integrations').delete().eq('project_key', projectKey).eq('provider', provider)
+  if (removed.error) throw new Error(removed.error.message)
 }
 
 export async function getCommentExternalWork(commentId: string, provider: ExternalWorkProvider) {

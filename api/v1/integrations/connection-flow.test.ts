@@ -1,11 +1,11 @@
 // @vitest-environment node
-import { generateKeyPairSync } from 'node:crypto'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
+type Row = Record<string, unknown>
 const db = vi.hoisted(() => ({
   installations: [] as Array<Record<string, unknown>>,
   integrations: [] as Array<Record<string, unknown>>,
-  flow: null as unknown,
+  flows: [] as Array<Record<string, unknown>>,
 }))
 
 vi.mock('../../_lib/auth.js', () => ({
@@ -15,8 +15,44 @@ vi.mock('../../_lib/auth.js', () => ({
     res.status(401).json({ error: 'Unauthorized' })
     return null
   }),
+  requireProjectCapability: vi.fn(async () => true),
 }))
-vi.mock('../../_lib/store.js', () => ({
+// The two tables whose exact write rules these tests are about, one row per project and provider.
+vi.mock('../../_lib/supabase.js', () => {
+  function query(table: string) {
+    const rows = () => table === 'project_integrations' ? db.integrations : db.flows
+    const filters: Array<(row: Row) => boolean> = []
+    let write: 'insert' | 'update' | 'delete' | null = null
+    let values: Row = {}
+    const run = () => {
+      if (write === 'insert') {
+        if (table === 'project_integrations' && rows().some((row) => row.project_key === values.project_key && row.provider === values.provider)) return { data: null, error: { code: '23505', message: 'duplicate' } }
+        const row = { created_at: new Date().toISOString(), response: null, ...values }
+        rows().push(row)
+        return { data: [row], error: null }
+      }
+      const found = rows().filter((row) => filters.every((filter) => filter(row)))
+      if (write === 'update') found.forEach((row) => Object.assign(row, values))
+      if (write === 'delete') found.forEach((row) => rows().splice(rows().indexOf(row), 1))
+      return { data: found, error: null }
+    }
+    const one = async () => { const { data, error } = run(); return { data: data?.[0] ?? null, error } }
+    const builder: Record<string, unknown> = {
+      insert: (row: Row) => { write = 'insert'; values = row; return builder },
+      update: (row: Row) => { write = 'update'; values = row; return builder },
+      delete: () => { write = 'delete'; return builder },
+      select: () => builder,
+      eq: (key: string, value: unknown) => { filters.push((row) => row[key] === value); return builder },
+      is: (key: string, value: unknown) => { filters.push((row) => row[key] === value); return builder },
+      single: one, maybeSingle: one,
+      then: (done: (result: unknown) => unknown) => Promise.resolve(run()).then(done),
+    }
+    return builder
+  }
+  return { getServiceSupabase: () => ({ from: query, rpc: async () => ({ error: null }) }), getPrivilegedHeaders: () => ({}) }
+})
+vi.mock('../../_lib/store.js', async (original) => ({
+  ...await original<typeof import('../../_lib/store.js')>(),
   getProject: vi.fn(async () => ({ name: 'Web app' })),
   getProjectMember: vi.fn(async () => ({ role: 'admin' })),
   getGithubConnectionVersion: vi.fn(async () => 4),
@@ -24,14 +60,10 @@ vi.mock('../../_lib/store.js', () => ({
   getGitHubUserInstallation: vi.fn(async (userId: string) => db.installations.find((row) => row.userId === userId) ?? null),
   deleteGitHubUserInstallation: vi.fn(async () => { db.installations = [] }),
   upsertGitHubUserInstallation: vi.fn(async (row: Record<string, unknown>) => { db.installations = [row] }),
-  upsertProjectIntegration: vi.fn(async (row: Record<string, unknown>) => { db.integrations.push(row) }),
-}))
-vi.mock('../../_lib/mcp-github-flow.js', () => ({
-  startMcpGithubFlow: vi.fn(async () => ({ flowId: 'flow', expiresAt: 'later' })),
-  completeMcpGithubFlow: vi.fn(async (...args: unknown[]) => { db.flow = args }),
 }))
 
 import setup from '../github/setup.js'
+import completion from '../projects/[projectId]/github/completion.js'
 import install from '../projects/[projectId]/github/install.js'
 import jira from '../projects/[projectId]/integrations/jira.js'
 import linear from '../projects/[projectId]/integrations/linear.js'
@@ -39,8 +71,7 @@ import githubCallback from '../widget/github/callback.js'
 import jiraCallback from './jira/callback.js'
 import linearCallback from './linear/callback.js'
 import { verifyGitHubAppInstallationToken } from '../../_lib/github-app.js'
-import { completeMcpGithubFlow } from '../../_lib/mcp-github-flow.js'
-import { deleteGitHubUserInstallation, getProject, getProjectMember, upsertProjectIntegration } from '../../_lib/store.js'
+import { deleteGitHubUserInstallation, getProject, getProjectMember, upsertGitHubUserInstallation } from '../../_lib/store.js'
 import { encryptToken } from '../../_lib/tokens.js'
 import { withTrustedUser } from '../../_lib/trusted-user.js'
 
@@ -69,6 +100,7 @@ const complete = async (userId: string, body: unknown, method = 'POST') =>
 const starter = { authorization: 'Bearer starter' }
 const stateOf = (url: unknown) => new URL(String(url)).searchParams.get('state')!
 const pageOf = (res: Response) => new URL(res.headers.Location)
+const attemptOf = (state: unknown) => JSON.parse(Buffer.from(String(state).split('.')[0], 'base64url').toString()).nonce
 const grantOf = (res: Response) => ({
   provider: pageOf(res).searchParams.get('provider'),
   code: pageOf(res).searchParams.get('connectCode'),
@@ -81,20 +113,37 @@ async function finishInstallOnGitHub(origin = 'https://app.crrt.test', connectio
   const redirected = await call(setup, { query: { installation_id: '777', state: stateOf(started.body.installUrl) } })
   return call(githubCallback, { query: { code: 'one-time-code', state: stateOf(redirected.headers.Location) } })
 }
-async function finishTracker(name: 'linear' | 'jira', origin = 'https://app.crrt.test') {
-  const started = await call(name === 'linear' ? linear : jira, { query: { projectId: 'web', action: 'authorize' }, headers: { ...starter, origin } })
+async function finishTracker(name: 'linear' | 'jira', origin = 'https://app.crrt.test', connectionId?: string) {
+  const started = await call(name === 'linear' ? linear : jira, { query: { projectId: 'web', action: 'authorize' }, headers: { ...starter, origin } }, connectionId)
   return call(name === 'linear' ? linearCallback : jiraCallback, { query: { code: 'one-time-code', state: stateOf(started.body.authorizeUrl) } })
 }
 
+const disconnect = (name: 'linear' | 'jira') => call(name === 'linear' ? linear : jira, { method: 'DELETE', query: { projectId: 'web' }, headers: starter })
+const connected = () => db.integrations.filter((row) => row.access_token_ciphertext)
+/** What the agent sees for the only flow it started. */
+const agentResult = async () => (await call(completion, { query: { projectId: 'web', flowId: String(db.flows[0].request_key) }, headers: starter }, 'connection')).body
+const nothing = () => {
+  expect(db.installations).toEqual([])
+  expect(db.integrations).toEqual([])
+  expect(db.flows.every((flow) => flow.response === null)).toBe(true)
+}
+const attempts: Array<[string, () => Promise<Response>]> = [
+  ['GitHub', () => finishInstallOnGitHub()],
+  ['GitHub from an agent', () => finishInstallOnGitHub(undefined, 'connection')],
+  ['Linear', () => finishTracker('linear')],
+  ['Linear from an agent', () => finishTracker('linear', undefined, 'connection')],
+  ['Jira', () => finishTracker('jira')],
+  ['Jira from an agent', () => finishTracker('jira', undefined, 'connection')],
+]
+
 const provider = vi.fn()
 beforeEach(() => {
-  db.installations = []; db.integrations = []; db.flow = null
+  db.installations = []; db.integrations = []; db.flows = []
   vi.clearAllMocks()
   vi.mocked(getProjectMember).mockResolvedValue({ role: 'admin' } as never)
-  const { privateKey } = generateKeyPairSync('rsa', { modulusLength: 2048, privateKeyEncoding: { type: 'pkcs1', format: 'pem' }, publicKeyEncoding: { type: 'pkcs1', format: 'pem' } })
   for (const [key, value] of Object.entries({
     APP_URL: 'https://app.crrt.test', MCP_DASHBOARD_URL: undefined, WIDGET_AUTH_SECRET: 'test-state-secret', SHARE_TOKEN_SECRET: 'test-token-secret',
-    GITHUB_APP_SLUG: 'crrt', GITHUB_APP_ID: '1', GITHUB_APP_CLIENT_ID: 'client', GITHUB_APP_CLIENT_SECRET: 'secret', GITHUB_APP_PRIVATE_KEY: privateKey,
+    GITHUB_APP_SLUG: 'crrt', GITHUB_APP_ID: '1', GITHUB_APP_CLIENT_ID: 'client', GITHUB_APP_CLIENT_SECRET: 'secret',
     LINEAR_CLIENT_ID: 'client', LINEAR_CLIENT_SECRET: 'secret', JIRA_CLIENT_ID: 'client', JIRA_CLIENT_SECRET: 'secret',
   })) vi.stubEnv(key, value)
   provider.mockReset().mockImplementation((url: string, init?: { body?: unknown }) => {
@@ -120,7 +169,7 @@ describe('provider callbacks', () => {
     ['Jira', () => finishTracker('jira', 'https://untrusted.test')],
   ])('%s saves nothing, issues nothing and returns only to the configured dashboard', async (_name, finish) => {
     const res = await finish()
-    expect(db).toEqual({ installations: [], integrations: [], flow: null })
+    nothing()
     expect(String(res.body)).not.toMatch(/installationToken|acme|untrusted/)
     expect(res.statusCode).toBe(302)
     expect(pageOf(res).origin + pageOf(res).pathname).toBe('https://app.crrt.test/dashboard/connect')
@@ -147,11 +196,21 @@ describe('provider callbacks', () => {
 })
 
 describe.each([
-  ['GitHub', () => finishInstallOnGitHub()],
-  ['GitHub from an agent', () => finishInstallOnGitHub(undefined, 'connection')],
-  ['Linear', () => finishTracker('linear')],
-  ['Jira', () => finishTracker('jira')],
-])('%s finished by another person', (_name, finish) => {
+  ['linear', linearCallback, () => finishTracker('linear')],
+  ['jira', jiraCallback, () => finishTracker('jira')],
+] as const)('%s callback', (name, callback, finish) => {
+  it('hands over the result, or asks to start again when the link cannot be read', async () => {
+    expect(grantOf(await finish())).toMatchObject({ provider: name, code: 'one-time-code', state: expect.any(String) })
+    for (const query of [{ code: 'c', state: 'old' }, {}]) {
+      const page = pageOf(await call(callback, { query: query as never }))
+      expect(page.origin + page.pathname).toBe('https://app.crrt.test/dashboard/connect')
+      expect(page.searchParams.get('provider')).toBe(name)
+    }
+    expect((await call(callback, { method: 'POST' })).statusCode).toBe(405)
+  })
+})
+
+describe.each(attempts)('%s finished by another person', (_name, finish) => {
   it('saves and reveals nothing', async () => {
     const grant = grantOf(await finish())
     for (const extra of [{}, { confirmed: true }]) {
@@ -165,7 +224,7 @@ describe.each([
     // A confirmation prepared for the starter is no use to anyone else either.
     const { confirmation } = (await complete('starter', grant)).body
     expect((await complete('someone-else', { confirmation, confirmed: true })).statusCode).toBe(403)
-    expect(db).toEqual({ installations: [], integrations: [], flow: null })
+    nothing()
   })
 })
 
@@ -186,49 +245,165 @@ describe('the person who started it', () => {
   })
 
   it('sees what an agent is connecting before the agent gets any result', async () => {
-    // Even a client that says it already confirmed gets the review.
     const review = await complete('starter', { ...grantOf(await finishInstallOnGitHub(undefined, 'connection')), confirmed: true, confirmation: true })
-    expect(review.body).toEqual({ account: '@acme', repositoryCount: 1, projectName: 'Web app', confirmation: expect.any(String) })
+    expect(review.body).toEqual({ account: '@acme', repositoryCount: 1, projectKey: 'web', projectName: 'Web app', confirmation: expect.any(String) })
     expect(JSON.stringify(review.body)).not.toContain('acme/site')
-    expect(db).toEqual({ installations: [], integrations: [], flow: null })
+    nothing()
 
     const res = await complete('starter', { confirmation: review.body.confirmation, confirmed: true })
     expect(res.statusCode).toBe(200)
     expect(res.body).toEqual({})
-    expect(db.flow).toEqual([{ connectionId: 'connection', requestKey: 'flow' }, 'starter', 'web', {
-      installationToken: expect.any(String), repositories: [expect.objectContaining({ fullName: 'acme/site' })],
-    }])
+    expect(await agentResult()).toMatchObject({ state: 'verified', installationToken: expect.any(String), repositories: [{ fullName: 'acme/site' }] })
     expect(db.installations).toHaveLength(1)
   })
 
+  it.each(attempts.filter(([name]) => name.includes('agent')))('always reviews %s, even when the client says it was confirmed', async (_name, finish) => {
+    const review = await complete('starter', { ...grantOf(await finish()), confirmed: true })
+    expect(review.body).toMatchObject({ projectName: 'Web app', confirmation: expect.any(String) })
+    nothing()
+    expect((await complete('starter', { confirmation: review.body.confirmation })).statusCode).toBe(200)
+    expect(db.installations.length + connected().length).toBe(1)
+  })
+
+  it('keeps one attempt id from the settings page to the result', async () => {
+    const started = await call(install, { query: { projectId: 'web' }, headers: starter })
+    const redirected = await call(setup, { query: { installation_id: '777', state: stateOf(started.body.installUrl) } })
+    const attempt = attemptOf(stateOf(started.body.installUrl))
+    expect(attempt).toEqual(expect.any(String))
+    expect(attemptOf(stateOf(redirected.headers.Location))).toBe(attempt)
+  })
+
+  it('can retry when the GitHub account could not be saved, and the agent agrees at every step', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    const { confirmation } = (await complete('starter', grantOf(await finishInstallOnGitHub(undefined, 'connection')))).body
+    vi.mocked(upsertGitHubUserInstallation).mockRejectedValueOnce(new Error('db down'))
+    expect((await complete('starter', { confirmation })).statusCode).toBe(502)
+    expect(await agentResult()).toMatchObject({ state: 'pending' })
+    expect((await complete('starter', { confirmation })).statusCode).toBe(200)
+    expect(await agentResult()).toMatchObject({ state: 'verified' })
+
+    // Finished once: a repeat changes nothing and says so.
+    vi.mocked(upsertGitHubUserInstallation).mockClear()
+    const again = await complete('starter', { confirmation })
+    expect(again.statusCode).toBe(409)
+    expect(again.body.error).toContain('already finished')
+    expect(upsertGitHubUserInstallation).not.toHaveBeenCalled()
+  })
+
   it.each([
-    ['linear' as const, 'Acme Linear', { workspaceId: 'w', containerId: 't', containerName: 'WEB · Web', grantedScopes: 'read,write' }],
-    ['jira' as const, 'Acme Jira', { workspaceId: 'cloud', containerId: '100', containerName: 'WEB · Web' }],
+    ['linear' as const, 'Acme Linear', { workspace_id: 'w', container_id: 't', container_name: 'WEB · Web', granted_scopes: 'read,write' }],
+    ['jira' as const, 'Acme Jira', { workspace_id: 'cloud', container_id: '100', container_name: 'WEB · Web' }],
   ])('connects %s after reviewing the account and project', async (name, account, saved) => {
     vi.mocked(getProject).mockResolvedValueOnce(null)
     const review = await complete('starter', grantOf(await finishTracker(name)))
-    expect(review.body).toEqual({ account, projectName: 'web', confirmation: expect.any(String) })
+    expect(review.body).toEqual({ account, projectKey: 'web', projectName: 'web', confirmation: expect.any(String) })
     expect((await complete('starter', { confirmation: review.body.confirmation })).statusCode).toBe(200)
-    expect(db.integrations).toEqual([expect.objectContaining({ ...saved, projectKey: 'web', provider: name, createdBy: 'starter' })])
+    expect(db.integrations).toEqual([expect.objectContaining({ ...saved, project_key: 'web', provider: name, created_by: 'starter' })])
     expect(JSON.stringify(db.integrations)).not.toMatch(/(linear|jira)-(token|refresh)/)
   })
 
-  it('accepts trackers without refresh tokens or Linear teams', async () => {
+  it('accepts trackers without refresh tokens', async () => {
     const answer = provider.getMockImplementation()!
     provider.mockImplementation((url: string) => {
       if (url.endsWith('/oauth/token')) return { access_token: 'access' }
-      if (url.endsWith('/graphql')) return { data: { viewer: { organization: { id: 'w', name: 'Acme' } }, teams: { nodes: [] } } }
       return answer(url)
     })
     for (const name of ['linear', 'jira'] as const) await complete('starter', { ...grantOf(await finishTracker(name)), confirmed: true })
-    expect(db.integrations).toEqual([
-      expect.objectContaining({ refreshTokenCiphertext: null, containerId: null, containerName: null }),
-      expect.objectContaining({ refreshTokenCiphertext: null, containerId: '100' }),
+    expect(connected()).toEqual([
+      expect.objectContaining({ refresh_token_ciphertext: null, container_id: 't' }),
+      expect.objectContaining({ refresh_token_ciphertext: null, container_id: '100' }),
     ])
   })
 })
 
+describe.each(['linear', 'jira'] as const)('a %s confirmation', (name) => {
+  const review = async () => (await complete('starter', grantOf(await finishTracker(name)))).body.confirmation
+  const confirm = (confirmation: unknown) => complete('starter', { confirmation })
+
+  it('saves once, answers a repeat calmly, and never undoes a later disconnect', async () => {
+    const confirmation = await review()
+    expect((await confirm(confirmation)).statusCode).toBe(200)
+    const saved = structuredClone(db.integrations)
+    // The first answer may have been lost, so a repeat reports success without writing again.
+    expect((await confirm(confirmation)).statusCode).toBe(200)
+    expect(db.integrations).toEqual(saved)
+
+    expect((await disconnect(name)).statusCode).toBe(204)
+    expect(connected()).toEqual([])
+    expect(JSON.stringify(db.integrations)).not.toMatch(/Acme|WEB/)
+    const late = await confirm(confirmation)
+    expect(late.statusCode).toBe(409)
+    expect(late.body.error).toContain('nothing was saved')
+    expect(connected()).toEqual([])
+
+    // Connecting again on purpose still works.
+    expect((await confirm(await review())).statusCode).toBe(200)
+    expect(connected()).toHaveLength(1)
+  })
+
+  it('never replaces a newer connection, first time or reconnecting', async () => {
+    for (let round = 0; round < 2; round++) {
+      const older = await review(), newer = await review()
+      expect((await confirm(newer)).statusCode).toBe(200)
+      const saved = structuredClone(db.integrations)
+      expect((await confirm(older)).statusCode).toBe(409)
+      expect(db.integrations).toEqual(saved)
+    }
+  })
+
+  it('still works after the saved login was refreshed in between', async () => {
+    await confirm(await review())
+    const reconnect = await review()
+    db.integrations[0].access_token_ciphertext = 'refreshed'
+    db.integrations[0].updated_at = 'later'
+    expect((await confirm(reconnect)).statusCode).toBe(200)
+    expect(db.integrations[0].access_token_ciphertext).not.toBe('refreshed')
+  })
+})
+
 describe('refusals', () => {
+  it.each(attempts)('saves nothing for %s when the starter loses the admin role while the provider answers', async (_name, finish) => {
+    const grant = grantOf(await finish())
+    const answer = provider.getMockImplementation()!
+    provider.mockImplementation((...args: unknown[]) => {
+      vi.mocked(getProjectMember).mockResolvedValue({ role: 'member' } as never)
+      return answer(...args)
+    })
+    const res = await complete('starter', { ...grant, confirmed: true })
+    expect(provider).toHaveBeenCalled()
+    expect(res.statusCode).toBe(403)
+    expect(res.body).toEqual({ error: expect.stringContaining('project admin') })
+    nothing()
+  })
+
+  it('explains accounts that have nothing to connect', async () => {
+    const answer = provider.getMockImplementation()!
+    provider.mockImplementation((url: string, init: unknown) => {
+      if (url.includes('/repositories')) return { repositories: [] }
+      if (url.endsWith('/graphql')) return { data: { viewer: { organization: { id: 'w', name: 'Acme' } }, teams: { nodes: [] } } }
+      if (url.includes('/project/search')) return { values: [], isLast: true }
+      return answer(url, init)
+    })
+    for (const [name, message] of [['linear', 'has no teams'], ['jira', 'has no projects']] as const) {
+      const res = await complete('starter', grantOf(await finishTracker(name)))
+      expect(res.statusCode).toBe(409)
+      expect(res.body.error).toMatch(new RegExp(`${message}.*start again`))
+    }
+    nothing()
+
+    const { confirmation, repositoryCount } = (await complete('starter', grantOf(await finishInstallOnGitHub(undefined, 'connection')))).body
+    expect(repositoryCount).toBe(0)
+    for (const body of [{ confirmation }, { ...grantOf(await finishInstallOnGitHub()), confirmed: true }]) {
+      const res = await complete('starter', body)
+      expect(res.statusCode).toBe(409)
+      expect(res.body.error).toContain('give the CRRT app access to a repository, then start again')
+      expect(res.body).not.toHaveProperty('installationToken')
+    }
+    expect(await agentResult()).toMatchObject({ state: 'pending' })
+    // Remembered, so starting again offers this account.
+    expect(db.installations).toHaveLength(1)
+  })
+
   it('asks people to start again from links that expired, were cancelled or are unknown', async () => {
     const github = grantOf(await finishInstallOnGitHub())
     const review = await complete('starter', github)
@@ -250,9 +425,9 @@ describe('refusals', () => {
     expect(db.installations).toEqual([])
   })
 
-  it('refuses people who are no longer project admins before contacting the provider', async () => {
+  it.each([null, { role: 'member' }])('refuses people who are no longer project admins before contacting the provider (%j)', async (membership) => {
     const grant = grantOf(await finishInstallOnGitHub())
-    vi.mocked(getProjectMember).mockResolvedValueOnce(null)
+    vi.mocked(getProjectMember).mockResolvedValueOnce(membership as never)
     const res = await complete('starter', { ...grant, confirmed: true })
     expect(res.statusCode).toBe(403)
     expect(res.body.error).toContain('project admin')
@@ -292,22 +467,14 @@ describe('refusals', () => {
     expect(db.installations).toEqual([])
   })
 
-  it('explains finished agent requests and hides provider failure details', async () => {
+  it('hides provider and storage failure details', async () => {
     const log = vi.spyOn(console, 'error').mockImplementation(() => {})
-    vi.mocked(completeMcpGithubFlow).mockRejectedValueOnce(new Error('github_flow_unavailable'))
-    const { confirmation } = (await complete('starter', grantOf(await finishInstallOnGitHub(undefined, 'connection')))).body
-    let res = await complete('starter', { confirmation })
-    expect(res.statusCode).toBe(409)
-    expect(res.body.error).toContain('ask it for a new link')
-    expect(db.installations).toEqual([])
-
-    const answer = provider.getMockImplementation()!
-    provider.mockImplementation((url: string) => url.includes('/project/search') ? { values: [], isLast: true } : answer(url))
-    res = await complete('starter', { ...grantOf(await finishTracker('jira')), confirmed: true })
+    provider.mockImplementation(() => { throw new Error('private detail') })
+    let res = await complete('starter', { ...grantOf(await finishTracker('jira')), confirmed: true })
     expect(res).toMatchObject({ statusCode: 502, body: { error: expect.stringContaining('could not be finished') } })
-
-    vi.mocked(upsertProjectIntegration).mockRejectedValueOnce('private detail')
-    res = await complete('starter', { ...grantOf(await finishTracker('linear')), confirmed: true })
+    const linearGrant = grantOf(await finishTracker('linear'))
+    vi.mocked(getProjectMember).mockRejectedValueOnce('private detail')
+    res = await complete('starter', { ...linearGrant, confirmed: true })
     expect(res.statusCode).toBe(502)
     expect(JSON.stringify(res.body) + JSON.stringify(log.mock.calls)).not.toContain('private detail')
   })

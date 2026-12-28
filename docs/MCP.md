@@ -365,8 +365,9 @@ function using disposable local fixtures. It never targets production.
 
 For GitHub repository setup, `repository.installations` returns `flowId` and
 browser URLs bound to the current MCP connection, user and project. Open one URL
-in the system browser, then read `repository.completion` with `projectId` and
-`flowId`. After GitHub verification, it returns the verified repository choices
+in the system browser, where the person signs in to CRRT as the connected user and
+confirms the account and project, then read `repository.completion` with `projectId` and
+`flowId`. Linear and Jira authorization links end with the same confirmation. After GitHub verification, it returns the verified repository choices
 and short-lived installation proof needed by `repository.update`. No dashboard
 opener, copied credentials or popup message is required. The flow expires after
 ten minutes and results are encrypted at rest; another connection cannot read it.

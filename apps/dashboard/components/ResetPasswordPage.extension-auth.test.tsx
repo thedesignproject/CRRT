@@ -37,8 +37,10 @@ describe('password recovery continuation', () => {
   })
 })
 
-it('returns to the widget handoff after recovery', async () => {
-  const continuation = `/widget-auth?${new URLSearchParams({ projectKey: 'p', origin: 'https://site.test', state: 'a'.repeat(43), codeChallenge: 'b'.repeat(43) })}`
+it.each([
+  ['the widget handoff', `/widget-auth?${new URLSearchParams({ projectKey: 'p', origin: 'https://site.test', state: 'a'.repeat(43), codeChallenge: 'b'.repeat(43) })}`],
+  ['the connect page, which explains how to start again', '/connect'],
+])('returns to %s after recovery', async (_name, continuation) => {
   window.history.replaceState({}, '', '/reset-password?continue=' + encodeURIComponent(continuation))
   render(<ResetPasswordPage />)
   const password = screen.getByLabelText('new password')

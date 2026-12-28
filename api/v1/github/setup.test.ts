@@ -94,6 +94,7 @@ describe('api/v1/github/setup', () => {
       userId: 'u',
       returnUrl: 'https://app.example/dashboard/connect',
       installationId: '99',
+      nonce: 'n',
     })
     expect(buildGitHubAuthorizeUrl).toHaveBeenCalledWith('setup-auth-state')
     expect(res.headers.Location).toBe('https://github.com/login/oauth/authorize?state=setup-auth-state')

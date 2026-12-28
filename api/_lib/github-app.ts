@@ -208,13 +208,12 @@ export function createGitHubAppInstallationToken(
 }
 
 export function createGitHubAppSetupAuthState(
-  input: Pick<GitHubAppSetupAuthState, 'projectKey' | 'userId' | 'returnUrl' | 'installationId'> & Pick<GitHubAppSignedPayload, 'mcpFlow'>,
+  input: Pick<GitHubAppSetupAuthState, 'projectKey' | 'userId' | 'returnUrl' | 'installationId' | 'nonce'> & Pick<GitHubAppSignedPayload, 'mcpFlow'>,
   nowSeconds = Math.floor(Date.now() / 1000),
 ) {
   const payload: GitHubAppSetupAuthState = {
     ...input,
     type: SETUP_AUTH_STATE_TYPE,
-    nonce: randomBytes(16).toString('base64url'),
     iat: nowSeconds,
     exp: nowSeconds + INSTALL_STATE_TTL_SECONDS,
   }

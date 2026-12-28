@@ -27,6 +27,8 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       userId: verifiedState.userId,
       returnUrl: verifiedState.returnUrl,
       installationId,
+      // Same attempt: the settings page that opened the install recognizes its result by this.
+      nonce: verifiedState.nonce,
       ...(verifiedState.mcpFlow ? { mcpFlow: verifiedState.mcpFlow } : {}),
     })
     const authorizeUrl = buildGitHubAuthorizeUrl(setupAuthState)

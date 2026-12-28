@@ -11,6 +11,8 @@ export type JiraOAuthState = {
   userId: string
   returnUrl: string
   redirectUri: string
+  /** Set when an agent asked for the link, so the person always reviews it first. */
+  agentStarted?: boolean
   nonce: string
   exp: number
 }
@@ -49,7 +51,7 @@ function sign(body: string) {
 }
 
 export function createJiraOAuthState(
-  input: Pick<JiraOAuthState, 'projectKey' | 'userId' | 'returnUrl' | 'redirectUri'>,
+  input: Pick<JiraOAuthState, 'projectKey' | 'userId' | 'returnUrl' | 'redirectUri' | 'agentStarted'>,
   nowSeconds = Math.floor(Date.now() / 1_000),
 ) {
   const payload: JiraOAuthState = {

@@ -24,8 +24,10 @@ async function row(flow: Flow, actor: string, project: string) {
   requireValue(Date.parse(result.data.created_at) + 600_000 > Date.now())
   return result.data
 }
-export async function completeMcpGithubFlow(flow: Flow, actor: string, project: string, data: { installationToken: string; repositories: unknown[] }) {
-  await row(flow, actor, project)
+export async function completeMcpGithubFlow(flow: Flow, actor: string, project: string, data: { installationToken: string; repositories: unknown[] }, beforePublish: () => Promise<unknown>) {
+  requireValue((await row(flow, actor, project)).response === null)
+  // Runs first: if it fails, the agent still sees a pending request and the person can retry.
+  await beforePublish()
   const result = await getServiceSupabase().from('mcp_dashboard_operations').update({ response: { ciphertext: encryptToken(JSON.stringify(data)) } })
     .eq('connection_id', flow.connectionId).eq('request_key', flow.requestKey).is('response', null).select('request_key')
   requireValue(!result.error && result.data?.length)

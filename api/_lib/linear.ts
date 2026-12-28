@@ -11,6 +11,8 @@ export type LinearOAuthState = {
   userId: string
   returnUrl: string
   redirectUri: string
+  /** Set when an agent asked for the link, so the person always reviews it first. */
+  agentStarted?: boolean
   nonce: string
   exp: number
 }
@@ -40,7 +42,7 @@ function sign(body: string) {
 }
 
 export function createLinearOAuthState(
-  input: Pick<LinearOAuthState, 'projectKey' | 'userId' | 'returnUrl' | 'redirectUri'>,
+  input: Pick<LinearOAuthState, 'projectKey' | 'userId' | 'returnUrl' | 'redirectUri' | 'agentStarted'>,
   nowSeconds = Math.floor(Date.now() / 1000),
 ) {
   const payload: LinearOAuthState = {

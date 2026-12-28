@@ -11,7 +11,9 @@ vi.mock('../api', () => ({
 import { disconnectLinear, finishConnection, getLinearIntegration, selectLinearTeam } from '../api'
 import { LinearIntegrationSettings } from './LinearIntegrationSettings'
 
-const grant = { provider: 'linear' as const, code: 'code', state: 'state' }
+const signed = (nonce: string) => `${btoa(JSON.stringify({ nonce }))}.signature`
+const authorizeUrl = `https://linear.app/oauth/authorize?state=${encodeURIComponent(signed('attempt'))}`
+const grant = { provider: 'linear' as const, code: 'code', state: signed('attempt') }
 const props = { apiBase: 'https://api.crrt.test', accessToken: 'session', projectKey: 'shop' }
 const connected = {
   provider: 'linear' as const,
@@ -59,7 +61,7 @@ describe('<LinearIntegrationSettings />', () => {
       .mockResolvedValueOnce({ provider: 'linear', connected: false, destinations: [] })
       .mockResolvedValueOnce({
         provider: 'linear', connected: false, destinations: [],
-        authorizeUrl: 'https://linear.app/oauth/authorize?state=signed',
+        authorizeUrl,
       })
       .mockResolvedValueOnce(connected)
     const popup = { closed: false, close: vi.fn() } as unknown as Window
@@ -68,7 +70,7 @@ describe('<LinearIntegrationSettings />', () => {
     render(<LinearIntegrationSettings {...props} />)
     fireEvent.click(await screen.findByRole('button', { name: 'Connect Linear' }))
     await waitFor(() => expect(window.open).toHaveBeenCalledWith(
-      'https://linear.app/oauth/authorize?state=signed', 'crrt-linear-connect',
+      authorizeUrl, '_blank',
     ))
 
     act(() => window.dispatchEvent(new MessageEvent('message', {
@@ -116,20 +118,20 @@ describe('<LinearIntegrationSettings />', () => {
   it('offers reconnection when the saved authorization lacks write access', async () => {
     vi.mocked(getLinearIntegration)
       .mockResolvedValueOnce({ ...connected, reauthorizationRequired: true })
-      .mockResolvedValueOnce({ ...connected, reauthorizationRequired: true, authorizeUrl: 'https://linear.app/oauth/authorize' })
+      .mockResolvedValueOnce({ ...connected, reauthorizationRequired: true, authorizeUrl })
     const popup = { closed: false, close: vi.fn() } as unknown as Window
     vi.spyOn(window, 'open').mockReturnValue(popup)
     render(<LinearIntegrationSettings {...props} />)
     expect(await screen.findByRole('status')).toHaveTextContent('Reconnect Linear')
     fireEvent.click(screen.getByRole('button', { name: 'Reconnect' }))
-    await waitFor(() => expect(window.open).toHaveBeenCalledWith('https://linear.app/oauth/authorize', 'crrt-linear-connect'))
+    await waitFor(() => expect(window.open).toHaveBeenCalledWith(authorizeUrl, '_blank'))
   })
 
   it('rejects invalid authorization URLs and blocked popups', async () => {
     vi.mocked(getLinearIntegration)
       .mockResolvedValueOnce({ provider: 'linear', connected: false, destinations: [] })
       .mockResolvedValueOnce({ provider: 'linear', connected: false, destinations: [], authorizeUrl: 'https://attacker.test/oauth' })
-      .mockResolvedValueOnce({ provider: 'linear', connected: false, destinations: [], authorizeUrl: 'https://linear.app/oauth/authorize' })
+      .mockResolvedValueOnce({ provider: 'linear', connected: false, destinations: [], authorizeUrl })
     vi.spyOn(window, 'open').mockReturnValue(null)
     render(<LinearIntegrationSettings {...props} />)
     const connect = await screen.findByRole('button', { name: 'Connect Linear' })
@@ -143,7 +145,7 @@ describe('<LinearIntegrationSettings />', () => {
     vi.useFakeTimers()
     vi.mocked(getLinearIntegration)
       .mockResolvedValueOnce({ provider: 'linear', connected: false, destinations: [] })
-      .mockResolvedValue({ provider: 'linear', connected: false, destinations: [], authorizeUrl: 'https://linear.app/oauth/authorize' })
+      .mockResolvedValue({ provider: 'linear', connected: false, destinations: [], authorizeUrl })
     const popup = { closed: false, close: vi.fn() } as unknown as Window
     vi.spyOn(window, 'open').mockReturnValue(popup)
     render(<LinearIntegrationSettings {...props} />)
@@ -156,6 +158,10 @@ describe('<LinearIntegrationSettings />', () => {
     await receive({ ...grant, type: 'other' })
     await receive({ type: 'crrt:connect', ...grant, provider: 'github' })
     await receive({ type: 'crrt:connect', ...grant }, window)
+    // The same window can come back with another attempt. That one stays there for review.
+    await receive({ type: 'crrt:connect', ...grant, state: signed('another attempt') })
+    await receive({ type: 'crrt:connect', ...grant, state: 'unreadable' })
+    expect(popup.close).not.toHaveBeenCalled()
     expect(finishConnection).not.toHaveBeenCalled()
     vi.mocked(finishConnection).mockRejectedValueOnce(new Error('A different CRRT account started this connection'))
     await receive({ type: 'crrt:connect', ...grant })

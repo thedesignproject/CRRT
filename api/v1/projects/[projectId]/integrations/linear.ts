@@ -9,6 +9,7 @@ import {
   getProjectMember,
   updateProjectIntegrationDestination,
 } from '../../../../_lib/store.js'
+import { trustedUser } from '../../../../_lib/trusted-user.js'
 import { getAppUrl, getStringQuery, handleOptions, jsonError, methodNotAllowed, setCors } from '../../../../_lib/http.js'
 
 const METHODS = ['GET', 'PATCH', 'DELETE', 'OPTIONS']
@@ -42,6 +43,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
         userId: user.userId,
         returnUrl: connectPageUrl(),
         redirectUri: callback,
+        agentStarted: Boolean(trustedUser(req)?.mcpConnectionId),
       })
       setCors(req, res, METHODS)
       res.setHeader('Cache-Control', 'no-store')

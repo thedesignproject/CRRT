@@ -20,7 +20,10 @@ function repoConfig(status: 'disconnected' | 'reconnect_required' | 'connected')
   }
 }
 
-const grant = { provider: 'github', code: 'code', state: 'state' }
+const signed = (nonce: string) => `${btoa(JSON.stringify({ nonce }))}.signature`
+const grant = { provider: 'github', code: 'code', state: signed('attempt') }
+const installUrl = `https://github.com/apps/crrt/installations/new?state=${encodeURIComponent(signed('attempt'))}`
+const authorizeUrl = `https://github.com/login/oauth/authorize?state=${encodeURIComponent(signed('attempt'))}`
 
 function finished(overrides: Record<string, unknown> = {}) {
   return {
@@ -34,9 +37,9 @@ function finished(overrides: Record<string, unknown> = {}) {
   }
 }
 
-function receive(source: Window, origin = window.location.origin) {
+function receive(source: Window, origin = window.location.origin, state = grant.state) {
   return act(async () => {
-    window.dispatchEvent(new MessageEvent('message', { origin, source, data: { type: 'crrt:connect', ...grant } }))
+    window.dispatchEvent(new MessageEvent('message', { origin, source, data: { type: 'crrt:connect', ...grant, state } }))
   })
 }
 
@@ -80,13 +83,13 @@ describe('<GitHubRepositorySettings />', () => {
       if (url.endsWith('/repo-config')) return json(null)
       if (url.endsWith('/v1/integrations/complete')) return json(finished())
       return json({
-        installUrl: 'https://github.com/apps/crrt/installations/new?state=fresh',
+        installUrl,
         installations: [{
           id: 'safe-reference',
           githubAccountLogin: 'acme',
           githubAccountType: 'Organization',
           lastVerifiedAt: '2026-07-20T00:00:00.000Z',
-          authorizeUrl: 'https://github.com/login/oauth/authorize?state=reuse',
+          authorizeUrl,
         }],
       })
     })
@@ -98,12 +101,15 @@ describe('<GitHubRepositorySettings />', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Connect GitHub' }))
     fireEvent.click(await screen.findByRole('button', { name: 'Use organization @acme' }))
     expect(open).toHaveBeenCalledWith(
-      'https://github.com/login/oauth/authorize?state=reuse',
-      'crrt-github-connect',
+      authorizeUrl,
+      '_blank',
     )
 
     await receive(popup, 'http://127.0.0.1:3001')
     await receive(window)
+    // Going back in that window can finish another project's attempt. It stays there for review.
+    await receive(popup, undefined, signed('another project'))
+    expect(popup.close).not.toHaveBeenCalled()
     expect(fetchMock.mock.calls.some(([url]) => String(url).endsWith('/complete'))).toBe(false)
 
     await receive(popup)
@@ -128,12 +134,12 @@ describe('<GitHubRepositorySettings />', () => {
       json({ error: 'A different CRRT account started this connection.' }, 403),
       json(finished({ repositories: [{ owner: 'x', name: 'y', repoUrl: 'javascript:alert(1)' }] })),
       json(finished({ installationToken: undefined })),
-      json(finished({ repositories: [], githubAccountLogin: undefined })),
+      json({ error: 'CRRT cannot use any repositories in this GitHub account yet.' }, 409),
     ]
     vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
       if (String(input).endsWith('/repo-config')) return json(repoConfig('reconnect_required'))
       if (String(input).endsWith('/complete')) return results.shift()!
-      return json({ installUrl: 'https://github.com/apps/crrt/installations/new?state=fresh', installations: [] })
+      return json({ installUrl, installations: [] })
     }))
     const popup = { closed: false, close: vi.fn() } as unknown as Window
     const open = vi.spyOn(window, 'open').mockReturnValueOnce(null).mockReturnValue(popup)
@@ -148,7 +154,7 @@ describe('<GitHubRepositorySettings />', () => {
       'A different CRRT account started this connection.',
       'GitHub authorization could not be completed',
       'GitHub authorization could not be completed',
-      'no accessible repositories',
+      'cannot use any repositories',
     ]) {
       fireEvent.click(screen.getByRole('button', { name: 'Install the CRRT GitHub App' }))
       expect(screen.queryByRole('alert')).not.toBeInTheDocument()
@@ -159,10 +165,34 @@ describe('<GitHubRepositorySettings />', () => {
     expect(open).toHaveBeenCalledTimes(5)
   })
 
+  it('continues with an account that was just verified on another page', async () => {
+    const fetchMock = vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => json(init?.method === 'PATCH' ? repoConfig('connected') : null))
+    vi.stubGlobal('fetch', fetchMock)
+    render(<GitHubRepositorySettings {...props} finished={finished()} />)
+    expect(await screen.findByLabelText('Repository · @PyPranav')).toHaveValue('https://github.com/PyPranav/Portfolio-Mac')
+    fireEvent.click(screen.getByRole('button', { name: 'Connect repository' }))
+    await screen.findByText('Connected and ready for GitHub issues.')
+    expect(JSON.parse(String(fetchMock.mock.calls[1][1]!.body))).toEqual({ repoUrl: 'https://github.com/PyPranav/Portfolio-Mac', installationToken: 'signed-installation-proof' })
+  })
+
+  it('refuses addresses outside GitHub', async () => {
+    const open = vi.spyOn(window, 'open')
+    const addresses = ['https://github.com.site.test/?state=x', 'https://github.com/login?state=unreadable', 'https://github.com/login']
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => String(input).endsWith('/repo-config') ? json(null) : json({ installUrl: addresses.shift(), installations: [] })))
+    render(<GitHubRepositorySettings {...props} />)
+    for (let left = addresses.length; left > 0; left--) {
+      fireEvent.click(await screen.findByRole('button', { name: 'Connect GitHub' }))
+      fireEvent.click(await screen.findByRole('button', { name: 'Install the CRRT GitHub App' }))
+      expect(screen.getByRole('alert')).toBeInTheDocument()
+      fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+    }
+    expect(open).not.toHaveBeenCalled()
+  })
+
   it('lets people try again after closing the popup early', async () => {
     vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => String(input).endsWith('/repo-config')
       ? json(null)
-      : json({ installUrl: 'https://github.com/apps/crrt/installations/new?state=fresh', installations: [] })))
+      : json({ installUrl, installations: [] })))
     const popup = { closed: false, close: vi.fn() } as unknown as { closed: boolean }
     vi.spyOn(window, 'open').mockReturnValue(popup as Window)
     render(<GitHubRepositorySettings {...props} />)

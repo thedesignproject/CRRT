@@ -112,6 +112,7 @@ describe('github app install helpers', () => {
     const setupAuthState = createGitHubAppSetupAuthState({
       projectKey: 'p',
       userId: 'u',
+      nonce: 'attempt',
       returnUrl: 'https://app.example/dashboard/connect',
       installationId: '99',
     }, 1000)
@@ -194,6 +195,7 @@ describe('github app install helpers', () => {
     const state = createGitHubAppSetupAuthState({
       projectKey: 'p',
       userId: 'u',
+      nonce: 'attempt',
       returnUrl: 'https://app.example/dashboard/connect',
       installationId: '99',
     }, 1000)
@@ -246,7 +248,7 @@ describe('github app install helpers', () => {
   it('recognizes its own connection states even when they expired or use an older format', () => {
     const input = { projectKey: 'p', userId: 'u', returnUrl: 'https://app.example/dashboard/connect' }
     expect(isGitHubAppState(createGitHubAppInstallState(input, 0))).toBe(true)
-    expect(isGitHubAppState(createGitHubAppSetupAuthState({ ...input, installationId: '99' }, 0))).toBe(true)
+    expect(isGitHubAppState(createGitHubAppSetupAuthState({ ...input, nonce: 'attempt', installationId: '99' }, 0))).toBe(true)
     expect(isGitHubAppState(createGitHubAppReuseAuthState({ ...input, installationRef: 'ref' }, 0))).toBe(true)
     const signed = (value: unknown) => signedInstallStateBody(Buffer.from(JSON.stringify(value)).toString('base64url'))
     expect(isGitHubAppState(signed({ type: setupAuthStateType, origin: 'https://app.example' }))).toBe(true)

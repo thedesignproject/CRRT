@@ -1,7 +1,7 @@
 import posthog from '../../posthog'
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import { disconnectLinear, finishConnection, getLinearIntegration, selectLinearTeam, type ProjectTrackerIntegration } from '../api'
-import { useConnectionGrant } from '../hooks/useConnectionGrant'
+import { useConnectionPopup } from '../hooks/useConnectionPopup'
 import { cn } from '../lib/utils'
 import { Spinner } from './primitives'
 
@@ -12,7 +12,6 @@ export function LinearIntegrationSettings({ apiBase, accessToken, projectKey }: 
   const [loading, setLoading] = useState(true)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
-  const popup = useRef<Window | null>(null)
   const load = useCallback(async () => {
     setLoading(true); setError(null)
     try { setIntegration(await getLinearIntegration(apiBase, accessToken, projectKey)) }
@@ -20,32 +19,21 @@ export function LinearIntegrationSettings({ apiBase, accessToken, projectKey }: 
     finally { setLoading(false) }
   }, [accessToken, apiBase, projectKey])
   useEffect(() => { void load() }, [load])
-  useConnectionGrant('linear', popup, async (grant) => {
+  const openPopup = useConnectionPopup('linear', async (grant) => {
     try {
       await finishConnection(apiBase, accessToken, grant)
       posthog.capture('linear_workspace_connected')
       await load()
     } catch (cause) { setError((cause as Error).message) }
     finally { setBusy(false) }
-  })
-  useEffect(() => {
-    if (!busy) return
-    const timer = window.setInterval(() => {
-      if (!popup.current || !popup.current.closed) return
-      popup.current = null
-      setBusy(false)
-    }, 500)
-    return () => window.clearInterval(timer)
-  }, [busy])
+  }, () => setBusy(false))
 
   async function connect() {
     setBusy(true); setError(null)
     try {
       const response = await getLinearIntegration(apiBase, accessToken, projectKey, true)
-      if (!response.authorizeUrl || new URL(response.authorizeUrl).origin !== 'https://linear.app') throw new Error('invalid_authorize_url')
-      popup.current = window.open(response.authorizeUrl, 'crrt-linear-connect')
-      if (!popup.current) throw new Error('popup_blocked')
-    } catch { popup.current = null; setBusy(false); setError('Allow pop-ups for CRRT, then try again.') }
+      if (!openPopup(response.authorizeUrl, 'https://linear.app')) throw new Error('popup_blocked')
+    } catch { setBusy(false); setError('Allow pop-ups for CRRT, then try again.') }
   }
 
   async function select(containerId: string) {

@@ -11,7 +11,9 @@ vi.mock('../api', () => ({
 import { disconnectJira, finishConnection, getJiraIntegration, selectJiraProject } from '../api'
 import { JiraIntegrationSettings } from './JiraIntegrationSettings'
 
-const grant = { provider: 'jira' as const, code: 'code', state: 'state' }
+const signed = (nonce: string) => `${btoa(JSON.stringify({ nonce }))}.signature`
+const authorizeUrl = `https://auth.atlassian.com/authorize?state=${encodeURIComponent(signed('attempt'))}`
+const grant = { provider: 'jira' as const, code: 'code', state: signed('attempt') }
 const props = { apiBase: 'https://api.crrt.test', accessToken: 'session', projectKey: 'shop' }
 const connected = {
   provider: 'jira' as const,
@@ -56,7 +58,7 @@ describe('<JiraIntegrationSettings />', () => {
       .mockResolvedValueOnce({ provider: 'jira', connected: false, destinations: [] })
       .mockResolvedValueOnce({
         provider: 'jira', connected: false, destinations: [],
-        authorizeUrl: 'https://auth.atlassian.com/authorize?state=signed',
+        authorizeUrl,
       })
       .mockResolvedValueOnce(connected)
     const popup = { closed: false, close: vi.fn() } as unknown as Window
@@ -64,7 +66,7 @@ describe('<JiraIntegrationSettings />', () => {
     render(<JiraIntegrationSettings {...props} />)
     fireEvent.click(await screen.findByRole('button', { name: 'Connect Jira' }))
     await waitFor(() => expect(window.open).toHaveBeenCalledWith(
-      'https://auth.atlassian.com/authorize?state=signed', 'crrt-jira-connect',
+      authorizeUrl, '_blank',
     ))
     act(() => window.dispatchEvent(new MessageEvent('message', {
       origin: 'https://untrusted.test', source: popup,
@@ -111,7 +113,7 @@ describe('<JiraIntegrationSettings />', () => {
     vi.mocked(getJiraIntegration)
       .mockResolvedValueOnce({ provider: 'jira', connected: false, destinations: [] })
       .mockResolvedValueOnce({ provider: 'jira', connected: false, destinations: [], authorizeUrl: 'https://attacker.test/oauth' })
-      .mockResolvedValueOnce({ provider: 'jira', connected: false, destinations: [], authorizeUrl: 'https://auth.atlassian.com/authorize' })
+      .mockResolvedValueOnce({ provider: 'jira', connected: false, destinations: [], authorizeUrl })
     vi.spyOn(window, 'open').mockReturnValue(null)
     render(<JiraIntegrationSettings {...props} />)
     const connect = await screen.findByRole('button', { name: 'Connect Jira' })
@@ -125,7 +127,7 @@ describe('<JiraIntegrationSettings />', () => {
     vi.useFakeTimers()
     vi.mocked(getJiraIntegration)
       .mockResolvedValueOnce({ provider: 'jira', connected: false, destinations: [] })
-      .mockResolvedValue({ provider: 'jira', connected: false, destinations: [], authorizeUrl: 'https://auth.atlassian.com/authorize' })
+      .mockResolvedValue({ provider: 'jira', connected: false, destinations: [], authorizeUrl })
     const popup = { closed: false, close: vi.fn() } as unknown as Window
     vi.spyOn(window, 'open').mockReturnValue(popup)
     render(<JiraIntegrationSettings {...props} />)
@@ -138,6 +140,10 @@ describe('<JiraIntegrationSettings />', () => {
     await receive({ ...grant, type: 'other' })
     await receive({ type: 'crrt:connect', ...grant, provider: 'github' })
     await receive({ type: 'crrt:connect', ...grant }, window)
+    // The same window can come back with another attempt. That one stays there for review.
+    await receive({ type: 'crrt:connect', ...grant, state: signed('another attempt') })
+    await receive({ type: 'crrt:connect', ...grant, state: 'unreadable' })
+    expect(popup.close).not.toHaveBeenCalled()
     expect(finishConnection).not.toHaveBeenCalled()
     vi.mocked(finishConnection).mockRejectedValueOnce(new Error('A different CRRT account started this connection'))
     await receive({ type: 'crrt:connect', ...grant })

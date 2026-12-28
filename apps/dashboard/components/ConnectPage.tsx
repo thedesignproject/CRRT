@@ -1,72 +1,78 @@
 import { useEffect, useRef, useState } from 'react'
 import { Button } from '@crrt/ui/components/button'
-import { finishConnection, reviewConnection, type ConnectionGrant, type ConnectionReview } from '../api'
+import { finishConnection, reviewConnection, type ConnectionReview, type FinishedConnection } from '../api'
+import { connectionRefusal, heldConnection, leaveRefusedConnection, takeConnection } from '../lib/connection-link'
 import { route } from '../lib/routes'
+import { GitHubRepositorySettings } from './GitHubRepositorySettings'
 import { LoginPage } from './LoginPage'
 import { Spinner } from './primitives'
 
-const PROVIDERS = new Map([['github', 'GitHub'], ['linear', 'Linear'], ['jira', 'Jira']])
+const PROVIDERS = { github: 'GitHub', linear: 'Linear', jira: 'Jira' }
 // The dashboard closes this window as soon as it accepts the result.
 const HANDOFF_MS = 1500
-
-function readGrant(search: string): ConnectionGrant | null {
-  const params = new URLSearchParams(search)
-  const provider = params.get('provider') ?? '', code = params.get('connectCode'), state = params.get('connectState')
-  return PROVIDERS.has(provider) && code && state ? { provider: provider as ConnectionGrant['provider'], code, state } : null
-}
 
 /**
  * Where GitHub, Linear and Jira send the browser back. A popup opened by the dashboard hands its
  * result over; any other window asks the signed-in user to confirm what is being connected.
  */
 export function ConnectPage({ apiBase, accessToken, email }: { apiBase: string; accessToken: string | null; email?: string }) {
-  const [grant] = useState(() => readGrant(window.location.search))
-  const [handingOff, setHandingOff] = useState(() => Boolean(grant && window.opener))
+  const [provider] = useState(() => heldConnection()?.provider)
+  const [handingOff, setHandingOff] = useState(() => Boolean(provider && window.opener))
   const [review, setReview] = useState<ConnectionReview | null>(null)
   const [busy, setBusy] = useState(false)
-  const [done, setDone] = useState(false)
-  const [error, setError] = useState(grant ? '' : 'This connection was cancelled or its link is no longer valid. Start again from CRRT or your agent.')
-  const requested = useRef(false)
+  const [finished, setFinished] = useState<FinishedConnection | null>(null)
+  const [error, setError] = useState(provider ? '' : connectionRefusal() ?? 'This connection was cancelled, or its link was already used. If you just signed in from an email, check the tab where you started. Otherwise start again from CRRT or your agent.')
 
   useEffect(() => {
     if (!handingOff) return
-    window.opener.postMessage({ type: 'crrt:connect', ...grant }, window.location.origin)
+    window.opener.postMessage({ type: 'crrt:connect', ...heldConnection() }, window.location.origin)
     const timer = window.setTimeout(() => setHandingOff(false), HANDOFF_MS)
     return () => window.clearTimeout(timer)
-  }, [handingOff, grant])
+  }, [handingOff])
 
   useEffect(() => {
-    // Provider codes work once, so a refreshed session must not ask again.
-    if (!grant || handingOff || !accessToken || requested.current) return
-    requested.current = true
-    reviewConnection(apiBase, accessToken, grant).then(setReview, (cause: Error) => setError(cause.message))
-  }, [apiBase, accessToken, grant, handingOff])
+    if (handingOff || !accessToken) return
+    // Taking it means a refreshed session does not ask again, and a refusal leaves nothing behind.
+    const grant = takeConnection()
+    if (grant) reviewConnection(apiBase, accessToken, grant).then(setReview, (cause: Error & { status?: number }) => {
+      const message = cause.status ? cause.message : 'CRRT could not be reached, so nothing was connected. Start again from CRRT or your agent.'
+      setError(message)
+      leaveRefusedConnection(message)
+    })
+  }, [apiBase, accessToken, handingOff])
 
-  if (grant && !handingOff && !accessToken) return <LoginPage continuationPath={`${route('/connect')}${window.location.search}`} />
+  if (provider && !handingOff && !accessToken) return <LoginPage continuationPath={route('/connect')} />
 
-  async function confirm(token: string, confirmation: string) {
+  async function confirm(token: string, { confirmation }: ConnectionReview) {
     setBusy(true); setError('')
     try {
-      await finishConnection(apiBase, token, { confirmation })
-      setDone(true)
+      setFinished(await finishConnection(apiBase, token, { confirmation }))
     } catch (cause) {
-      setError((cause as Error).message)
+      const { message, status } = cause as Error & { status?: number }
+      setError(status ? message : 'CRRT could not be reached. Try again.')
+      // Refused for good. Anything else, such as a lost connection, can be tried again.
+      if (status && status >= 400 && status < 500 && status !== 401) setReview(null)
     } finally {
       setBusy(false)
     }
   }
 
-  const name = grant ? PROVIDERS.get(grant.provider) : null
+  const name = provider && PROVIDERS[provider]
+  if (finished?.installationToken && review && accessToken) return <main className="mx-auto max-w-lg px-6 py-12 text-foreground">
+    <h1 className="text-[28px] font-semibold leading-tight tracking-[-0.025em]">Choose a repository for {review.projectName}</h1>
+    <GitHubRepositorySettings apiBase={apiBase} accessToken={accessToken} projectKey={review.projectKey} finished={finished} />
+    <p className="mt-4 text-sm leading-6 text-muted-foreground">If Project settings is open in another tab, reload it afterwards to see the repository.</p>
+  </main>
   return <main className="mx-auto max-w-lg space-y-5 px-6 py-12 text-foreground">
-    <h1 className="text-2xl font-semibold tracking-tight">{done ? `${name} connected` : review || !error ? `Connect ${name}` : 'Connection not finished'}</h1>
+    <h1 className="text-[28px] font-semibold leading-tight tracking-[-0.025em]">{finished ? `${name} connected` : review || !error ? `Connect ${name}` : 'Connection not finished'}</h1>
     {!review && !error && <div role="status" aria-label="Checking the connection"><Spinner size={20} /></div>}
     {error && <p role="alert" className="text-sm leading-6 text-status-rejected">{error}</p>}
-    {done && <p role="status" className="text-sm leading-6 text-muted-foreground">
-      {grant?.provider === 'github'
-        ? 'Return to your agent, or to Project settings in CRRT, to choose a repository.'
-        : 'Return to your agent or to CRRT. You can close this page.'}
+    {finished && <p role="status" className="text-sm leading-6 text-muted-foreground">
+      {provider === 'github'
+        ? 'Return to your agent to choose a repository.'
+        : 'Return to your agent or to CRRT. If Project settings is already open, reload it to see the change.'}
     </p>}
-    {review && accessToken && !done && <>
+    {review && accessToken && !finished && <>
       <dl className="grid grid-cols-[auto_1fr] gap-x-6 gap-y-3 break-words border-y border-border py-4 text-sm">
         <dt className="text-muted-foreground">{name} account</dt>
         <dd className="min-w-0">{review.account}{review.repositoryCount !== undefined && ` (${review.repositoryCount} ${review.repositoryCount === 1 ? 'repository' : 'repositories'})`}</dd>
@@ -76,7 +82,7 @@ export function ConnectPage({ apiBase, accessToken, email }: { apiBase: string; 
         <dd className="min-w-0">{email}</dd>
       </dl>
       <p className="text-sm leading-6 text-muted-foreground">Only continue if you started this from CRRT or your own agent. Otherwise close this page and nothing will be connected.</p>
-      <Button size="lg" disabled={busy} onClick={() => void confirm(accessToken, review.confirmation)}>{busy ? 'Connecting…' : `Connect ${name}`}</Button>
+      <Button size="lg" disabled={busy} onClick={() => void confirm(accessToken, review)}>{busy ? 'Connecting…' : `Connect ${name}`}</Button>
     </>}
   </main>
 }

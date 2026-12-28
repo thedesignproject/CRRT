@@ -28,23 +28,16 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
 
     const connectionId = trustedUser(req)?.mcpConnectionId
     const flow = connectionId ? await startMcpGithubFlow(connectionId, user.userId, projectKey) : null
-    const mcpFlow = flow ? { mcpFlow: { connectionId: connectionId!, requestKey: flow.flowId } } : {}
-    const returnUrl = connectPageUrl()
-    const installState = createGitHubAppInstallState({
+    const attempt = {
       projectKey,
       userId: user.userId,
-      returnUrl,
-      ...mcpFlow,
-    })
+      returnUrl: connectPageUrl(),
+      ...(flow ? { mcpFlow: { connectionId: connectionId!, requestKey: flow.flowId } } : {}),
+    }
+    const installState = createGitHubAppInstallState(attempt)
     const installations = (await listGitHubUserInstallations(user.userId)).map((installation) => ({
       ...installation,
-      authorizeUrl: buildGitHubAuthorizeUrl(createGitHubAppReuseAuthState({
-        projectKey,
-        userId: user.userId,
-        returnUrl,
-        installationRef: installation.id,
-        ...mcpFlow,
-      })),
+      authorizeUrl: buildGitHubAuthorizeUrl(createGitHubAppReuseAuthState({ ...attempt, installationRef: installation.id })),
     }))
     setCors(req, res, ['GET', 'OPTIONS'])
     res.setHeader('Cache-Control', 'no-store')

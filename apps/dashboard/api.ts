@@ -722,6 +722,7 @@ export interface ConnectionGrant {
 export interface ConnectionReview {
   account: string
   repositoryCount?: number
+  projectKey: string
   projectName: string
   confirmation: string
 }

@@ -32,7 +32,9 @@ it('returns pending then the encrypted verified result without depending on a br
   fake.results.push(ok(), ok(row()))
   expect(await readMcpGithubFlow(flow,'user','project')).toMatchObject({ state: 'pending' })
   fake.results.push(ok(), ok(row()), ok([{ request_key: flow.requestKey }]))
-  await completeMcpGithubFlow(flow,'user','project',{ installationToken: 'private-proof', repositories: [] })
+  const save = vi.fn(async () => expect(fake.calls.some(value => (value as unknown[])[0] === 'update')).toBe(false))
+  await completeMcpGithubFlow(flow,'user','project',{ installationToken: 'private-proof', repositories: [] }, save)
+  expect(save).toHaveBeenCalledOnce()
   const update = fake.calls.find(value => (value as unknown[])[0] === 'update') as [string,{response: unknown}]
   expect(JSON.stringify(update)).not.toContain('private-proof')
   expect(fake.calls).toContainEqual(['is','response',null])
@@ -45,10 +47,20 @@ it('rejects foreign, expired, missing and revoked flows and persistence failures
     fake.results.push(ok(), result)
     await expect(readMcpGithubFlow(flow,'user','project')).rejects.toThrow('github_flow_unavailable')
   }
-  for (const result of [{ error:'storage' }, ok([]) /* already finished */]) {
+  const data = { installationToken:'proof',repositories:[] }
+  for (const result of [{ error:'storage' }, ok([]) /* finished meanwhile */]) {
     fake.results.push(ok(), ok(row()), result)
-    await expect(completeMcpGithubFlow(flow,'user','project',{ installationToken:'proof',repositories:[] })).rejects.toThrow('github_flow_unavailable')
+    await expect(completeMcpGithubFlow(flow,'user','project',data,async () => {})).rejects.toThrow('github_flow_unavailable')
   }
+  // Nothing else is saved for a finished flow, and nothing is published when saving fails.
+  const save = vi.fn(async () => { throw new Error('not saved') })
+  fake.results.push(ok(), ok(row({ ciphertext: 'done' })))
+  await expect(completeMcpGithubFlow(flow,'user','project',data,save)).rejects.toThrow('github_flow_unavailable')
+  expect(save).not.toHaveBeenCalled()
+  fake.calls = []
+  fake.results.push(ok(), ok(row()))
+  await expect(completeMcpGithubFlow(flow,'user','project',data,save)).rejects.toThrow('not saved')
+  expect(fake.calls.some(value => (value as unknown[])[0] === 'update')).toBe(false)
   fake.results.push(ok(), ok(row({ ciphertext: encryptToken('invalid json') })))
   await expect(readMcpGithubFlow(flow,'user','project')).rejects.toThrow()
 })
