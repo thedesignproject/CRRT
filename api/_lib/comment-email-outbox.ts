@@ -25,9 +25,12 @@ export type EmailBatch = {
 export class CommentEmailEnqueueRejectedError extends Error {}
 
 async function deliveryStillAllowed(batch: EmailBatch) {
+  const projectId = (await getComment(batch.delivery_id))?.projectId
+  if (!projectId) return false
+  const members = await listProjectMembers(projectId, true)
+  // Read visibility last: it can change while the members' addresses are looked up.
   const comment = await getComment(batch.delivery_id)
-  if (!comment) return false
-  const members = await listProjectMembers(comment.projectId, true)
+  if (comment?.projectId !== projectId) return false
   const allowed = new Set(members.filter((member) => canSeeComment(member.role, comment.visibility)).map((member) => member.email))
   const messages = JSON.parse(batch.body) as Array<{ to: string[] }>
   return messages.every((message) => message.to.every((recipient) => allowed.has(recipient)))

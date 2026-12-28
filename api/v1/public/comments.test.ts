@@ -90,7 +90,7 @@ beforeEach(() => {
   vi.mocked(getProject).mockResolvedValue(null)
   vi.mocked(ensurePublicProject).mockReset()
   vi.mocked(createPublicComment).mockReset()
-  vi.mocked(getComment).mockReset()
+  vi.mocked(getComment).mockReset().mockResolvedValue(null)
   vi.mocked(listPublicComments).mockReset()
   vi.mocked(listProjectMembers).mockReset()
   vi.mocked(notifyProjectMembersOfCommentActivity).mockReset()
@@ -413,6 +413,7 @@ describe('api/v1/public/comments', () => {
       updatedAt: '',
     })
     vi.mocked(hasCommentActivityEmailConfig).mockReturnValue(true)
+    vi.mocked(getComment).mockResolvedValue({ id: 'comment-1', projectId: 'demo-project', visibility: 'shared' } as never)
     vi.mocked(reserveCommentActivityEmail).mockResolvedValue({ shouldSend: true, activityCount: 2 })
     vi.mocked(canSendCommentActivityEmail).mockReturnValue(true)
     vi.mocked(listProjectMembers).mockResolvedValue([

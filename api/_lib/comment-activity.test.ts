@@ -70,6 +70,17 @@ async function queueThenRetry(change: () => void) {
   for (const { key } of requests()) expect(firstKeys).toContain(key)
 }
 
+// Switch the comment to internal while the given member lookup is still waiting.
+function turnInternalDuringLookup(call: number) {
+  const lookup = vi.mocked(listProjectMembers).getMockImplementation()!
+  let calls = 0
+  vi.mocked(listProjectMembers).mockImplementation(async (...args) => {
+    const members = await lookup(...args)
+    if (++calls === call) visibility = 'internal'
+    return members
+  })
+}
+
 beforeEach(() => {
   rows = []
   visibility = 'shared'
@@ -136,6 +147,28 @@ describe('comment activity email visibility', () => {
     expect(mailed()).toEqual(members.map(([email]) => email))
     expect(rows.map((row) => row.status)).toEqual(['sent', 'sent', 'failed', 'failed'])
   })
+
+  it.each(['first attempt', 'retry'])('does not email guests when the comment turns internal during their address lookup on the %s', async (attempt) => {
+    if (attempt === 'retry') await queueThenRetry(() => turnInternalDuringLookup(2))
+    else {
+      turnInternalDuringLookup(3) // The picker and the team batch look members up first.
+      await drop()
+    }
+    expect(visibility).toBe('internal')
+    expect(mailed()).toEqual(team)
+    expect(rows.map((row) => row.status)).toEqual(['sent', 'failed'])
+  })
+
+  it.each([['shared', [...team, ...guests], 'sent'], ['internal', team, 'failed']] as const)(
+    'still queues everyone when the comment cannot be read, and decides before the send when it is %s', async (current, expected, status) => {
+      visibility = current
+      vi.mocked(getComment).mockRejectedValueOnce(new Error('Offline'))
+      await drop()
+      expect(rows.map((row) => addressesIn(row.body))).toEqual([team, guests])
+      expect(mailed()).toEqual(expected)
+      expect(rows.map((row) => row.status)).toEqual(['sent', status])
+      expect(releaseCommentActivityEmailReservation).not.toHaveBeenCalled()
+    })
 
   it('keeps the team email when a guest leaves the project', async () => {
     await queueThenRetry(() => { people = people.filter(([email]) => email !== 'guest1@example.com') })

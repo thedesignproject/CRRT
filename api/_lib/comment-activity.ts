@@ -23,7 +23,8 @@ export async function sendCommentActivityEmailInBackground(input: {
     let enqueueAttempted = false
     try {
       const members = await listProjectMembers(input.projectKey, true)
-      const comment = await getComment(input.commentId)
+      // If this read fails, queue everyone: the check before each send is what keeps guests out.
+      const comment = await getComment(input.commentId).catch(() => null)
       const recipients: string[] = []
       const guestRecipients: string[] = []
       for (const member of members) {
