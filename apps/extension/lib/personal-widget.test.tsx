@@ -30,21 +30,25 @@ const token = (sub: string, email: string) => `${encode({ alg: 'HS256' })}.${enc
 const reader = (authorization: string) => JSON.parse(atob(authorization.split('.')[1])) as { sub: string; email: string }
 const page = { url: 'https://shop.test/', width: 800, height: 600, scrollX: 0, scrollY: 0, liveIds: [], capture: vi.fn(), selecting: vi.fn(), track: vi.fn(), highlight: vi.fn() }
 const feedback = { id: 'c', projectId: 'p', pageUrl: page.url, selector: 'body', x: 1, y: 1, body: 'Ada feedback', authorName: 'Ada', createdAt: '2026-12-27T00:00:00Z' }
+let view: ReturnType<typeof render>
 let client: ReturnType<typeof createExtensionSupabase>
 let writes: string[]
+let posts: { visibility: string; projectId: string }[]
+let project: { publicKey: string; name: string; allowedOrigins: string[]; role: string }
 const saveSession = (sub: string, email = `${sub}@example.test`) => client.auth.setSession({ access_token: token(sub, email), refresh_token: sub })
 const flush = () => act(async () => { await vi.advanceTimersByTimeAsync(50) })
 const draft = () => document.querySelector('textarea')?.value ?? null
 
 beforeEach(async () => {
   vi.useFakeTimers()
-  stored.clear(); writes = []
+  stored.clear(); writes = []; posts = []
+  project = { publicKey: 'p', name: 'Shop', allowedOrigins: ['shop.test'], role: 'member' }
   vi.stubGlobal('fetch', vi.fn(async (input: string | URL, init?: RequestInit) => {
     const url = String(input), { sub, email } = reader(new Headers(init?.headers).get('Authorization')!)
     if (url.includes('/auth/v1/logout')) return new Response(null, { status: 204 })
     if (url.includes('/auth/v1/user')) return Response.json({ id: sub, email })
-    if (init?.method === 'POST') { writes.push(sub); return Response.json(feedback) }
-    if (url.endsWith('/v1/projects')) return Response.json([{ publicKey: 'p', name: 'Shop', allowedOrigins: ['shop.test'] }])
+    if (init?.method === 'POST') { writes.push(sub); posts.push(JSON.parse(String(init.body))); return Response.json(feedback) }
+    if (url.endsWith('/v1/projects')) return Response.json([project])
     return Response.json({ items: sub === 'ada' ? [feedback] : [], total: 0 })
   }))
   client = createExtensionSupabase()
@@ -54,7 +58,7 @@ beforeEach(async () => {
     catch (error) { return { ok: false, error: (error as Error).message } }
   })
   await saveSession('ada')
-  const view = render(<ExtensionWidget activate={false} page={page as never} />)
+  view = render(<ExtensionWidget activate={false} page={page as never} />)
   await flush()
   view.rerender(<ExtensionWidget activate={false} page={{ ...page, target: { url: page.url, x: 5, y: 4, selector: 'body' } } as never} />)
   await flush()
@@ -84,6 +88,7 @@ it('keeps the draft for the same person through a token refresh, a new email and
   await act(async () => { await saveSession('ada', 'renamed@example.test') })
   await flush()
   expect(draft()).toBe('Ada draft')
+  expect(screen.getByTitle('Signed in as renamed@example.test')).toBeInTheDocument()
   sendMessage.mockResolvedValue({ ok: false, error: 'offline' })
   await act(async () => { for (const listener of [...listeners]) listener({}, 'local') })
   await flush()
@@ -97,4 +102,45 @@ it('sends nothing when another account answers before the widget hears about it'
   await flush()
   expect(writes).toEqual([])
   expect(draft()).toBe('Ada draft')
+})
+
+const audience = () => screen.queryByLabelText<HTMLSelectElement>('Feedback audience')?.value
+const chooseInternal = () => act(async () => { fireEvent.change(screen.getByLabelText('Feedback audience'), { target: { value: 'internal' } }) })
+const send = async () => { await act(async () => { fireEvent.click(screen.getByLabelText('Send')) }); await flush() }
+
+it.each(['token refresh', 'new email', 'unrelated storage change'])('keeps Internal and the list scope for the same person and project after a %s', async (change) => {
+  await chooseInternal()
+  fireEvent.click(screen.getByRole('button', { name: /All feedback/ }))
+  await act(async () => {
+    if (change === 'unrelated storage change') for (const listener of [...listeners]) listener({}, 'local')
+    else await saveSession('ada', change === 'new email' ? 'renamed@example.test' : undefined)
+  })
+  await flush()
+  expect(audience()).toBe('internal')
+  expect(screen.getByRole('button', { name: /All feedback/ }).style.color).toBe('var(--fw-active-label)')
+  await send()
+  expect(posts).toMatchObject([{ body: 'Ada draft', visibility: 'internal' }])
+})
+
+it('starts again at Shared in another project', async () => {
+  await chooseInternal()
+  project = { ...project, publicKey: 'q' }
+  await act(async () => { for (const listener of [...listeners]) listener({}, 'local') })
+  await flush()
+  view.rerender(<ExtensionWidget activate={false} page={{ ...page, target: { url: page.url, x: 6, y: 4, selector: 'body' } } as never} />)
+  await flush()
+  expect(audience()).toBe('shared')
+})
+
+it.each(['known', 'unknown'])('asks again before sharing an Internal draft when the lost permission is %s to the widget', async (state) => {
+  await chooseInternal()
+  project = { ...project, role: 'guest' }
+  if (state === 'known') await act(async () => { for (const listener of [...listeners]) listener({}, 'local') })
+  await flush()
+  await send()
+  expect(posts).toEqual([])
+  expect(draft()).toBe('Ada draft')
+  expect(screen.getByRole('alert')).toHaveTextContent('no longer send Internal')
+  await send()
+  expect(posts).toMatchObject([{ body: 'Ada draft', visibility: 'shared' }])
 })

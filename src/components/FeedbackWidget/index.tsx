@@ -1,7 +1,8 @@
 import { useKeyboardShortcuts } from '../../lib/useKeyboardShortcuts'
 import { useWidgetLogin } from './useWidgetLogin'
+import { ViewerId } from './viewerId'
 import { WidgetRequestError, type WidgetLoginSession } from '../../lib/widgetLogin'
-import { type ReactNode, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { type ReactNode, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { Bot, MessageCircle, PanelRightOpen, Video, X } from 'lucide-react'
 import { getSelector } from '../../lib/getSelector'
 import { buildTextRangeAnchor, getRangeRect, restoreTextRange } from '../../lib/textAnchor'
@@ -371,6 +372,7 @@ function FeedbackWidgetInner({
 
   const widgetLogin = useWidgetLogin(apiBase, projectId)
   const personalComments = suppliedPersonalComments ?? (conversation ? hostedComments : widgetLogin.comments)
+  const viewerId = useContext(ViewerId)
   const viewerEmail = suppliedViewerEmail ?? widgetLogin.session?.displayName
   const [privateProject, setPrivateProject] = useState(false)
   useEffect(() => { setPrivateProject(false) }, [apiBase, projectId])
@@ -635,10 +637,16 @@ function FeedbackWidgetInner({
     return { ...fromPagePercentFixed(x, y), measured: false }
   }
 
+  const feedbackContextGeneration = useRef(0)
+  useLayoutEffect(() => {
+    feedbackContextGeneration.current++
+    return () => { feedbackContextGeneration.current++ }
+  }, [apiBase, projectId, currentUrl, widgetLogin.session])
+
   // The owner is this person plus their widget token. Only a new owner clears the screen or drops late
   // replies; a rebuilt adapter, a rewritten session or a new page address is still the same owner.
   const host = suppliedPersonalComments ? 'adapter' : conversation ? 'conversation' : null
-  const person = JSON.stringify([apiBase, projectId, host, suppliedViewerEmail, host ? null : widgetLogin.person])
+  const person = JSON.stringify([apiBase, projectId, host, viewerId ?? suppliedViewerEmail, host ? null : widgetLogin.person])
   const accessToken = host ? undefined : widgetLogin.session?.accessToken
   const shown = useRef({ person, accessToken, draft: {} })
   // Runs before paint, so the next owner never sees the previous one's feedback.
@@ -702,47 +710,41 @@ function FeedbackWidgetInner({
     return () => window.removeEventListener('beforeunload', warn)
   }, [Boolean(conversation), Boolean(comment)])
 
-  const refreshFeedback = useRef<(() => void) | null>(null)
-  /** Moves with every change shown on screen. A list requested before that is out of date. */
-  const writes = useRef(0)
-  useEffect(() => {
+  // --- Fetch comments on mount ---
+  // Layout effects, so requests for the previous owner are cancelled in the same commit that shows the next one.
+  useLayoutEffect(() => {
     if (conversation) return
     let cancelled = false
-    let requested = 0
-    let displayed = 0
+    let refreshVersion = 0
+    const request = personalComments ? personalComments.list(currentUrl) : fetchProjectComments(apiBase, projectId, (required) => { if (!cancelled) setPrivateProject(required) })
+    request.then((nextComments) => {
+      if (!cancelled) setComments(nextComments.map(normalizeCommentAnchor))
+    }).catch((error) => { if (!cancelled) setApiError(String(error.message)) })
     const refresh = async () => {
-      const version = ++requested
-      const written = writes.current
-      const isCurrent = () => !cancelled && version > displayed
+      const version = ++refreshVersion
       try {
-        const fresh = await (personalComments
-          ? personalComments.list(currentUrl)
-          : fetchProjectComments(apiBase, projectId, (required) => { if (isCurrent()) setPrivateProject(required) }))
-        if (!isCurrent()) return
-        if (written !== writes.current) { void refresh(); return }
-        displayed = version
-        setComments(fresh.map(normalizeCommentAnchor))
-      } catch (error) {
-        // Later failures keep the loaded comments while offline.
-        if (version === 1 && isCurrent()) setApiError((error as Error).message)
-      }
+        const fresh = await (personalComments ? personalComments.list(currentUrl) : fetchProjectComments(apiBase, projectId, (required) => { if (!cancelled) setPrivateProject(required) }))
+        if (!cancelled && version === refreshVersion) setComments(fresh.map(normalizeCommentAnchor))
+      } catch { /* Preserve drafts and loaded comments while offline. */ }
     }
-    refreshFeedback.current = refresh
-    void refresh()
     const timer = window.setInterval(refresh, 240_000)
     window.addEventListener('focus', refresh)
     return () => {
       cancelled = true
-      refreshFeedback.current = null
       window.clearInterval(timer); window.removeEventListener('focus', refresh)
     }
   }, [person, personalComments, currentUrl])
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (conversation || !personalComments || !sidebarOpen) return
-    const timer = window.setInterval(() => refreshFeedback.current?.(), 15_000)
-    return () => window.clearInterval(timer)
-  }, [personalComments, sidebarOpen])
+    let cancelled = false
+    const timer = window.setInterval(() => {
+      void personalComments.list(currentUrl).then((fresh) => {
+        if (!cancelled) setComments(fresh.map(normalizeCommentAnchor))
+      }).catch(() => { /* Keep the last synchronized project state while offline. */ })
+    }, 15_000)
+    return () => { cancelled = true; window.clearInterval(timer) }
+  }, [currentUrl, person, personalComments, sidebarOpen])
 
   // --- Set crosshair cursor when selecting; switch to text over real glyphs ---
   const [textHover, setTextHover] = useState(false)
@@ -956,7 +958,6 @@ function FeedbackWidgetInner({
         setPrivateProject(true); setShowNameModal(true); pendingSendAfterName.current = true
       }))
       if (!data || !sameDraft()) return
-      writes.current++
 
       const newComment: Comment = {
         id: data.id ?? crypto.randomUUID(),
@@ -1154,12 +1155,10 @@ function FeedbackWidgetInner({
   // Optimistic: show the new status now, roll back and explain if the server refuses.
   async function updateStatus(commentId: string, reviewStatus: ReviewStatus, previous: ReviewStatus) {
     const started = shown.current
-    writes.current++
     setComments((prev) => prev.map((c) => c.id === commentId ? { ...c, reviewStatus } : c))
     try {
       await apiPatchReviewStatus(apiBase, commentId, reviewStatus)
       if (shown.current !== started) return
-      writes.current++
       setApiError('')
     } catch (error) {
       if (shown.current !== started) return
@@ -1174,7 +1173,6 @@ function FeedbackWidgetInner({
       if (personalComments) await personalComments.remove(commentId)
       else await apiDeleteComment(apiBase, commentId, projectId)
       if (shown.current !== started) return
-      writes.current++
       setApiError('')
       setComments((prev) => prev.filter((c) => c.id !== commentId))
     } catch (error) {
@@ -1191,7 +1189,6 @@ function FeedbackWidgetInner({
     try {
       await personalComments.update(commentId, text)
       if (shown.current !== started) return
-      writes.current++
       setApiError('')
     } catch (error) {
       if (shown.current === started) setApiError((error as Error).message)
@@ -2643,7 +2640,11 @@ function FeedbackWidgetInner({
             // Agent can only reach this callback after the widget session has
             // passed server-side eligibility. Never fall back to the anonymous
             // project feed while reconciling private lifecycle changes.
-            if (shown.current.person === person && shown.current.accessToken === accessToken) refreshFeedback.current?.()
+            if (shown.current.person !== person || shown.current.accessToken !== accessToken) return
+            const context = feedbackContextGeneration.current
+            void widgetLogin.comments!.list(currentUrl).then((fresh) => {
+              if (context === feedbackContextGeneration.current) setComments(fresh.map(normalizeCommentAnchor))
+            }).catch(() => {})
           }}
         />
       )}

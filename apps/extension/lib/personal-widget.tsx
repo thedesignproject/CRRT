@@ -2,10 +2,11 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { browser } from 'wxt/browser'
 import { localComments } from './local-feedback'
 import { FeedbackWidget } from '../../../src/components/FeedbackWidget'
+import { ViewerId } from '../../../src/components/FeedbackWidget/viewerId'
 import type { WireComment, PersonalComments, WidgetPage } from '../../../src/components/FeedbackWidget/types'
 import { createPageComment, deletePageComment, extensionSession, getExternalWorkDraft, listExtensionProjects, listPageComments, listProjectComments, sendExternalWork, updatePageComment, type ExtensionComment } from '../lib/comments-api'
 import { watchExtensionAccount } from './auth-storage'
-import { resolveProjectForPage, type ExtensionProjectSelection } from './project-context'
+import { resolveProjectForPage, type ExtensionProject, type ExtensionProjectSelection } from './project-context'
 
 function widgetComment(comment: ExtensionComment): WireComment {
   return {
@@ -17,6 +18,13 @@ function widgetComment(comment: ExtensionComment): WireComment {
   }
 }
 
+function canSendInternal(project?: Pick<ExtensionProject, 'capabilities' | 'role'> | null) {
+  return project
+    ? project.capabilities?.includes('feedback:manage')
+      ?? (project.role !== undefined && project.role !== 'guest')
+    : false
+}
+
 export function extensionComments(
   project: ExtensionProjectSelection | null = null,
   visibility: 'shared' | 'internal' = 'shared',
@@ -25,10 +33,7 @@ export function extensionComments(
   onScopeChange?: (scope: 'page' | 'project') => void,
   userId?: string,
 ): PersonalComments {
-  const canChooseVisibility = project
-    ? project.capabilities?.includes('feedback:manage')
-      ?? (project.role !== undefined && project.role !== 'guest')
-    : false
+  const canChooseVisibility = canSendInternal(project)
   const canSendExternalWork = Boolean(project?.capabilities?.includes('integrations:send'))
   return {
     label: project?.name ?? 'My extension comments',
@@ -76,9 +81,16 @@ export function extensionComments(
       return items
     },
     async create(payload) {
+      if (project && visibility === 'internal') {
+        const latest = (await listExtensionProjects(userId)).find(({ publicKey }) => publicKey === project.publicKey)
+        if (!canSendInternal(latest)) {
+          onVisibilityChange?.('shared')
+          throw new Error('You can no longer send Internal feedback here. Nothing was sent. Press Send again to send it as Shared.')
+        }
+      }
       return widgetComment(await createPageComment({
         ...(project ? { projectId: project.publicKey } : {}),
-        ...(project ? { visibility: canChooseVisibility ? visibility : 'shared' } : {}),
+        ...(project ? { visibility } : {}),
         pageUrl: payload.pageUrl as string, selector: payload.selector as string,
         x: payload.x as number, y: payload.y as number, body: payload.body as string,
         targetType: payload.targetType as WireComment['targetType'], anchor: payload.anchor as WireComment['anchor'],
@@ -97,6 +109,7 @@ export function ExtensionWidget({ activate, page }: { activate: boolean; page?: 
   const [project, setProject] = useState<ExtensionProjectSelection | null>(null)
   const account = useRef<string | null | undefined>(undefined)
   const accountLeft = useRef(false)
+  const choicesFor = useRef<string | undefined>(undefined)
   const [visibility, setVisibility] = useState<'shared' | 'internal'>('shared')
   const [scope, setScope] = useState<'page' | 'project'>('page')
   useEffect(() => {
@@ -104,6 +117,7 @@ export function ExtensionWidget({ activate, page }: { activate: boolean; page?: 
     let retry: number | undefined
     function leave() {
       accountLeft.current = true
+      choicesFor.current = undefined
       setIdentity(undefined)
       setProject(null)
     }
@@ -123,11 +137,14 @@ export function ExtensionWidget({ activate, page }: { activate: boolean; page?: 
           : null
         if (alive && current === version) {
           accountLeft.current = false
-          // A changed email is still the same person, so it must not restart the widget.
-          setIdentity((previous) => previous && previous.userId === userId ? previous : session)
+          setIdentity(session)
           setProject(activeProject)
-          setVisibility('shared')
-          setScope('page')
+          const context = `${userId}:${activeProject?.publicKey}`
+          if (choicesFor.current !== context) {
+            choicesFor.current = context
+            setVisibility('shared')
+            setScope('page')
+          }
         }
       } catch {
         if (!alive || current !== version) return
@@ -142,15 +159,17 @@ export function ExtensionWidget({ activate, page }: { activate: boolean; page?: 
     void refresh()
     return () => { alive = false; window.clearTimeout(retry); unwatch(); browser.storage.onChanged.removeListener(refresh) }
   }, [page?.url])
+  // A changed email is still the same person, so only the ID decides ownership.
+  const userId = identity === undefined ? undefined : identity?.userId ?? null
   const comments = useMemo(
-    () => project ? extensionComments(project, visibility, setVisibility, scope, setScope, identity?.userId) : localComments,
-    [identity?.userId, project, scope, visibility],
+    () => project ? extensionComments(project, visibility, setVisibility, scope, setScope, userId ?? undefined) : localComments,
+    [userId, project, scope, visibility],
   )
   const embeddedWidget = Boolean(
     project && page?.embeddedProjectIds?.includes(project.publicKey),
   )
   useEffect(() => {
-    if (identity === undefined) return
+    if (userId === undefined) return
     if (!embeddedWidget || !project) {
       if (activate) window.dispatchEvent(new CustomEvent('crrt:activate'))
       return
@@ -159,11 +178,11 @@ export function ExtensionWidget({ activate, page }: { activate: boolean; page?: 
     if (activate) focusEmbedded()
     window.addEventListener('crrt:activate', focusEmbedded)
     return () => window.removeEventListener('crrt:activate', focusEmbedded)
-  }, [activate, embeddedWidget, identity, page?.focusEmbedded, project?.publicKey])
+  }, [activate, embeddedWidget, userId, page?.focusEmbedded, project?.publicKey])
   if (identity === undefined) return null
   if (embeddedWidget) return null
-  return <><style>{`button, textarea, input { font: inherit }`}</style><FeedbackWidget key={`${identity?.userId ?? 'signed-out'}:${project?.publicKey ?? 'private'}`} projectId={project?.publicKey ?? ''} personalComments={comments} viewerEmail={identity?.email} page={page} onRecord={async () => {
+  return <><style>{`button, textarea, input { font: inherit }`}</style><ViewerId.Provider value={identity?.userId}><FeedbackWidget key={`${userId ?? 'signed-out'}:${project?.publicKey ?? 'private'}`} projectId={project?.publicKey ?? ''} personalComments={comments} viewerEmail={identity?.email} page={page} onRecord={async () => {
     const response = await browser.runtime.sendMessage({ type: 'record:open' }) as { ok?: boolean; error?: string }
     if (!response?.ok) throw new Error(response?.error || 'Could not open CRRT Record')
-  }} /></>
+  }} /></ViewerId.Provider></>
 }

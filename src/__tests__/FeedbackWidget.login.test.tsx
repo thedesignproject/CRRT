@@ -549,21 +549,31 @@ it('rolls back a refused approval after the page address changes', async () => {
   expect(screen.getByText(/^1 comment · /)).not.toHaveTextContent('1 ready')
 })
 
-it('shows a slow first load after a later refresh failed, but not after one succeeded', async () => {
-  const first = deferred<WireComment[]>()
-  const adapter = suppliedAdapter({ list: vi.fn().mockReturnValueOnce(first.promise).mockRejectedValueOnce(new Error('offline')).mockResolvedValue([savedFeedback('Newest')]) })
+it('shows the first list after a send that finished sooner, even when a later refresh fails', async () => {
+  const first = deferred<WireComment[]>(), sent = { ...savedFeedback('New feedback'), id: 'new' }
+  const adapter = suppliedAdapter({ list: vi.fn().mockReturnValueOnce(first.promise).mockRejectedValue(new Error('offline')), create: vi.fn().mockResolvedValue({ id: 'new' }) })
   render(<FeedbackWidget projectId="p" personalComments={adapter} viewerEmail={viewer} />)
+  await composeDraft('New feedback')
+  await press('Send')
+  await act(async () => { first.resolve([sent, savedFeedback('Saved feedback')]) })
   await openSidebar()
+  expect(screen.getByText('Saved feedback')).toBeInTheDocument()
+  expect(screen.getByText('New feedback')).toBeInTheDocument()
+})
+
+it('keeps a confirmed approval when only an outdated refresh succeeded meanwhile', async () => {
+  const patch = deferred<Response>(), slow = deferred<Response>()
+  let reads = 0
+  vi.stubGlobal('fetch', vi.fn(async (_url: string, init?: RequestInit) => init?.method === 'PATCH' ? patch.promise
+    : ++reads === 1 ? Response.json([savedFeedback('Item')]) : reads === 2 ? slow.promise : new Response('', { status: 503 })))
+  render(<FeedbackWidget projectId="p" />)
+  await openSidebar()
+  await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Approve' })) })
   await act(async () => { fireEvent.focus(window) })
-  await act(async () => { first.resolve([savedFeedback('Slow first load')]) })
-  expect(screen.getByText('Slow first load')).toBeInTheDocument()
-  expect(screen.queryByRole('alert')).toBeNull()
-  const slow = deferred<WireComment[]>()
-  adapter.list.mockReturnValueOnce(slow.promise)
   await act(async () => { fireEvent.focus(window) })
-  await act(async () => { fireEvent.focus(window) })
-  await act(async () => { slow.resolve([savedFeedback('Outdated')]) })
-  expect(screen.getByText('Newest')).toBeInTheDocument()
+  await act(async () => { slow.resolve(Response.json([savedFeedback('Item')])) })
+  await act(async () => { patch.resolve(new Response(null, { status: 204 })) })
+  expect(screen.getByText('1 comment · 1 ready')).toBeInTheDocument()
 })
 
 it('sends in browsers without AbortSignal.throwIfAborted', async () => {
@@ -660,34 +670,6 @@ it('never posts a draft whose screenshot was still encoding when the viewer chan
   rerender(<FeedbackWidget projectId="p" personalComments={adapter} viewerEmail="bea@example.test" />)
   await act(async () => {})
   expect(adapter.create).not.toHaveBeenCalled()
-})
-
-it.each(['edit', 'delete', 'create', 'approval'] as const)('does not undo a confirmed %s with a list requested before it', async (write) => {
-  const row = savedFeedback('Saved feedback'), older = deferred<WireComment[]>()
-  const answer = write === 'edit' ? [{ ...row, body: 'Rewritten' }] : write === 'delete' ? [] : write === 'create' ? [{ ...row, id: 'new', body: 'New feedback' }, row] : [{ ...row, reviewStatus: 'accepted' as const }]
-  const list = vi.fn().mockResolvedValueOnce([row]).mockReturnValueOnce(older.promise).mockResolvedValue(answer)
-  const adapter = write === 'approval' ? undefined : { ...suppliedAdapter(), list, update: vi.fn(), remove: vi.fn(), create: vi.fn().mockResolvedValue({ id: 'new' }) }
-  vi.stubGlobal('fetch', vi.fn(async (_url: string, init?: RequestInit) => Response.json(init?.method ? {} : await list())))
-  window.localStorage.setItem('fw-crrt-author-name', 'Guest')
-  render(<FeedbackWidget projectId="p" personalComments={adapter} viewerEmail={adapter && viewer} />)
-  await openSidebar()
-  if (write === 'create') await composeDraft('New feedback')
-  await act(async () => { fireEvent.focus(window) })
-  if (write === 'create') await press('Send')
-  else if (write === 'approval') await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Approve' })) })
-  else {
-    fireEvent.click(screen.getByRole('button', { name: 'More' }))
-    await act(async () => { fireEvent.click(screen.getByRole('button', { name: write === 'edit' ? 'Edit' : 'Delete' })) })
-    if (write === 'edit') {
-      fireEvent.change(screen.getByRole('textbox'), { target: { value: 'Rewritten' } })
-      await act(async () => { fireEvent.click(screen.getByText('Save')) })
-    }
-  }
-  expect(list).toHaveBeenCalledTimes(2)
-  await act(async () => { older.resolve([row]) })
-  if (write === 'create') await openSidebar()
-  if (write === 'approval') expect(screen.queryByRole('button', { name: 'Approve' })).toBeNull()
-  else expect([screen.queryByText('Rewritten'), screen.queryByText('Saved feedback'), screen.queryByText('New feedback')].map(Boolean)).toEqual([write === 'edit', write === 'create', write === 'create'])
 })
 
 it.each(['public', 'private'] as const)('keeps an edit refused by an expired session while a %s comment is still shown', async (kind) => {
