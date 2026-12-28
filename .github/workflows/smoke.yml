@@ -58,7 +58,7 @@ jobs:
             echo "cleanup: $code"
             if [ "$code" != "204" ]; then
               echo "::error::Smoke cleanup returned $code. The marked comment may still be there."
-              result=1
+              [ "$result" -ne 0 ] || result=1
             fi
             exit "$result"
           }

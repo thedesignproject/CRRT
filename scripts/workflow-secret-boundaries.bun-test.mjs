@@ -17,6 +17,7 @@ test('Chrome Store credentials are available only to protected release, trunk ac
   expect(store.needs).toBe('package')
   const verifyTag = packaging.steps.find(step => step.name === 'Verify extension release tag')
   expect(verifyTag.if).toBe("github.event_name == 'push'")
+  expect(verifyTag.run).toContain('python3 scripts/chrome-store.py validate-tag')
   expect(verifyTag.run).toContain('git merge-base --is-ancestor "$GITHUB_SHA" refs/remotes/origin/trunk')
   expect(JSON.stringify(packaging)).not.toContain('CWS_SERVICE_ACCOUNT_KEY')
   expect(cancellation.jobs['cancel-review']).toMatchObject({
@@ -68,7 +69,7 @@ test('smoke requires a successful push deployment of trunk by this repository', 
   })
 })
 
-test.each([['201', '204', 0], ['302', '204', 1], ['201', '401', 1]])('smoke pins all requests to the production API when POST returns %s and cleanup returns %s', (postStatus, deleteStatus, exitCode) => {
+test.each([['201', 0, '204', 0], ['302', 0, '204', 1], ['201', 0, '401', 1], ['201', 52, '401', 52]])('smoke pins all requests to the production API when POST returns %s, GET exits %i and cleanup returns %s', (postStatus, getExit, deleteStatus, exitCode) => {
   const step = workflow('smoke').jobs['round-trip'].steps[0]
   const dir = mkdtempSync(join(tmpdir(), 'crrt-smoke-test-'))
   const log = join(dir, 'requests')
@@ -83,7 +84,7 @@ case " $* " in
     done
     printf '%s' "$POST_STATUS" ;;
   *' -X DELETE '*) printf '%s' "$DELETE_STATUS" ;;
-  *) cp "$RUNNER_TEMP/payload" "$RUNNER_TEMP/smoke-comments.json"; printf '200' ;;
+  *) [ "$GET_EXIT" = 0 ] || exit "$GET_EXIT"; cp "$RUNNER_TEMP/payload" "$RUNNER_TEMP/smoke-comments.json"; printf '200' ;;
 esac
 `, { mode: 0o700 })
     const result = spawnSync('bash', ['-c', step.run], {
@@ -94,6 +95,7 @@ esac
         REQUEST_LOG: log,
         POST_STATUS: postStatus,
         DELETE_STATUS: deleteStatus,
+        GET_EXIT: String(getExit),
         COMMENTS_URL: step.env.COMMENTS_URL,
         DEPLOY_URL: 'https://preview.example.test',
         PROJECT_KEY: 'smoke-fixture',
