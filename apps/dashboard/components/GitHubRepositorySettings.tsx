@@ -14,6 +14,7 @@ import { useConnectionPopup } from '../hooks/useConnectionPopup'
 import { cn } from '../lib/utils'
 import { ExternalLinkIcon } from './icons'
 import { Spinner } from './primitives'
+import { useMounted } from '../hooks/useMounted'
 
 type InstalledRepo = { owner: string; name: string; repoUrl: string }
 
@@ -49,6 +50,7 @@ export function GitHubRepositorySettings({ apiBase, accessToken, projectKey, fin
   /** A GitHub account that was just verified, ready to choose a repository from. */
   finished?: FinishedConnection
 }) {
+  const mounted = useMounted()
   const [config, setConfig] = useState<GitHubRepoConfig | null>(null)
   const [loading, setLoading] = useState(true)
   const [busy, setBusy] = useState(false)
@@ -128,6 +130,7 @@ export function GitHubRepositorySettings({ apiBase, accessToken, projectKey, fin
       setInstallationToken(null)
       setRepos([])
     } catch (err) {
+      if (!mounted.current) return
       const message = errorMessage(err, 'Failed to connect the repository')
       try {
         setConfig(await getProjectRepoConfig(apiBase, accessToken, projectKey))

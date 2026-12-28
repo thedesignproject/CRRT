@@ -5,7 +5,7 @@ import { useFeedbackMutationError } from './hooks/useFeedbackMutationError'
 import { WidgetAuthPage } from './components/WidgetAuthPage'
 import { useAccessReviewLink } from './hooks/useAccessReviewLink'
 import { SuggestedProjects } from './components/SuggestedProjects'
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { Ellipsis, ExternalLink } from 'lucide-react'
 import { buttonVariants } from '@crrt/ui/components/button'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@crrt/ui/components/dropdown-menu'
@@ -115,7 +115,7 @@ function AppRoutes() {
   if (pathname === '/widget-auth') return <WidgetAuthPage apiBase={API_BASE} accessToken={session?.access_token ?? null} />
 
   if (pathname === '/extension-auth') {
-    return <ExtensionAuthPage apiBase={API_BASE} accessToken={session?.access_token ?? null} />
+    return <ExtensionAuthPage key={user?.id} apiBase={API_BASE} accessToken={session?.access_token ?? null} userId={user?.id} />
   }
 
   if (!session || !user) {
@@ -137,7 +137,7 @@ function AppRoutes() {
 
   const auditMatch = pathname.match(/^\/audits\/([^/]+)$/)
   if (auditMatch) return <ProductAuditPage apiBase={API_BASE} accessToken={session.access_token} auditId={decodeURIComponent(auditMatch[1])} />
-  return <AuthenticatedApp accessToken={session.access_token} user={user} onSignOut={signOut} />
+  return <AuthenticatedApp key={user.id} accessToken={session.access_token} user={user} onSignOut={signOut} />
 }
 
 function AuthenticatedApp({ accessToken, user, onSignOut }: { accessToken: string; user: import('@supabase/supabase-js').User; onSignOut: () => void }) {
@@ -292,6 +292,8 @@ function AuthenticatedApp({ accessToken, user, onSignOut }: { accessToken: strin
   const selectedAgentMeta = AGENTS.find((a) => a.id === selectedAgent) ?? AGENTS[0]
   const bulkGeneration = useRef(0)
   const cancelledUpgrades = useRef(0)
+  // Closing the dashboard also ends a handoff or checkout that is still waiting.
+  useLayoutEffect(() => () => { bulkGeneration.current++ }, [])
   const readyUndoRequest = useRef<symbol | null>(null)
   const clearReadyUndo = useCallback(() => {
     if (readyUndoRequest.current) {
