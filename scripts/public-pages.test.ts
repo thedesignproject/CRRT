@@ -55,10 +55,15 @@ describe('built public pages', () => {
     'app-shell.html',
     ...publicPages.map(({ path }) => path === '/' ? 'index.html' : `${path.slice(1)}/index.html`),
   ])('loads Google Analytics only through the entry that cleans its hits at %s', path => {
-    const entry = JSON.parse(read('.vite/manifest.json'))['index.html'].file
-    expect(read(path)).toContain(`src="/${entry}"`)
-    expect(read(path)).not.toMatch(/googletagmanager\.com|google-analytics\.com|\bgtag\s*\(/)
-    expect(read(entry)).toContain('https://www.googletagmanager.com/gtag/js?id=')
+    const html = read(path)
+    expect(html).toContain(`src="/${JSON.parse(read('.vite/manifest.json'))['index.html'].file}"`)
+    expect(html).not.toMatch(/googletagmanager\.com|google-analytics\.com|\bgtag\s*\(/)
+  })
+
+  it('ships the Google tag and its property in the landing entry bundle', () => {
+    const bundle = read(JSON.parse(read('.vite/manifest.json'))['index.html'].file)
+    expect(bundle).toContain('https://www.googletagmanager.com/gtag/js?id=')
+    expect(bundle).toContain('G-JQN2RFQPL3')
   })
 
   it('keeps lazy decorative figures out of the static server renderer', () => {

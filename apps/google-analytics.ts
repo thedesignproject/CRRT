@@ -1,7 +1,10 @@
 const MEASUREMENT_ID = 'G-JQN2RFQPL3'
-const GOOGLE = /^https:\/\/(?:[\w-]+\.)*(?:google|google-analytics|googletagmanager|googleadservices|googlesyndication|doubleclick)\.[a-z.]+\//i
+// The endpoints gtag.js sends Analytics events to: regional, consent, retry and signals hosts.
+const COLLECT = /^https:\/\/(?:(?:[\w-]+\.)?(?:google-analytics|analytics\.google)\.com|www\.google\.com|stats\.g\.doubleclick\.net)\/g\/(?:s\/)?collect(?:\?|$)/
 // Campaign tags and Google's ad click ids: the only query values Google may read.
 const ATTRIBUTION = /^(?:utm_(?:source|medium|campaign|term|content|id|source_platform|creative_format|marketing_tactic)|gclid|gbraid|wbraid|dclid)$/
+// A campaign value with any of these could be, or contain, a URL and its token.
+const URL_PART = /[/\\?#=@]|%[\da-f]{2}/i
 // Values copied from the query, page text, file paths or form input instead of a URL field.
 const PRIVATE_FIELD = /^(?:em|ep\.(?:search_term|q_.*|link_text|form_submit_text|file_name))$/
 
@@ -9,9 +12,9 @@ function cleanUrl(value: string) {
   const url = new URL(value, location.origin)
   // Other sites can carry secrets in the path too, so report only which site it was.
   if (url.origin !== location.origin) return url.origin
-  const query = new URLSearchParams([...url.searchParams].filter(([key]) => ATTRIBUTION.test(key))).toString()
-  // Document and share keys open their page without signing in.
-  return url.origin + url.pathname.replace(/\/(doc|d)\/[^/]+/, '/$1/:key') + (query && `?${query}`)
+  const query = new URLSearchParams([...url.searchParams].filter(([key, item]) => ATTRIBUTION.test(key) && !URL_PART.test(item))).toString()
+  // Document and share keys open their page without signing in; documentRoute ignores case.
+  return url.origin + url.pathname.replace(/\/(doc|d)\/[^/]+/i, '/$1/:key') + (query && `?${query}`)
 }
 
 // Hits are query strings; batched events add one more per line in the body.
@@ -27,24 +30,27 @@ function cleanHit(hit: string) {
 }
 
 // The tag reads the raw address for navigation, link, form and search events, which
-// overrides any configured page_location, so clean every hit where it leaves the page.
+// overrides any configured page_location, so clean its hits as they are sent.
 function cleanOutgoingHits() {
-  const cleanBody = (body: unknown) => typeof body === 'string' ? cleanHit(body) : undefined
   const nativeFetch = window.fetch.bind(window)
-  window.fetch = (input, init) => GOOGLE.test(String(input))
-    ? nativeFetch(cleanHit(String(input)), { ...init, body: cleanBody(init?.body) })
-    : nativeFetch(input, init)
-
   const nativeBeacon = navigator.sendBeacon.bind(navigator)
-  navigator.sendBeacon = (url, body) => GOOGLE.test(String(url))
-    ? nativeBeacon(cleanHit(String(url)), cleanBody(body))
-    : nativeBeacon(url, body)
+  const src = Object.getOwnPropertyDescriptor(HTMLImageElement.prototype, 'src')
+  const setSrc = src?.set
+  if (!setSrc) throw new Error('Image requests cannot be cleaned')
 
-  const src = Object.getOwnPropertyDescriptor(HTMLImageElement.prototype, 'src')!
+  // Bodies the tag does not use cannot be read here, so they are never sent.
+  const cleanBody = (body: unknown) => typeof body === 'string' ? cleanHit(body) : undefined
   Object.defineProperty(HTMLImageElement.prototype, 'src', {
     ...src,
-    set(value) { src.set!.call(this, GOOGLE.test(String(value)) ? cleanHit(String(value)) : value) },
+    set(value) { setSrc.call(this, COLLECT.test(String(value)) ? cleanHit(String(value)) : value) },
   })
+  window.fetch = (input, init) => {
+    if (input instanceof Request) return COLLECT.test(input.url) ? Promise.reject(new TypeError('Blocked an uncleaned hit')) : nativeFetch(input, init)
+    return COLLECT.test(String(input)) ? nativeFetch(cleanHit(String(input)), { ...init, body: cleanBody(init?.body) }) : nativeFetch(input, init)
+  }
+  navigator.sendBeacon = (url, body) => COLLECT.test(String(url))
+    ? nativeBeacon(cleanHit(String(url)), cleanBody(body))
+    : nativeBeacon(url, body)
 }
 
 function start() {

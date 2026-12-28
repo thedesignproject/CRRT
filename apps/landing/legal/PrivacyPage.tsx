@@ -93,9 +93,9 @@ export function PrivacyPage() {
           actions, such as creating a project or changing a feedback status. When you are signed in, these events are
           linked to your account ID and email address. CRRT removes query strings and fragments from recorded URLs,
           and does not collect page content, feedback text, or form input. Google Analytics measures visits and
-          interactions such as page views, scrolling, link clicks, and form starts. Before anything reaches Google,
-          CRRT removes fragments and query strings from page addresses, except campaign and ad click tags, and
-          shortens links to other sites to the site address. Vercel Speed Insights measures page performance on
+          interactions such as page views, scrolling, link clicks, and form starts. In the page, referrer, form, and
+          link addresses sent with these events, CRRT removes fragments and query strings, except campaign tags and
+          ad click identifiers, and shortens links to other sites to the site address. Vercel Speed Insights measures page performance on
           crrt.ai without query strings or fragments. The extension does not send analytics.
         </P>
 
