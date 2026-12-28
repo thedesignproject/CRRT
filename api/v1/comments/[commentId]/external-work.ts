@@ -203,7 +203,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     if (code === 'integration_changed') {
       setCors(req, res, METHODS)
       return res.status(409).json({
-        error: 'This connection was changed or disconnected in the meantime, so no issue was created. Check it in Project settings, then try again.',
+        error: 'This connection was changed or disconnected in the meantime, so no issue was created. Copy any edits, then close this and open it again to see the current destination.',
         code,
       })
     }

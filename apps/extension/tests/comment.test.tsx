@@ -388,7 +388,7 @@ it('keeps sending the connection the dialog showed until the draft is prepared a
   vi.mocked(getExternalWorkDraft)
     .mockResolvedValueOnce({ ...prepared, destination: 'Team A', connection: 'a' })
     .mockResolvedValueOnce({ ...prepared, destination: 'Team B', connection: 'b' })
-  const changed = 'This connection was changed or disconnected in the meantime, so no issue was created. Check it in Project settings, then try again.'
+  const changed = 'This connection was changed or disconnected in the meantime, so no issue was created. Copy any edits, then close this and open it again to see the current destination.'
   vi.mocked(sendExternalWork).mockRejectedValueOnce(new Error(changed)).mockRejectedValueOnce(new Error(changed))
   vi.spyOn(window, 'open').mockReturnValue(null)
   const page: WidgetPage = { url: location.href.split('#')[0], width: 1000, height: 1000, scrollX: 0, scrollY: 0, liveIds: ['c1'], capture: vi.fn(), selecting: vi.fn(), track: vi.fn(), highlight: vi.fn() }
