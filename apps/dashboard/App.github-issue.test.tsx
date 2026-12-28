@@ -84,7 +84,7 @@ vi.mock('./lib/billing-availability', () => ({
   billingAvailabilityOnce: async () => false,
   trialOfferOnce: async () => false,
 }))
-vi.mock('./hooks/useStorybookConnected', () => ({ useStorybookConnected: fixtures.storybookConnected }))
+vi.mock('./hooks/useStorybookConnected', () => ({ useStorybookConnected: (...args: unknown[]) => [fixtures.storybookConnected(...args)] }))
 vi.mock('./hooks/useComments', () => ({
   useComments: () => ({
     comments: fixtures.comments,

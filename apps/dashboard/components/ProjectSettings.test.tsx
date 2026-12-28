@@ -1,9 +1,11 @@
+import { useState } from 'react'
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import type { Project, ProjectMember } from '../api'
 
 vi.mock('../hooks/useProjectSettings', () => ({ useProjectSettings: vi.fn() }))
-vi.mock('../hooks/useStorybookConnected', () => ({ useStorybookConnected: vi.fn((..._args: unknown[]) => null as boolean | null) }))
+const storybook = vi.hoisted(() => ({ checked: null as boolean | null }))
+vi.mock('../hooks/useStorybookConnected', () => ({ useStorybookConnected: () => useState(storybook.checked) }))
 vi.mock('./ProjectDomainAccess', () => ({ ProjectDomainAccess: () => <div>Company access controls</div> }))
 vi.mock('./GitHubRepositorySettings', () => ({ GitHubRepositorySettings: () => null }))
 vi.mock('./LinearIntegrationSettings', () => ({ LinearIntegrationSettings: () => null }))
@@ -11,7 +13,6 @@ vi.mock('./JiraIntegrationSettings', () => ({ JiraIntegrationSettings: () => nul
 vi.mock('./StorybookIntegrationSettings', () => ({ StorybookIntegrationSettings: ({ onConnectedChange }: { onConnectedChange?: (connected: boolean) => void }) => <div>Storybook connection settings<button onClick={() => onConnectedChange?.(true)}>finish pairing</button></div> }))
 
 import { useProjectSettings } from '../hooks/useProjectSettings'
-import { useStorybookConnected } from '../hooks/useStorybookConnected'
 import { ProjectSettings } from './ProjectSettings'
 
 const project: Project = {
@@ -396,7 +397,7 @@ it('waits for owner access before focusing, and tolerates a browser without scro
 
 it('shows a connected Storybook while collapsed, and updates after pairing', () => {
   vi.mocked(useProjectSettings).mockReturnValue(settings() as never)
-  vi.mocked(useStorybookConnected).mockReturnValue(true)
+  storybook.checked = true
   const { unmount } = render(<ProjectSettings project={project} apiBase="/api" accessToken="token" currentUserId="owner" onBack={vi.fn()} onProjectsChanged={vi.fn()} />)
   expect(screen.getByText('Connected')).toBeInTheDocument()
   const manage = screen.getByRole('button', { name: 'Manage Storybook' })
@@ -404,7 +405,7 @@ it('shows a connected Storybook while collapsed, and updates after pairing', () 
   expect(document.getElementById(manage.getAttribute('aria-controls')!)).not.toBeVisible()
   unmount()
 
-  vi.mocked(useStorybookConnected).mockReturnValue(false)
+  storybook.checked = false
   render(<ProjectSettings project={project} apiBase="/api" accessToken="token" currentUserId="owner" onBack={vi.fn()} onProjectsChanged={vi.fn()} />)
   expect(screen.getByText('Optional')).toBeInTheDocument()
   fireEvent.click(screen.getByRole('button', { name: '+ Connect Storybook' }))
@@ -412,7 +413,7 @@ it('shows a connected Storybook while collapsed, and updates after pairing', () 
   fireEvent.click(screen.getByRole('button', { name: 'Close' }))
   expect(screen.getByText('Connected')).toBeInTheDocument()
   expect(screen.getByRole('button', { name: 'Manage Storybook' })).toBeInTheDocument()
-  vi.mocked(useStorybookConnected).mockReturnValue(null)
+  storybook.checked = null
 })
 
 it('keeps company access singular across repeated settings edits',()=>{

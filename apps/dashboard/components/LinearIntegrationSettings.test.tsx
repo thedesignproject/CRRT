@@ -188,5 +188,5 @@ it('keeps the Linear connection on screen through a new token, and requests noth
   expect(disconnectLinear).toHaveBeenCalledWith(props.apiBase, 'refreshed', props.projectKey)
   view.unmount()
   await act(async () => disconnected())
-  expect(getLinearIntegration).toHaveBeenCalledOnce()
+  expect(getLinearIntegration).toHaveBeenCalledTimes(2)
 })

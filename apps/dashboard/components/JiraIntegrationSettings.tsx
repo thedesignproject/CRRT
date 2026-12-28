@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { disconnectJira, getJiraIntegration, selectJiraProject, type ProjectTrackerIntegration } from '../api'
 import { cn } from '../lib/utils'
 import { Spinner } from './primitives'
+import { createReadOrder } from '../hooks/readOrder'
 import { useLatestToken } from '../hooks/useLatestToken'
 
 const button = 'inline-flex items-center justify-center rounded-md px-3 py-2 text-xs font-semibold transition-all disabled:opacity-50'
@@ -13,14 +14,20 @@ export function JiraIntegrationSettings({ apiBase, accessToken, projectKey }: { 
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const popup = useRef<Window | null>(null)
-  const load = useCallback(async () => {
+  const [reads] = useState(createReadOrder)
+  const load = useCallback(async (background = false) => {
     if (!token.current) return
-    setLoading(true); setError(null)
-    try { setIntegration(await getJiraIntegration(apiBase, token.current, projectKey)) }
-    catch { setError('Could not load the Jira connection.') }
-    finally { setLoading(false) }
-  }, [token, apiBase, projectKey])
-  useEffect(() => { void load() }, [load])
+    const read = reads.start()
+    if (!background) { setLoading(true); setError(null) }
+    try {
+      const next = await getJiraIntegration(apiBase, token.current, projectKey)
+      if (reads.accept(read)) { setIntegration(next); setError(null); setLoading(false) }
+    } catch (err) {
+      if (reads.failed(read, err)) { setError('Could not load the Jira connection.'); setLoading(false) }
+    }
+  }, [token, apiBase, projectKey, reads])
+  // A new token reads again behind what is on screen.
+  useEffect(() => { void load(true) }, [load, accessToken])
   useEffect(() => {
     const callbackOrigin = new URL(apiBase, window.location.href).origin
     const onMessage = (event: MessageEvent) => {
@@ -57,7 +64,11 @@ export function JiraIntegrationSettings({ apiBase, accessToken, projectKey }: { 
 
   async function select(containerId: string) {
     setBusy(true); setError(null)
-    try { setIntegration(await selectJiraProject(apiBase, accessToken, projectKey, containerId)) }
+    try {
+      const next = await selectJiraProject(apiBase, accessToken, projectKey, containerId)
+      reads.supersede()
+      setIntegration(next)
+    }
     catch { setError('Could not update the Jira project.') }
     finally { setBusy(false) }
   }

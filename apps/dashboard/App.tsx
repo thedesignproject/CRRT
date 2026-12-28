@@ -382,7 +382,7 @@ function AuthenticatedApp({ accessToken, user, onSignOut }: { accessToken: strin
 
   const projectComments = comments
   // Only asked while the empty project's checklist is on screen, and only for owners.
-  const storybookConnected = useStorybookConnected(API_BASE, accessToken, selectedProject, activeProject?.role === 'owner' && !commentsLoading && !commentsError && commentsProjectId === selectedProject && projectComments.length === 0)
+  const [storybookConnected] = useStorybookConnected(API_BASE, accessToken, selectedProject, activeProject?.role === 'owner' && !commentsLoading && !commentsError && commentsProjectId === selectedProject && projectComments.length === 0)
   const selectedBulkComments = useMemo(
     () => projectComments.filter((comment) => bulkSelectedIds.has(comment.id)),
     [bulkSelectedIds, projectComments],

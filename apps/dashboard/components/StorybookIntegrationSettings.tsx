@@ -9,6 +9,7 @@ import { mocksEnabled } from '../lib/mocks'
 import { cn } from '../lib/utils'
 import { ExternalLinkIcon } from './icons'
 import { Spinner } from './primitives'
+import { createReadOrder } from '../hooks/readOrder'
 import { useLatestToken } from '../hooks/useLatestToken'
 
 type LocalState = StorybookIntegration | {
@@ -84,11 +85,16 @@ export function StorybookIntegrationSettings({
   const [copyState, setCopyState] = useState<'idle' | 'copied' | 'error'>('idle')
   const sequence = useRef(0)
   const currentIntegration = useRef<StorybookIntegration | null>(null)
+  const pairing = useRef<Promise<boolean> | null>(null)
+  const [reads] = useState(createReadOrder)
 
-  const load = useCallback(async (completeMockPairing = false) => {
+  const load = useCallback(async ({ completeMockPairing = false, background = false } = {}) => {
     const request = ++sequence.current
-    setBusy(true)
-    setCopyState('idle')
+    const read = reads.start()
+    if (!background) {
+      setBusy(true)
+      setCopyState('idle')
+    }
     try {
       let next: StorybookIntegration
       if (!canManage) {
@@ -110,16 +116,18 @@ export function StorybookIntegrationSettings({
           currentIntegration.current?.state === 'waiting' ? currentIntegration.current : undefined,
         )
       }
-      if (request === sequence.current) {
+      if (reads.accept(read)) {
         currentIntegration.current = next
         setIntegration(next)
       }
     } catch (error) {
-      if (request === sequence.current) setIntegration(errorState(error))
+      const failure = errorState(error)
+      // A passing failure in the background keeps the last answer on screen.
+      if (reads.failed(read, error)) setIntegration((shown) => background && failure.state === 'error' && shown ? shown : failure)
     } finally {
       if (request === sequence.current) setBusy(false)
     }
-  }, [token, apiBase, canManage, projectKey])
+  }, [token, apiBase, canManage, projectKey, reads])
 
   const connected = integration ? integration.state === 'connected' : null
   useEffect(() => {
@@ -131,11 +139,24 @@ export function StorybookIntegrationSettings({
     if (lastLoad.current !== load) {
       lastLoad.current = load
       currentIntegration.current = null
+      pairing.current = null
       setIntegration(null)
-    } else if (currentIntegration.current?.state === 'waiting') return // A new token leaves the one-time command on screen.
-    void load()
+      void load()
+      return
+    }
+    // A new token reads again behind what is on screen. A command that is still being generated is newer than any read, unless it fails.
+    if (!pairing.current) {
+      void load({ background: true })
+      return
+    }
+    let active = true
+    void pairing.current.then((generated) => { if (active && !generated) void load({ background: true }) })
+    return () => { active = false }
   }, [load, accessToken])
-  useEffect(() => () => { sequence.current += 1 }, [load])
+  useEffect(() => () => {
+    sequence.current += 1
+    reads.supersede()
+  }, [load, reads])
 
   useEffect(() => {
     if (integration?.state !== 'waiting' || !integration.expiresAt) return
@@ -150,7 +171,13 @@ export function StorybookIntegrationSettings({
     return () => window.clearTimeout(timeout)
   }, [integration])
 
-  async function createPairing() {
+  function createPairing() {
+    const attempt = generatePairing()
+    pairing.current = attempt
+    void attempt.then(() => { if (pairing.current === attempt) pairing.current = null })
+  }
+
+  async function generatePairing() {
     const request = ++sequence.current
     setBusy(true)
     setCopyState('idle')
@@ -158,11 +185,14 @@ export function StorybookIntegrationSettings({
       const next = mocksEnabled
         ? mockPairing(projectKey)
         : await createStorybookPairing(apiBase, accessToken, projectKey)
-      if (request !== sequence.current) return
+      if (request !== sequence.current) return false
+      reads.supersede()
       currentIntegration.current = next
       setIntegration(next)
+      return true
     } catch (error) {
       if (request === sequence.current) setIntegration(errorState(error))
+      return false
     } finally {
       if (request === sequence.current) setBusy(false)
     }
@@ -206,7 +236,7 @@ export function StorybookIntegrationSettings({
             </p>
           </div>
           {canManage ? (
-            <button type="button" disabled={busy} onClick={() => { void createPairing() }} className={cn(button, 'w-full bg-primary text-primary-foreground hover:opacity-90 sm:w-auto')}>
+            <button type="button" disabled={busy} onClick={createPairing} className={cn(button, 'w-full bg-primary text-primary-foreground hover:opacity-90 sm:w-auto')}>
               {busy ? 'Preparing…' : 'Connect Storybook'}
             </button>
           ) : (
@@ -233,7 +263,7 @@ export function StorybookIntegrationSettings({
               {copyState === 'copied' && 'Command copied.'}
               {copyState === 'error' && 'Copy failed. Select the command and copy it manually.'}
             </span>
-            <button type="button" disabled={busy} onClick={() => { void load(true) }} className={cn(button, 'border border-border text-foreground hover:bg-accent')}>
+            <button type="button" disabled={busy} onClick={() => { void load({ completeMockPairing: true }) }} className={cn(button, 'border border-border text-foreground hover:bg-accent')}>
               {busy ? 'Checking…' : 'Check connection'}
             </button>
           </div>
@@ -248,7 +278,7 @@ export function StorybookIntegrationSettings({
             <span className="shrink-0 rounded-full bg-status-accepted-bg px-2 py-0.5 text-[10px] font-semibold text-status-accepted">Connected</span>
           </div>
           <div className="mt-4 flex flex-col-reverse gap-2 sm:flex-row sm:items-center sm:justify-between">
-            <button type="button" disabled={busy || !canManage} onClick={() => { void createPairing() }} className="rounded-sm text-left text-[11px] font-medium text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50">
+            <button type="button" disabled={busy || !canManage} onClick={createPairing} className="rounded-sm text-left text-[11px] font-medium text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50">
               Connect a different Storybook
             </button>
             {safeStorybookUrl(integration.storybookUrl) && (
@@ -271,7 +301,7 @@ export function StorybookIntegrationSettings({
       ) : integration.state === 'authentication_required' ? (
         <Recovery title="Sign in again" message={integration.message} action="Retry" busy={busy} onAction={() => { void load() }} />
       ) : integration.state === 'expired' ? (
-        <Recovery title="Connection command expired" message={integration.message ?? 'Generate a fresh command to continue.'} action="Generate new command" busy={busy} onAction={() => { void createPairing() }} />
+        <Recovery title="Connection command expired" message={integration.message ?? 'Generate a fresh command to continue.'} action="Generate new command" busy={busy} onAction={createPairing} />
       ) : (
         <Recovery title="Storybook connection unavailable" message={integration.message ?? 'CRRT could not load the Storybook connection.'} action="Retry" busy={busy} onAction={() => { void load() }} error />
       )}

@@ -399,6 +399,7 @@ describe('when the same person gets a new token', () => {
     const saving = result.current.saveAgentInstructions('saved')
     if (event === 'a token refresh') rerender(refreshed)
     else await act(() => result.current.invite('new@example.com'))
+    vi.mocked(getProjectRepoConfig).mockResolvedValue(repoConfig('a', 'saved'))
     await act(async () => { pending.resolve(repoConfig('a', 'saved')); await saving })
     await expect(saving).resolves.toMatchObject({ agentInstructions: 'saved' })
     expect(result.current.repoConfig?.agentInstructions).toBe('saved')
@@ -411,23 +412,69 @@ describe('when the same person gets a new token', () => {
     vi.mocked(updateProjectRepoConfig).mockResolvedValueOnce(repoConfig('a', 'saved'))
     rerender(refreshed)
     await waitFor(() => expect(getProjectRepoConfig).toHaveBeenCalledTimes(2))
-    await act(() => result.current.saveAgentInstructions('saved'))
+    vi.mocked(getProjectRepoConfig).mockResolvedValueOnce(repoConfig('a', 'saved'))
+    await act(async () => { await result.current.saveAgentInstructions('saved') })
     await act(async () => {
       if (outcome === 'fulfilled') read.resolve(repoConfig('a', 'before'))
       else read.reject('offline')
       await read.promise.catch(() => {})
     })
-    expect(result.current).toMatchObject({ repoConfig: { agentInstructions: 'saved' }, repoConfigError: null })
+    expect(result.current).toMatchObject({ repoConfig: { agentInstructions: 'saved' }, repoConfigError: null, error: null })
+  })
 
-    // Later reads count again.
-    vi.mocked(getProjectRepoConfig).mockRejectedValueOnce('offline')
+  it.each([
+    ['keeps the config and invites', 'offline', { repoConfig: { agentInstructions: 'before' }, repoConfigError: null, invites: [adminInvite], error: expect.stringContaining('out of date') }],
+    ['clears the config and invites', Object.assign(new Error('gone'), { status: 403 }), { repoConfig: null, repoConfigError: 'gone', invites: [], error: null }],
+  ])('%s when only those reads fail with %s', async (_name, failure, expected) => {
+    vi.mocked(listProjectInvites).mockResolvedValueOnce([adminInvite])
+    const { result, rerender } = await openSettings()
+    vi.mocked(listProjectInvites).mockRejectedValueOnce(failure)
+    vi.mocked(getProjectRepoConfig).mockRejectedValueOnce(failure)
+    rerender(refreshed)
+    await waitFor(() => expect(getProjectRepoConfig).toHaveBeenCalledTimes(2))
+    await act(async () => {})
+    expect(result.current).toMatchObject(expected)
+  })
+
+  it('stays locked while the config has never loaded, and keeps no invites after a demotion', async () => {
+    vi.mocked(listProjectInvites).mockResolvedValueOnce([adminInvite]).mockRejectedValue('offline')
+    vi.mocked(listProjectMembers).mockResolvedValue([admin('a')])
+    vi.mocked(getProjectRepoConfig).mockRejectedValue('offline')
+    const { result } = renderSettings()
+    await waitFor(() => expect(result.current.repoConfigError).toBe('Failed to load repository configuration'))
     await act(() => result.current.refresh())
-    expect(result.current.repoConfigError).toBe('Failed to load repository configuration')
+    expect(result.current).toMatchObject({ repoConfigError: 'Failed to load repository configuration', invites: [adminInvite] })
+    vi.mocked(listProjectMembers).mockResolvedValue([{ ...admin('a'), role: 'member' }])
+    await act(() => result.current.refresh())
+    expect(result.current).toMatchObject({ isAdmin: false, invites: [], repoConfig: null })
+  })
+
+  it.each([
+    ['nothing had loaded', () => vi.mocked(listProjectMembers).mockRejectedValueOnce(new Error('offline')).mockResolvedValue([admin('a')])],
+    ['the person was not an admin', () => vi.mocked(listProjectMembers).mockResolvedValueOnce([{ ...admin('a'), role: 'member' }]).mockResolvedValue([admin('a')])],
+  ])('keeps the editor locked when the config read fails after %s', async (_name, prepare) => {
+    prepare()
+    vi.mocked(getProjectRepoConfig).mockRejectedValue(new Error('offline'))
+    const { result } = renderSettings()
+    await waitFor(() => expect(result.current.loading).toBe(false))
+    await act(() => result.current.refresh())
+    expect(result.current).toMatchObject({ isAdmin: true, repoConfig: null, repoConfigError: 'offline' })
+  })
+
+  it('uses the first answer when a newer read fails before anything has loaded', async () => {
+    const first = deferred<ProjectMember[]>()
+    vi.mocked(listProjectMembers).mockReturnValueOnce(first.promise).mockRejectedValueOnce(new Error('offline'))
+    const { result, rerender } = renderSettings()
+    rerender(refreshed)
+    await waitFor(() => expect(result.current.error).toBe('offline'))
+    await act(async () => { first.resolve([admin('a')]); await first.promise })
+    expect(result.current).toMatchObject({ isAdmin: true, error: null })
   })
 
   it('tells an emptied config apart from a save that no longer belongs here', async () => {
     const { result } = await openSettings()
     vi.mocked(updateProjectRepoConfig).mockResolvedValueOnce(null)
+    vi.mocked(getProjectRepoConfig).mockResolvedValueOnce(null)
     await act(async () => { await expect(result.current.saveAgentInstructions('')).resolves.toBeNull() })
     expect(result.current.repoConfig).toBeNull()
   })
@@ -459,6 +506,7 @@ describe('when the same person gets a new token', () => {
     const saving = Promise.all([first.result.current.saveAgentInstructions('saved'), first.result.current.invite('new@example.com')])
     first.unmount()
     const { result } = await openSettings()
+    vi.mocked(getProjectRepoConfig).mockResolvedValue(repoConfig('a', 'saved'))
     await act(async () => { instructions.resolve(repoConfig('a', 'saved')); await instructions.promise })
     expect(result.current.repoConfig?.agentInstructions).toBe('saved')
 
@@ -477,8 +525,8 @@ describe('when the same person gets a new token', () => {
     vi.mocked(getProjectRepoConfig).mockReturnValueOnce(read.promise)
     const { result } = renderSettings()
     await waitFor(() => expect(getProjectRepoConfig).toHaveBeenCalledTimes(2))
+    vi.mocked(getProjectRepoConfig).mockResolvedValue(repoConfig('a', 'saved'))
     await act(async () => { save.resolve(repoConfig('a', 'saved')); await saving })
-    expect(result.current.loading).toBe(true)
     await act(async () => { read.resolve(repoConfig('a', 'before')); await read.promise })
     expect(result.current.repoConfig?.agentInstructions).toBe('saved')
   })

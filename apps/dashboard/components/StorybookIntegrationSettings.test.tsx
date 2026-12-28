@@ -305,8 +305,36 @@ it('keeps the connection command on screen when the session gets a new token', a
   await waitFor(() => expect(screen.getByRole('button', { name: 'Connect Storybook' })).toBeEnabled())
   fireEvent.click(screen.getByRole('button', { name: 'Connect Storybook' }))
   await screen.findByText('Run this in your Storybook project')
+  vi.mocked(getStorybookIntegration).mockRejectedValueOnce(requestError('Unavailable', 503))
   view.rerender(<StorybookIntegrationSettings {...props} accessToken="refreshed" />)
+  await waitFor(() => expect(getStorybookIntegration).toHaveBeenLastCalledWith('/api', 'refreshed', 'demo', expect.objectContaining({ state: 'waiting' })))
+  await act(async () => {})
   expect(screen.getByText('Run this in your Storybook project')).toBeInTheDocument()
   fireEvent.click(screen.getByRole('button', { name: 'Check connection' }))
   await waitFor(() => expect(getStorybookIntegration).toHaveBeenLastCalledWith('/api', 'refreshed', 'demo', expect.anything()))
+})
+
+it.each(['success', 'error'])('ignores a new token during a pairing that ends in %s after the panel closed', async (outcome) => {
+  let settle!: () => void
+  vi.mocked(createStorybookPairing).mockReturnValueOnce(new Promise((resolve, reject) => {
+    settle = () => outcome === 'success' ? resolve({ state: 'waiting', command: 'late' }) : reject(new Error('late'))
+  }))
+  const view = render(<StorybookIntegrationSettings {...props} />)
+  fireEvent.click(await screen.findByRole('button', { name: 'Connect Storybook' }))
+  view.rerender(<StorybookIntegrationSettings {...props} accessToken="refreshed" />)
+  view.unmount()
+  await act(async () => settle())
+  expect(getStorybookIntegration).toHaveBeenCalledOnce()
+})
+
+it('reads again with the new token when the pairing itself failed', async () => {
+  let fail!: () => void
+  vi.mocked(createStorybookPairing).mockReturnValueOnce(new Promise((_, reject) => { fail = () => reject(requestError('Unauthorized', 401)) }))
+  const view = render(<StorybookIntegrationSettings {...props} />)
+  fireEvent.click(await screen.findByRole('button', { name: 'Connect Storybook' }))
+  view.rerender(<StorybookIntegrationSettings {...props} accessToken="refreshed" />)
+  await act(async () => fail())
+  expect(getStorybookIntegration).toHaveBeenLastCalledWith('/api', 'refreshed', 'demo', undefined)
+  expect(screen.queryByText('Sign in again')).toBeNull()
+  expect(screen.getByRole('button', { name: 'Connect Storybook' })).toBeEnabled()
 })

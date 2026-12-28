@@ -22,6 +22,8 @@ import { App } from './App'
 interface Call { method: string; path: string; token: string; body: Record<string, unknown> | null; answer: (body: unknown, status?: number) => Promise<void> }
 let calls: Call[]
 let hold: (call: Call) => boolean
+/** Overrides the server's answer for some calls, with an optional status. */
+let special: (call: Call) => { body: unknown; status?: number } | undefined
 let server: { name: string; domains: string[]; instructions: string; invites: Array<{ email: string; role: string }>; role: string }
 const effects: string[] = []
 
@@ -88,6 +90,7 @@ const changes = {
 beforeEach(() => {
   calls = []
   hold = () => false
+  special = () => undefined
   effects.length = 0
   server = { name: 'Ada project', domains: [], instructions: 'saved instructions', invites: [], role: 'member' }
   auth.listeners.clear()
@@ -105,7 +108,9 @@ beforeEach(() => {
       answer: async (body, status) => { respond(body, status); await settle(); await settle() },
     }
     calls.push(call)
-    if (!hold(call)) respond(reply(call))
+    if (hold(call)) return
+    const answer = special(call) ?? { body: reply(call) }
+    respond(answer.body, answer.status)
   }))
 })
 afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals() })
@@ -240,6 +245,163 @@ describe('when Ada gets a new token', () => {
   })
 })
 
+/** Every request for a path since `from`, by token. */
+const tokens = (path: string, from = 0) => calls.slice(from).filter((call) => call.path.endsWith(path) && call.method === 'GET').map((call) => call.token)
+const unavailable = { body: { error: 'Unavailable' }, status: 503 }
+
+describe('when Ada gets a new token after something failed or changed', () => {
+  const panels = ['/integrations/linear', '/integrations/jira', '/email-domains', '/repo-config']
+
+  it('reads every panel again, clears its error and shows what changed', async () => {
+    await open()
+    special = (call) => panels.some((path) => call.path.endsWith(path)) ? { body: { error: 'Expired' }, status: 401 } : undefined
+    click('Settings')
+    await screen.findByText('Could not load the Linear connection.')
+    await screen.findByText('Could not load the Jira connection.')
+    await settle()
+    expect(screen.getAllByRole('alert').length).toBeGreaterThanOrEqual(panels.length)
+
+    const tracker = (workspace: string) => ({ body: { connected: true, workspace, destinations: [], selectedDestinationId: null } })
+    special = (call) => call.path.endsWith('/integrations/linear') ? tracker('Linear team')
+      : call.path.endsWith('/integrations/jira') ? tracker('Jira site')
+        : call.path.endsWith('/email-domains') ? { body: [{ domain: 'company.test' }] }
+          : call.path.endsWith('/repo-config') ? { body: { agentInstructions: 'saved instructions', githubConnectionStatus: 'connected', githubOwner: 'owner', githubRepo: 'repo', repoUrl: 'https://github.com/owner/repo' } }
+            : undefined
+    const from = calls.length
+    await refreshToken()
+    for (const text of ['Linear team', 'Jira site', '@company.test', 'owner/repo']) expect(await screen.findByText(text)).toBeInTheDocument()
+    expect(screen.queryAllByRole('alert')).toEqual([])
+    for (const path of panels) expect(new Set(tokens(path, from))).toEqual(new Set(['ada-refreshed']))
+  })
+
+  it('keeps an open GitHub picker while its panel reads again', async () => {
+    await open()
+    await openSettings()
+    special = (call) => call.path.includes('/github/') ? { body: { installUrl: 'https://github.com/apps/crrt/installations/new', installations: [] } } : undefined
+    click('Connect GitHub')
+    const option = await screen.findByRole('button', { name: 'Install the CRRT GitHub App' })
+    option.focus()
+    await refreshToken()
+    expect(option).toBeInTheDocument()
+    expect(option).toHaveFocus()
+  })
+
+  const attempt = (overrides = {}) => ({ id: 'attempt', expires_at: new Date(Date.now() + 600_000).toISOString(), claimed_at: null, revoked_at: null, ...overrides })
+  /** Opens the Storybook panel and generates a command that lasts for `lifetime` ms. */
+  async function requestCommand(lifetime = 600_000) {
+    await open()
+    await openSettings()
+    click('+ Connect Storybook')
+    await ready('Connect Storybook')
+    const expiresAt = new Date(Date.now() + lifetime).toISOString()
+    const pairing = await holdWhile(save('/v1/storybook/pairings', 'POST'), () => click('Connect Storybook'))
+    return { expiresAt, answer: () => pairing.answer({ code: 'once-only', expiresAt, connectionId: 'attempt' }) }
+  }
+  const connections = (...list: unknown[]) => { special = (call) => call.path.includes('/storybook/connections') ? { body: { connections: list } } : undefined }
+
+  it.each(['before', 'after'])('shows a Storybook that connected %s its command expired', async (when) => {
+    const command = await requestCommand(when === 'after' ? 60 : undefined)
+    await command.answer()
+    expect(screen.getByText(/once-only/)).toBeInTheDocument()
+    if (when === 'after') await screen.findByText('Connection command expired')
+    connections(attempt({ claimed_at: new Date().toISOString(), expires_at: command.expiresAt }))
+    await refreshToken()
+    expect(await screen.findByText('Storybook connected')).toBeInTheDocument()
+    expect(screen.getByText('Storybook', { selector: 'p' })).toHaveTextContent('Storybook Connected')
+  })
+
+  it('shows a Storybook that connected after its panel was closed', async () => {
+    const command = await requestCommand()
+    await command.answer()
+    click('Close')
+    connections(attempt({ claimed_at: new Date().toISOString() }))
+    await refreshToken()
+    expect(await screen.findByRole('button', { name: 'Manage Storybook' })).toBeInTheDocument()
+  })
+
+  it('keeps an unclaimed command, and brings it back after a failed check', async () => {
+    const command = await requestCommand()
+    await command.answer()
+    connections(attempt())
+    await refreshToken()
+    expect(screen.getByText(/once-only/)).toBeInTheDocument()
+
+    special = (call) => call.path.includes('/storybook/connections') ? { body: { error: 'Unauthorized' }, status: 401 } : undefined
+    click('Check connection')
+    await screen.findByText('Sign in again')
+    connections(attempt())
+    await emit('TOKEN_REFRESHED', session('ada', 'ada-again'))
+    expect(await screen.findByText(/once-only/)).toBeInTheDocument()
+    expect(screen.queryByText('Sign in again')).not.toBeInTheDocument()
+  })
+
+  it('shows a Storybook command requested just before', async () => {
+    const command = await requestCommand()
+    await refreshToken()
+    await command.answer()
+    expect(screen.getByText(/once-only/)).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Check connection' })).toBeEnabled()
+  })
+
+  it.each(['/shared/invites', '/repo-config'])('keeps what Settings shows when only %s fails, until access is gone', async (path) => {
+    server.invites = [{ email: 'pending@example.test', role: 'member' }]
+    await open()
+    await openSettings()
+    const editor = screen.getByLabelText('Agent instructions')
+    editor.focus()
+    special = (call) => call.path.endsWith(path) ? unavailable : undefined
+    await refreshToken()
+    expect(await screen.findByText(/may be out of date/)).toBeInTheDocument()
+    expect(screen.getByText('pending@example.test')).toBeInTheDocument()
+    expect(screen.getByLabelText('Agent instructions')).toBe(editor)
+    expect(editor).toHaveValue('saved instructions')
+    expect(editor).toBeEnabled()
+    expect(editor).toHaveFocus()
+
+    special = (call) => call.path.endsWith('/members') ? { body: { error: 'Forbidden' }, status: 403 } : undefined
+    await emit('TOKEN_REFRESHED', session('ada', 'ada-again'))
+    await waitFor(() => expect(screen.queryByLabelText('Agent instructions')).not.toBeInTheDocument())
+    expect(screen.queryByText('pending@example.test')).not.toBeInTheDocument()
+  })
+
+  it('keeps an unsaved project name when the saved name changed', async () => {
+    await open()
+    await openSettings()
+    type('Name', 'unsaved name')
+    server.name = 'Changed elsewhere'
+    await refreshToken()
+    await waitFor(() => expect(screen.getAllByText('Changed elsewhere').length).toBeGreaterThan(0))
+    expect(screen.getByLabelText('Name')).toHaveValue('unsaved name')
+  })
+
+  it('tries a failed extension sign-in again, once', async () => {
+    const redirectUri = `https://${'a'.repeat(32)}.chromiumapp.org/crrt-auth`
+    const state = 'a'.repeat(43)
+    window.history.replaceState({}, '', `/extension-auth?${new URLSearchParams({ state, code_challenge: 'p'.repeat(43), redirect_uri: redirectUri, intent: 'signin' })}`)
+    vi.spyOn(window.location, 'replace').mockImplementation((url) => { effects.push(`replace ${url}`) })
+    const isHandoff = (call: Call) => call.method === 'POST' && call.path.includes('/extension/')
+    special = (call) => isHandoff(call) ? unavailable : undefined
+    render(<App />)
+    await screen.findByText('Could not connect CRRT')
+    const redirectUrl = `${redirectUri}?code=${'c'.repeat(43)}&state=${state}`
+    special = (call) => isHandoff(call) ? { body: { redirectUrl } } : undefined
+    await refreshToken()
+    await emit('TOKEN_REFRESHED', session('ada', 'ada-again'))
+    expect(calls.filter(isHandoff).map((call) => call.token)).toEqual(['ada', 'ada-refreshed'])
+    expect(effects).toEqual([`replace ${redirectUrl}`])
+  })
+})
+
+it('uses the first project list when a second read, started by window focus, fails', async () => {
+  const first = await holdWhile(save('/v1/projects', 'GET'), () => { render(<App />) })
+  special = (call) => call.path === '/v1/projects' ? unavailable : undefined
+  await act(async () => { window.dispatchEvent(new Event('focus')) })
+  await settle()
+  expect(tokens('/v1/projects')).toHaveLength(2)
+  await first.answer(reply(first))
+  await waitFor(() => expect(screen.getAllByText('Ada project').length).toBeGreaterThan(0))
+})
+
 describe('when Settings closes before a save finishes', () => {
   const back = () => click('Back to feedback')
 
@@ -298,5 +460,52 @@ describe('when Settings closes before a save finishes', () => {
     expect(screen.getByLabelText('Agent instructions')).toHaveValue('saved instructions')
     await instructions.answer(reply(instructions))
     expect(screen.getByLabelText('Agent instructions')).toHaveValue('new instructions')
+  })
+
+  it.each([
+    ['instructions', 'Agent instructions', '/v1/projects/shared/repo-config', () => server.instructions],
+    ['name', 'Name', '/v1/projects/shared', () => server.name],
+  ])('ends on the newest %s when an older save answers last', async (_field, label, path, saved) => {
+    await open()
+    await openSettings()
+    /** Saves a value on the server, but keeps back its answer. */
+    async function start(value: string) {
+      type(label, value)
+      const from = calls.length
+      hold = save(path, 'PATCH')
+      fireEvent.click(screen.getByLabelText(label).closest('section')!.querySelector('button')!)
+      await settle()
+      const request = calls.slice(from).find(hold)!
+      hold = () => false
+      const answer = reply(request)
+      return () => request.answer(answer)
+    }
+    const answerFirst = await start('first')
+    back()
+    await openSettings()
+    const answerSecond = await start('second')
+    await answerSecond()
+    expect(screen.getByLabelText(label)).toHaveValue('second')
+    // Even if the list or settings cannot be read again, the older answer must not win.
+    special = (call) => call.method === 'GET' ? unavailable : undefined
+    await answerFirst()
+    expect(screen.getByLabelText(label)).toHaveValue('second')
+    special = () => undefined
+    // The server has the last word.
+    await refreshToken()
+    await waitFor(() => expect(screen.getByLabelText(label)).toHaveValue(saved()))
+  })
+
+  it('keeps a new unsaved name when an older rename finishes', async () => {
+    await open()
+    await openSettings()
+    type('Name', 'first save')
+    const rename = await holdWhile(save('/v1/projects/shared', 'PATCH'), () => click('Save'))
+    back()
+    await openSettings()
+    type('Name', 'second unsaved')
+    await rename.answer(reply(rename))
+    expect(screen.getAllByText('first save').length).toBeGreaterThan(0)
+    expect(screen.getByLabelText('Name')).toHaveValue('second unsaved')
   })
 })

@@ -16,7 +16,7 @@ export function ProjectDomainAccess({ apiBase, accessToken, projectKey, onMember
     const [domains, requests] = await Promise.all([api.domains(projectKey), api.requests(projectKey)])
     return { domains, requests }
   }, [apiBase, token, projectKey])
-  const state = useAccessResource(load)
+  const state = useAccessResource(load, accessToken)
   const [domain, setDomain] = useState('')
   const disabled = state.loading || state.busy
   async function add() {

@@ -7,12 +7,12 @@ import { Spinner } from './primitives'
 
 export function ExtensionAuthPage({ apiBase, accessToken, userId }: { apiBase: string; accessToken: string | null; userId: string | null }) {
   const search = window.location.search
-  // A handoff belongs to the person, so a new token for the same person keeps the one already open.
+  // A handoff belongs to the person: a new token keeps one that is open or answered, and only repeats a failed one.
   const scope = useMemo(
     () => ({ apiBase, userId, search, request: parseExtensionAuthRequest(search) }),
     [apiBase, userId, search],
   )
-  const inFlight = useRef<{ scope: typeof scope; pending: Promise<string> } | null>(null)
+  const inFlight = useRef<{ scope: typeof scope; token: string; status: 'open' | 'answered' | 'failed'; pending: Promise<string> } | null>(null)
   const [failure, setFailure] = useState<{ scope: typeof scope; message: string } | null>(null)
   const parsed = scope.request
 
@@ -23,32 +23,41 @@ export function ExtensionAuthPage({ apiBase, accessToken, userId }: { apiBase: s
       return
     }
 
-    let handoff = inFlight.current
-    if (handoff?.scope !== scope) {
-      const pending = createExtensionAuthHandoff(apiBase, accessToken, {
-        state: request.state,
-        codeChallenge: request.codeChallenge,
-        redirectUri: request.redirectUri,
-      }).then(({ redirectUrl }) => {
-        const safeRedirect = validateExtensionAuthRedirect(redirectUrl, request)
-        if (!safeRedirect) throw new Error('CRRT returned an invalid extension callback')
-        return safeRedirect
-      })
-      handoff = { scope, pending }
-      inFlight.current = handoff
-    }
-
     let active = true
     const isCurrent = () => active && window.location.search === search
-    void handoff.pending.then((redirectUrl) => {
-      if (isCurrent()) window.location.replace(redirectUrl)
-    }).catch((cause) => {
-      if (isCurrent()) setFailure({ scope, message: cause instanceof Error ? cause.message : 'Could not connect the extension' })
-    }).finally(() => {
-      if (inFlight.current === handoff) inFlight.current = null
-    })
+    const connect = () => {
+      let handoff = inFlight.current
+      if (handoff?.scope !== scope || handoff.status === 'failed') {
+        setFailure(null)
+        const pending = createExtensionAuthHandoff(apiBase, accessToken, {
+          state: request.state,
+          codeChallenge: request.codeChallenge,
+          redirectUri: request.redirectUri,
+        }).then(({ redirectUrl }) => {
+          const safeRedirect = validateExtensionAuthRedirect(redirectUrl, request)
+          if (!safeRedirect) throw new Error('CRRT returned an invalid extension callback')
+          return safeRedirect
+        })
+        handoff = { scope, token: accessToken, status: 'open', pending }
+        inFlight.current = handoff
+      }
+
+      const current = handoff
+      current.pending.then((redirectUrl) => {
+        if (!isCurrent() || current.status === 'answered') return
+        current.status = 'answered'
+        window.location.replace(redirectUrl)
+      }, (cause) => {
+        current.status = 'failed'
+        if (!isCurrent()) return
+        // The token was renewed while this one was failing, so the new token gets its own try.
+        if (current.token !== accessToken) connect()
+        else setFailure({ scope, message: cause instanceof Error ? cause.message : 'Could not connect the extension' })
+      })
+    }
+    connect()
     return () => { active = false }
-  }, [scope])
+  }, [scope, accessToken])
 
   if (!parsed) return <ExtensionAuthStatus title="This sign-in link is invalid" detail="Return to the CRRT extension and start again." />
   if (!accessToken) return <LoginPage initialMode={parsed.intent} continuationPath={extensionAuthContinuation()} />

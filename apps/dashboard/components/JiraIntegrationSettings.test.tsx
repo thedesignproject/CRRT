@@ -170,5 +170,5 @@ it('keeps the Jira connection on screen through a new token, and requests nothin
   expect(disconnectJira).toHaveBeenCalledWith(props.apiBase, 'refreshed', props.projectKey)
   view.unmount()
   await act(async () => disconnected())
-  expect(getJiraIntegration).toHaveBeenCalledOnce()
+  expect(getJiraIntegration).toHaveBeenCalledTimes(2)
 })

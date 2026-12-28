@@ -117,6 +117,32 @@ describe('ExtensionAuthPage', () => {
     expect(screen.queryByText('second handoff')).not.toBeInTheDocument()
   })
 
+  it.each(['before', 'after'])('tries a failed handoff again when the token was renewed %s it failed, and only once per token', async (order) => {
+    const replace = vi.spyOn(window.location, 'replace').mockImplementation(() => {})
+    let fail!: (cause: Error) => void
+    createExtensionAuthHandoff
+      .mockReturnValueOnce(new Promise((_, reject) => { fail = reject }))
+      .mockRejectedValueOnce(new Error('Still unavailable'))
+      .mockResolvedValueOnce({ redirectUrl: returnUrl('c') })
+    const page = (token: string) => <ExtensionAuthPage apiBase="/api" accessToken={token} userId="a" />
+    const { rerender } = render(page('first'))
+    if (order === 'before') rerender(page('second'))
+    await act(async () => fail(new Error('Unavailable')))
+    if (order === 'after') {
+      expect(screen.getByText('Unavailable')).toBeInTheDocument()
+      rerender(page('second'))
+    }
+    expect(await screen.findByText('Still unavailable')).toBeInTheDocument()
+    expect(createExtensionAuthHandoff.mock.calls.map(([, token]) => token)).toEqual(['first', 'second'])
+
+    rerender(page('third'))
+    await waitFor(() => expect(replace).toHaveBeenCalledExactlyOnceWith(returnUrl('c')))
+    rerender(page('fourth'))
+    await act(async () => {})
+    expect(replace).toHaveBeenCalledOnce()
+    expect(createExtensionAuthHandoff).toHaveBeenCalledTimes(3)
+  })
+
   it('starts over for the next person after a sign-out', async () => {
     const replace = vi.spyOn(window.location, 'replace').mockImplementation(() => {})
     const first = deferredHandoff()

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import {
   checkProjectKeyAvailability as apiCheckAvailability,
   claimProject as apiClaimProject,
@@ -9,6 +9,7 @@ import {
 import { getMockProjects, mocksEnabled } from '../lib/mocks'
 import { slugify } from '../lib/utils'
 import type { ProjectUpdate } from './useProjectSettings'
+import { createReadOrder } from './readOrder'
 import { useLatestToken } from './useLatestToken'
 
 export interface UseProjectsResult {
@@ -27,12 +28,16 @@ export function useProjects(apiBase: string, accessToken: string): UseProjectsRe
   const [error, setError] = useState<string | null>(null)
 
   const token = useLatestToken(accessToken)
-  const sequence = useRef(0)
+  const [reads] = useState(createReadOrder)
 
   const refresh = useCallback(async (updated?: ProjectUpdate) => {
     if (!token.current) return
-    if (updated) setProjects((prev) => prev.map((project) => project.publicKey === updated.publicKey ? { ...project, ...updated } : project))
-    const request = ++sequence.current
+    if (updated) {
+      // An older read may predate this save, so it no longer counts.
+      reads.supersede()
+      setProjects((prev) => prev.map((project) => project.publicKey === updated.publicKey ? { ...project, ...updated } : project))
+    }
+    const read = reads.start()
     setLoading(true)
     setError(null)
     if (mocksEnabled) {
@@ -42,14 +47,16 @@ export function useProjects(apiBase: string, accessToken: string): UseProjectsRe
     }
     try {
       const data = await listProjects(apiBase, token.current)
-      // An older read may predate a save, so only the newest one counts.
-      if (request === sequence.current) setProjects(data)
+      if (!reads.accept(read)) return
+      setProjects(data)
+      setError(null)
+      setLoading(false)
     } catch (err) {
-      if (request === sequence.current) setError(err instanceof Error ? err.message : 'Failed to load projects')
-    } finally {
-      if (request === sequence.current) setLoading(false)
+      if (!reads.failed(read, err)) return
+      setError(err instanceof Error ? err.message : 'Failed to load projects')
+      setLoading(false)
     }
-  }, [apiBase, token])
+  }, [apiBase, token, reads])
 
   useEffect(() => {
     refresh()
