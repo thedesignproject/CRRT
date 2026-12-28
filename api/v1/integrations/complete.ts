@@ -181,16 +181,16 @@ async function save(pending: Pending) {
     installationId: installation.installationId,
     expectedConnectionVersion: connectionVersion,
   })
-  // The account is remembered even without repositories, so the next attempt can reuse it.
   const saveAccount = async () => {
+    // The agent's request is read before this, and the role can change meanwhile.
+    await requireProjectAdmin(pending)
     await upsertGitHubUserInstallation(installation)
-    if (!repositories.length) throw new Error('github_repository_unavailable')
   }
-  if (mcpFlow) {
-    await completeMcpGithubFlow(mcpFlow, userId, projectKey, { installationToken, repositories }, saveAccount)
-    return {}
-  }
-  await saveAccount()
+  if (mcpFlow) await completeMcpGithubFlow(mcpFlow, userId, projectKey, { installationToken, repositories }, saveAccount)
+  else await saveAccount()
+  // The account is remembered and the agent has its result, so the next attempt can reuse it.
+  if (!repositories.length) throw new Error('github_repository_unavailable')
+  if (mcpFlow) return {}
   return { installationToken, repositories, githubAccountLogin: installation.githubAccountLogin }
 }
 
@@ -232,6 +232,6 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     const refusal = error instanceof Error && REFUSALS[error.message]
     if (refusal) return jsonError(req, res, ...refusal)
     console.error('Integration connection failed')
-    return jsonError(req, res, 502, 'The connection could not be finished. Start again from CRRT or your agent.', error)
+    return jsonError(req, res, 502, `The connection could not be finished. ${getStringQuery(body.confirmation) ? 'Try again.' : 'Start again from CRRT or your agent.'}`, error)
   }
 }

@@ -1,6 +1,7 @@
 import { act, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 vi.mock('./LoginPage', () => ({ LoginPage: ({ continuationPath }: { continuationPath: string }) => <div>Login {continuationPath}</div> }))
+import { useConnectionPopup } from '../hooks/useConnectionPopup'
 import { heldConnection, readConnectionLink } from '../lib/connection-link'
 import { ConnectPage } from './ConnectPage'
 
@@ -132,6 +133,9 @@ it('ends a refused confirmation without offering it again', async () => {
     expect(screen.queryAllByRole('button')).toHaveLength(buttons)
   }
   expect(screen.getByRole('heading', { name: 'Connection not finished' })).toBeInTheDocument()
+  // Only the final refusal loads a clean page, which shows the same reason.
+  expect(replace).toHaveBeenCalledExactlyOnceWith('/connect')
+  expect(sessionStorage.getItem('crrt:connect-refusal')).toBe('This connection was changed or disconnected.')
 })
 
 it.each(['', '?provider=github', '?provider=github&connectCode=c', search('other')])('asks to start again from an unusable link %#', (query) => {
@@ -142,24 +146,69 @@ it.each(['', '?provider=github', '?provider=github&connectCode=c', search('other
   expect(fetcher).not.toHaveBeenCalled()
 })
 
-it('hands the result only to its own dashboard, then asks for confirmation if nobody takes it', async () => {
+it('hands the result only to the dashboard that asks for this attempt, then asks for confirmation if nobody does', async () => {
   vi.useFakeTimers()
   const opener = { postMessage: vi.fn() }
-  open(search(), opener)
+  const state = `${btoa(JSON.stringify({ nonce: 'mine' }))}.signature`
+  const link = `?${new URLSearchParams({ provider: 'github', connectCode: 'code', connectState: state })}`
+  const ask = (data: unknown, source: unknown = opener, origin = window.location.origin) =>
+    act(async () => { window.dispatchEvent(new MessageEvent('message', { origin, source: source as Window, data })) })
+  const request = { type: 'crrt:connect-request', attempt: 'mine' }
+  open(link, opener)
   fetcher.mockResolvedValue(reply({ ...review, repositoryCount: 1 }))
   const view = render(page())
-  expect(opener.postMessage).toHaveBeenCalledExactlyOnceWith({ type: 'crrt:connect', provider: 'github', code: 'code', state: 'state' }, window.location.origin)
-  await act(async () => { vi.advanceTimersByTime(1_000) })
+  await ask(null)
+  await ask({ ...request, type: 'other' })
+  await ask({ ...request, attempt: 'another' })
+  await ask(request, window)
+  await ask(request, opener, 'https://untrusted.test')
+  // Only the announcement went out, and it carries nothing that can be used.
+  expect(opener.postMessage).toHaveBeenCalledExactlyOnceWith({ type: 'crrt:connect-ready', provider: 'github', attempt: 'mine' }, window.location.origin)
+  await act(async () => { vi.advanceTimersByTime(1_499) })
   expect(fetcher).not.toHaveBeenCalled()
-  await act(async () => { vi.advanceTimersByTime(1_000) })
+  await act(async () => { vi.advanceTimersByTime(1) })
   expect(fetcher).toHaveBeenCalledOnce()
   expect(screen.getByText('@acme (1 repository)')).toBeInTheDocument()
+  // Too late: the review here owns the result now.
+  await ask(request)
+  expect(opener.postMessage).toHaveBeenCalledOnce()
   view.unmount()
 
-  // The dashboard closed the popup, so the page never asks.
-  open(search(), opener)
-  fetcher.mockClear()
-  render(page()).unmount()
+  open(link, opener)
+  fetcher.mockClear(); opener.postMessage.mockClear()
+  render(page())
+  await ask(request)
+  await ask(request)
+  expect(opener.postMessage.mock.calls.slice(1)).toEqual([[{ type: 'crrt:connect', provider: 'github', code: 'code', state }, window.location.origin]])
   await act(async () => { vi.advanceTimersByTime(5_000) })
   expect(fetcher).not.toHaveBeenCalled()
+})
+
+it.each([[0, true], [1_400, true], [1_600, false]])('redeems the code once when the settings page answers after %i ms', async (delay, handedOver) => {
+  vi.useFakeTimers()
+  const state = `${btoa(JSON.stringify({ nonce: 'mine' }))}.signature`
+  // Both pages share this window, so each message names the window it came from.
+  const deliver = (source: unknown, after: number) => (data: unknown, origin: string) =>
+    void setTimeout(() => window.dispatchEvent(new MessageEvent('message', { origin, source: source as Window, data })), after)
+  const settings = { postMessage: (_data: unknown, _origin: string) => {} }
+  const popup = { closed: false, close: vi.fn(), postMessage: deliver(settings, 0) }
+  settings.postMessage = deliver(popup, delay)
+  vi.spyOn(window, 'open').mockReturnValue(popup as unknown as Window)
+  const received = vi.fn()
+  function Settings() {
+    const launch = useConnectionPopup('linear', received, () => {})
+    return <button onClick={() => launch(`https://linear.app/oauth?state=${encodeURIComponent(state)}`, 'https://linear.app')}>Launch</button>
+  }
+  render(<Settings />)
+  fireEvent.click(screen.getByText('Launch'))
+  open(`?${new URLSearchParams({ provider: 'linear', connectCode: 'code', connectState: state })}`, settings)
+  fetcher.mockResolvedValue(reply(review))
+  const view = render(page())
+  popup.close.mockImplementation(view.unmount)
+  // In small steps, so the page renders as time passes.
+  for (let passed = 0; passed < 4_000; passed += 100) await act(async () => { await vi.advanceTimersByTimeAsync(100) })
+  expect(received).toHaveBeenCalledTimes(handedOver ? 1 : 0)
+  expect(popup.close).toHaveBeenCalledTimes(handedOver ? 1 : 0)
+  expect(fetcher).toHaveBeenCalledTimes(handedOver ? 0 : 1)
+  expect(screen.queryAllByRole('button', { name: 'Connect Linear' })).toHaveLength(handedOver ? 0 : 1)
 })

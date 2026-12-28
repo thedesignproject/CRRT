@@ -6,6 +6,8 @@ const db = vi.hoisted(() => ({
   installations: [] as Array<Record<string, unknown>>,
   integrations: [] as Array<Record<string, unknown>>,
   flows: [] as Array<Record<string, unknown>>,
+  /** Database steps that fail with a timeout, once each. */
+  failing: [] as string[],
 }))
 
 vi.mock('../../_lib/auth.js', () => ({
@@ -19,12 +21,14 @@ vi.mock('../../_lib/auth.js', () => ({
 }))
 // The two tables whose exact write rules these tests are about, one row per project and provider.
 vi.mock('../../_lib/supabase.js', () => {
+  const timesOut = (step: string) => db.failing.includes(step) && db.failing.splice(db.failing.indexOf(step), 1).length > 0
   function query(table: string) {
     const rows = () => table === 'project_integrations' ? db.integrations : db.flows
     const filters: Array<(row: Row) => boolean> = []
     let write: 'insert' | 'update' | 'delete' | null = null
     let values: Row = {}
     const run = () => {
+      if (timesOut(`${write ?? 'read'} ${table}`)) return { data: null, error: { code: '57014', message: 'statement timeout' } }
       if (write === 'insert') {
         if (table === 'project_integrations' && rows().some((row) => row.project_key === values.project_key && row.provider === values.provider)) return { data: null, error: { code: '23505', message: 'duplicate' } }
         const row = { created_at: new Date().toISOString(), response: null, ...values }
@@ -49,7 +53,7 @@ vi.mock('../../_lib/supabase.js', () => {
     }
     return builder
   }
-  return { getServiceSupabase: () => ({ from: query, rpc: async () => ({ error: null }) }), getPrivilegedHeaders: () => ({}) }
+  return { getServiceSupabase: () => ({ from: query, rpc: async () => ({ error: timesOut('connection check') ? { message: 'statement timeout' } : null }) }), getPrivilegedHeaders: () => ({}) }
 })
 vi.mock('../../_lib/store.js', async (original) => ({
   ...await original<typeof import('../../_lib/store.js')>(),
@@ -121,7 +125,8 @@ async function finishTracker(name: 'linear' | 'jira', origin = 'https://app.crrt
 const disconnect = (name: 'linear' | 'jira') => call(name === 'linear' ? linear : jira, { method: 'DELETE', query: { projectId: 'web' }, headers: starter })
 const connected = () => db.integrations.filter((row) => row.access_token_ciphertext)
 /** What the agent sees for the only flow it started. */
-const agentResult = async () => (await call(completion, { query: { projectId: 'web', flowId: String(db.flows[0].request_key) }, headers: starter }, 'connection')).body
+const askAsAgent = () => call(completion, { query: { projectId: 'web', flowId: String(db.flows[0].request_key) }, headers: starter }, 'connection')
+const agentResult = async () => (await askAsAgent()).body
 const nothing = () => {
   expect(db.installations).toEqual([])
   expect(db.integrations).toEqual([])
@@ -138,7 +143,7 @@ const attempts: Array<[string, () => Promise<Response>]> = [
 
 const provider = vi.fn()
 beforeEach(() => {
-  db.installations = []; db.integrations = []; db.flows = []
+  db.installations = []; db.integrations = []; db.flows = []; db.failing = []
   vi.clearAllMocks()
   vi.mocked(getProjectMember).mockResolvedValue({ role: 'admin' } as never)
   for (const [key, value] of Object.entries({
@@ -290,6 +295,29 @@ describe('the person who started it', () => {
     expect(upsertGitHubUserInstallation).not.toHaveBeenCalled()
   })
 
+  it.each(['connection check', 'read mcp_dashboard_operations', 'update mcp_dashboard_operations'])('can retry an agent connection after a database error in the %s', async (step) => {
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    const { confirmation } = (await complete('starter', grantOf(await finishInstallOnGitHub(undefined, 'connection')))).body
+    db.failing = [step]
+    const failed = await complete('starter', { confirmation })
+    expect(failed).toMatchObject({ statusCode: 502, body: { error: 'The connection could not be finished. Try again.' } })
+    expect(await agentResult()).toMatchObject({ state: 'pending' })
+    expect((await complete('starter', { confirmation })).statusCode).toBe(200)
+    expect(await agentResult()).toMatchObject({ state: 'verified' })
+  })
+
+  it('tells the agent to ask again after a database error, and to start again once the request is over', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    await finishInstallOnGitHub(undefined, 'connection')
+    for (const step of ['connection check', 'read mcp_dashboard_operations']) {
+      db.failing = [step]
+      expect(await askAsAgent()).toMatchObject({ statusCode: 502, body: { error: expect.stringContaining('Try again with the same flowId') } })
+      expect((await askAsAgent()).statusCode).toBe(200)
+    }
+    db.flows[0].created_at = new Date(0).toISOString()
+    expect(await askAsAgent()).toMatchObject({ statusCode: 409, body: { error: expect.stringContaining('Request a new installation flow') } })
+  })
+
   it.each([
     ['linear' as const, 'Acme Linear', { workspace_id: 'w', container_id: 't', container_name: 'WEB · Web', granted_scopes: 'read,write' }],
     ['jira' as const, 'Acme Jira', { workspace_id: 'cloud', container_id: '100', container_name: 'WEB · Web' }],
@@ -341,6 +369,18 @@ describe.each(['linear', 'jira'] as const)('a %s confirmation', (name) => {
     expect(connected()).toHaveLength(1)
   })
 
+  it('stays unusable after a disconnect that failed and was tried again', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    const confirmation = await review()
+    await confirm(confirmation)
+    db.failing = ['update project_integrations']
+    expect((await disconnect(name)).statusCode).toBe(502)
+    expect(connected()).toHaveLength(1)
+    expect((await disconnect(name)).statusCode).toBe(204)
+    expect((await confirm(confirmation)).statusCode).toBe(409)
+    expect(connected()).toEqual([])
+  })
+
   it('never replaces a newer connection, first time or reconnecting', async () => {
     for (let round = 0; round < 2; round++) {
       const older = await review(), newer = await review()
@@ -361,7 +401,49 @@ describe.each(['linear', 'jira'] as const)('a %s confirmation', (name) => {
   })
 })
 
+describe.each(['linear', 'jira'] as const)('a %s destination change', (name) => {
+  /** Chooses a destination, but lets something else finish while the provider answers. */
+  const chooseDuring = async (meanwhile: () => Promise<unknown>) => {
+    let asked = () => {}, answer = () => {}
+    const waiting = new Promise<void>((resolve) => { asked = resolve }), answered = new Promise<void>((resolve) => { answer = resolve })
+    const request = globalThis.fetch
+    vi.stubGlobal('fetch', async (...args: Parameters<typeof fetch>) => { asked(); await answered; return request(...args) })
+    const change = call(name === 'linear' ? linear : jira, { method: 'PATCH', query: { projectId: 'web' }, headers: starter, body: { containerId: name === 'linear' ? 't' : 'cloud:100' } })
+    await waiting
+    vi.stubGlobal('fetch', request)
+    await meanwhile()
+    const saved = structuredClone(db.integrations)
+    answer()
+    const res = await change
+    expect(db.integrations).toEqual(saved)
+    return res
+  }
+  const connect = async () => complete('starter', { ...grantOf(await finishTracker(name)), confirmed: true })
+
+  it('writes nothing to a connection that was disconnected meanwhile', async () => {
+    await connect()
+    const res = await chooseDuring(() => disconnect(name))
+    expect(res).toMatchObject({ statusCode: 200, body: { connected: false, provider: name, destinations: [] } })
+  })
+
+  it('writes nothing to a connection that was replaced meanwhile', async () => {
+    await connect()
+    const res = await chooseDuring(async () => { await disconnect(name); await connect() })
+    expect(res).toMatchObject({ statusCode: 409, body: { error: expect.stringContaining('nothing was saved') } })
+    expect(connected()).toHaveLength(1)
+  })
+})
+
 describe('refusals', () => {
+  it('saves no account when the starter loses the admin role while the agent request is read', async () => {
+    const { confirmation } = (await complete('starter', grantOf(await finishInstallOnGitHub(undefined, 'connection')))).body
+    vi.mocked(getProjectMember).mockClear().mockResolvedValueOnce({ role: 'admin' } as never).mockResolvedValueOnce({ role: 'admin' } as never).mockResolvedValue({ role: 'member' } as never)
+    const res = await complete('starter', { confirmation })
+    expect(res.statusCode).toBe(403)
+    expect(res.body.error).toContain('project admin')
+    nothing()
+  })
+
   it.each(attempts)('saves nothing for %s when the starter loses the admin role while the provider answers', async (_name, finish) => {
     const grant = grantOf(await finish())
     const answer = provider.getMockImplementation()!
@@ -399,7 +481,8 @@ describe('refusals', () => {
       expect(res.body.error).toContain('give the CRRT app access to a repository, then start again')
       expect(res.body).not.toHaveProperty('installationToken')
     }
-    expect(await agentResult()).toMatchObject({ state: 'pending' })
+    // Final for the agent too, instead of waiting until the request expires.
+    expect(await agentResult()).toMatchObject({ state: 'verified', repositories: [] })
     // Remembered, so starting again offers this account.
     expect(db.installations).toHaveLength(1)
   })

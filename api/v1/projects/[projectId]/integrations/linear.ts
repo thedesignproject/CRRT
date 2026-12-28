@@ -62,10 +62,15 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       const containerId = typeof req.body?.containerId === 'string' ? req.body.containerId : ''
       const team = workspace.teams.find((candidate) => candidate.id === containerId)
       if (!team) return jsonError(req, res, 400, 'invalid_linear_team')
-      await updateProjectIntegrationDestination(projectKey, 'linear', team.id, `${team.key} · ${team.name}`)
+      await updateProjectIntegrationDestination(integration.id, team.id, `${team.key} · ${team.name}`)
     }
 
     const current = await getProjectIntegration(projectKey, 'linear')
+    if (req.method === 'PATCH' && current?.id !== integration.id) {
+      if (current) return jsonError(req, res, 409, 'This connection was changed in the meantime, so nothing was saved. Reload it, then try again.')
+      setCors(req, res, METHODS)
+      return res.status(200).json({ connected: false, provider: 'linear', destinations: [] })
+    }
     setCors(req, res, METHODS)
     res.setHeader('Cache-Control', 'no-store')
     return res.status(200).json({

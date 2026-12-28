@@ -104,7 +104,7 @@ describe('Linear project integration API', () => {
     res = mockRes()
     await call({ method: 'PATCH', query: { projectId: 'p' }, body: { containerId: 'product' }, headers: {} }, res)
     expect(res.statusCode).toBe(200)
-    expect(updateProjectIntegrationDestination).toHaveBeenCalledWith('p', 'linear', 'product', 'PROD · Product')
+    expect(updateProjectIntegrationDestination).toHaveBeenCalledWith('integration', 'product', 'PROD · Product')
     expect(res.body).toMatchObject({ connected: true, selectedDestinationId: 'product' })
   })
 
@@ -163,6 +163,11 @@ describe('Linear project integration API', () => {
     expect(res.statusCode).toBe(400)
 
     vi.mocked(getProjectIntegration).mockResolvedValueOnce(integration as never).mockResolvedValueOnce(null)
+    res = mockRes()
+    await call({ method: 'GET', query: { projectId: 'p' }, headers: {} }, res)
+    expect(res.body).toMatchObject({ connected: false, workspace: 'Acme' })
+
+    vi.mocked(getProjectIntegration).mockResolvedValueOnce(integration as never).mockResolvedValueOnce({ ...integration, containerId: null, workspaceName: null } as never)
     const values: unknown[] = ['web', 'web', null]
     const body = { get containerId() { return values.shift() } }
     res = mockRes()

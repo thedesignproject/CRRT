@@ -128,7 +128,7 @@ describe('<JiraIntegrationSettings />', () => {
     vi.mocked(getJiraIntegration)
       .mockResolvedValueOnce({ provider: 'jira', connected: false, destinations: [] })
       .mockResolvedValue({ provider: 'jira', connected: false, destinations: [], authorizeUrl })
-    const popup = { closed: false, close: vi.fn() } as unknown as Window
+    const popup = { closed: false, close: vi.fn(), postMessage: vi.fn() } as unknown as Window
     vi.spyOn(window, 'open').mockReturnValue(popup)
     render(<JiraIntegrationSettings {...props} />)
     await act(async () => {})
@@ -137,6 +137,8 @@ describe('<JiraIntegrationSettings />', () => {
     const receive = (data: unknown, source: Window = popup) =>
       act(async () => { window.dispatchEvent(new MessageEvent('message', { origin: window.location.origin, source, data })) })
     await receive(null)
+    await receive({ type: 'crrt:connect-ready', provider: 'jira', attempt: 'another attempt' })
+    expect(popup.postMessage).not.toHaveBeenCalled()
     await receive({ ...grant, type: 'other' })
     await receive({ type: 'crrt:connect', ...grant, provider: 'github' })
     await receive({ type: 'crrt:connect', ...grant }, window)

@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto'
+import { parsePlanFailure } from './billing/plan-errors.js'
 import { getPrivilegedHeaders, getServiceSupabase } from './supabase.js'
 import { issueScreenshotUrl } from './issue-screenshot.js'
 import {
@@ -1446,17 +1447,16 @@ export async function saveProjectIntegration(input: {
   if ((await getProjectIntegration(input.projectKey, input.provider))?.id !== input.id) throw new Error('integration_changed')
 }
 
+/** Destination changes apply only to the connection `id` they were chosen for. */
 export async function updateProjectIntegrationDestination(
-  projectKey: string,
-  provider: ExternalIntegrationProvider,
+  id: string,
   containerId: string,
   containerName: string,
 ) {
   const { data, error } = await getSupabase()
     .from('project_integrations')
     .update({ container_id: containerId, container_name: containerName, updated_at: new Date().toISOString() } as never)
-    .eq('project_key', projectKey)
-    .eq('provider', provider)
+    .eq('id', id)
     .select(PROJECT_INTEGRATION_COLUMNS)
     .maybeSingle()
   if (error) throw new Error(error.message)
@@ -1464,8 +1464,7 @@ export async function updateProjectIntegrationDestination(
 }
 
 export async function updateProjectIntegrationWorkspaceDestination(input: {
-  projectKey: string
-  provider: ExternalIntegrationProvider
+  id: string
   workspaceId: string
   workspaceName: string
   containerId: string
@@ -1480,8 +1479,7 @@ export async function updateProjectIntegrationWorkspaceDestination(input: {
       container_name: input.containerName,
       updated_at: new Date().toISOString(),
     } as never)
-    .eq('project_key', input.projectKey)
-    .eq('provider', input.provider)
+    .eq('id', input.id)
     .select(PROJECT_INTEGRATION_COLUMNS)
     .maybeSingle()
   if (error) throw new Error(error.message)
@@ -1527,7 +1525,9 @@ export async function deleteProjectIntegration(projectKey: string, provider: Ext
     updated_at: new Date().toISOString(),
   } as never).eq('project_key', projectKey).eq('provider', provider)
   if (!error) return
-  // A lapsed plan refuses updates (and new connections), but people can always disconnect.
+  if (parsePlanFailure(error.message)?.resource !== 'subscription') throw new Error(error.message)
+  // A lapsed plan refuses updates and new connections, but people can always disconnect.
+  // shortcut: this drops the version, so a confirmation from the last 10 minutes works again if the plan resumes; keep versions in their own table if that matters.
   const removed = await getSupabase().from('project_integrations').delete().eq('project_key', projectKey).eq('provider', provider)
   if (removed.error) throw new Error(removed.error.message)
 }

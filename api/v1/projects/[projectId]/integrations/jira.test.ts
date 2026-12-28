@@ -100,7 +100,7 @@ describe('Jira project integration API', () => {
     await call({ method: 'PATCH', query: { projectId: 'p' }, body: { containerId: 'cloud:100' }, headers: {} }, res)
     expect(res.statusCode).toBe(200)
     expect(updateProjectIntegrationWorkspaceDestination).toHaveBeenCalledWith({
-      projectKey: 'p', provider: 'jira', workspaceId: 'cloud', workspaceName: 'Acme Jira',
+      id: 'integration', workspaceId: 'cloud', workspaceName: 'Acme Jira',
       containerId: '100', containerName: 'WEB · Website',
     })
   })

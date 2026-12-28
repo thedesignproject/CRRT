@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { Button } from '@crrt/ui/components/button'
 import { finishConnection, reviewConnection, type ConnectionReview, type FinishedConnection } from '../api'
+import { attemptId } from '../hooks/useConnectionPopup'
 import { connectionRefusal, heldConnection, leaveRefusedConnection, takeConnection } from '../lib/connection-link'
 import { route } from '../lib/routes'
 import { GitHubRepositorySettings } from './GitHubRepositorySettings'
@@ -8,7 +9,7 @@ import { LoginPage } from './LoginPage'
 import { Spinner } from './primitives'
 
 const PROVIDERS = { github: 'GitHub', linear: 'Linear', jira: 'Jira' }
-// The dashboard closes this window as soon as it accepts the result.
+// How long the dashboard that opened this window has to ask for the result.
 const HANDOFF_MS = 1500
 
 /**
@@ -25,10 +26,24 @@ export function ConnectPage({ apiBase, accessToken, email }: { apiBase: string; 
 
   useEffect(() => {
     if (!handingOff) return
-    window.opener.postMessage({ type: 'crrt:connect', ...heldConnection() }, window.location.origin)
+    const opener = window.opener as Window
+    const attempt = attemptId(heldConnection()!.state)
+    function onMessage(event: MessageEvent) {
+      if (event.origin !== window.location.origin || event.source !== opener) return
+      const message = event.data as { type?: string; attempt?: string } | null
+      if (message?.type !== 'crrt:connect-request' || message.attempt !== attempt) return
+      // Whoever takes the result finishes it: after this, no review can start here.
+      const grant = takeConnection()
+      if (grant) opener.postMessage({ type: 'crrt:connect', ...grant }, window.location.origin)
+    }
+    window.addEventListener('message', onMessage)
+    opener.postMessage({ type: 'crrt:connect-ready', provider, attempt }, window.location.origin)
     const timer = window.setTimeout(() => setHandingOff(false), HANDOFF_MS)
-    return () => window.clearTimeout(timer)
-  }, [handingOff])
+    return () => {
+      window.clearTimeout(timer)
+      window.removeEventListener('message', onMessage)
+    }
+  }, [handingOff, provider])
 
   useEffect(() => {
     if (handingOff || !accessToken) return
@@ -51,7 +66,7 @@ export function ConnectPage({ apiBase, accessToken, email }: { apiBase: string; 
       const { message, status } = cause as Error & { status?: number }
       setError(status ? message : 'CRRT could not be reached. Try again.')
       // Refused for good. Anything else, such as a lost connection, can be tried again.
-      if (status && status >= 400 && status < 500 && status !== 401) setReview(null)
+      if (status && status >= 400 && status < 500 && status !== 401) { setReview(null); leaveRefusedConnection(message) }
     } finally {
       setBusy(false)
     }

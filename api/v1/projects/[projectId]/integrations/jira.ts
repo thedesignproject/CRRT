@@ -60,8 +60,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       const destination = destinations.find((candidate) => candidate.id === destinationId)
       if (!destination) return jsonError(req, res, 400, 'invalid_jira_project')
       await updateProjectIntegrationWorkspaceDestination({
-        projectKey,
-        provider: 'jira',
+        id: integration.id,
         workspaceId: destination.cloudId,
         workspaceName: destination.siteName,
         containerId: destination.projectId,
@@ -70,6 +69,11 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     }
 
     const current = await getProjectIntegration(projectKey, 'jira')
+    if (req.method === 'PATCH' && current?.id !== integration.id) {
+      if (current) return jsonError(req, res, 409, 'This connection was changed in the meantime, so nothing was saved. Reload it, then try again.')
+      setCors(req, res, METHODS)
+      return res.status(200).json({ connected: false, provider: 'jira', destinations: [] })
+    }
     setCors(req, res, METHODS)
     res.setHeader('Cache-Control', 'no-store')
     return res.status(200).json({

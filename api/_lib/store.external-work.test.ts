@@ -102,29 +102,32 @@ describe('external integration persistence', () => {
   })
 
   it('updates destinations and tokens with nullable results and errors', async () => {
-    queue(
+    const builders = queue(
       { data: integrationRow, error: null }, { data: null, error: null }, { data: null, error: { message: 'destination failed' } },
       { data: integrationRow, error: null }, { data: null, error: null }, { data: null, error: { message: 'workspace destination failed' } },
       { data: integrationRow, error: null }, { data: null, error: null }, { data: null, error: { message: 'token failed' } },
     )
-    await expect(updateProjectIntegrationDestination('project', 'linear', 'team', 'WEB · Web')).resolves.toMatchObject({ containerName: 'WEB · Web' })
-    await expect(updateProjectIntegrationDestination('project', 'linear', 'team', 'WEB · Web')).resolves.toBeNull()
-    await expect(updateProjectIntegrationDestination('project', 'linear', 'team', 'WEB · Web')).rejects.toThrow('destination failed')
+    await expect(updateProjectIntegrationDestination('integration', 'team', 'WEB · Web')).resolves.toMatchObject({ containerName: 'WEB · Web' })
+    await expect(updateProjectIntegrationDestination('integration', 'team', 'WEB · Web')).resolves.toBeNull()
+    await expect(updateProjectIntegrationDestination('integration', 'team', 'WEB · Web')).rejects.toThrow('destination failed')
     const destination = {
-      projectKey: 'project', provider: 'jira' as const, workspaceId: 'cloud', workspaceName: 'Acme Jira',
+      id: 'integration', workspaceId: 'cloud', workspaceName: 'Acme Jira',
       containerId: '100', containerName: 'WEB · Website',
     }
     await expect(updateProjectIntegrationWorkspaceDestination(destination)).resolves.toMatchObject({ id: 'integration' })
     await expect(updateProjectIntegrationWorkspaceDestination(destination)).resolves.toBeNull()
     await expect(updateProjectIntegrationWorkspaceDestination(destination)).rejects.toThrow('workspace destination failed')
+    // Only ever the connection it was chosen for.
+    for (const builder of builders.slice(0, 6)) expect(builder.eq).toHaveBeenCalledExactlyOnceWith('id', 'integration')
     const tokens = { id: 'integration', accessTokenCiphertext: 'new', refreshTokenCiphertext: null, tokenExpiresAt: null }
     await expect(updateProjectIntegrationTokens({ ...tokens, grantedScopes: 'read,write' })).resolves.toMatchObject({ id: 'integration' })
     await expect(updateProjectIntegrationTokens(tokens)).resolves.toBeNull()
     await expect(updateProjectIntegrationTokens(tokens)).rejects.toThrow('token failed')
   })
 
-  it('erases credentials on disconnect, and still disconnects when updates are refused', async () => {
-    const refused = { data: null, error: { message: 'plan lapsed' } }
+  it('erases credentials on disconnect, and removes the row only when a lapsed plan refuses updates', async () => {
+    const planRefusal = (resource: string) => ({ data: null, error: { message: `cloud_plan_limit:${JSON.stringify({ code: 'plan_limit', resource, usage: 0, limit: null, resetAt: null, action: 'manage_billing' })}` } })
+    const refused = planRefusal('subscription')
     const [erase] = queue({ data: null, error: null })
     await expect(deleteProjectIntegration('project', 'linear')).resolves.toBeUndefined()
     expect(erase.update).toHaveBeenCalledWith(expect.objectContaining({ id: expect.not.stringMatching(/^integration$/), access_token_ciphertext: '', refresh_token_ciphertext: null, workspace_name: '', container_id: null }))
@@ -134,6 +137,14 @@ describe('external integration persistence', () => {
     await expect(deleteProjectIntegration('project', 'linear')).resolves.toBeUndefined()
     expect(remove.delete).toHaveBeenCalledOnce()
     await expect(deleteProjectIntegration('project', 'linear')).rejects.toThrow('delete failed')
+
+    for (const failure of [{ data: null, error: { message: 'statement timeout' } }, planRefusal('comments')]) {
+      vi.mocked(getServiceSupabase).mockReset()
+      const [failed] = queue(failure, { data: null, error: null })
+      await expect(deleteProjectIntegration('project', 'linear')).rejects.toThrow(failure.error.message)
+      expect(failed.delete).not.toHaveBeenCalled()
+      expect(getServiceSupabase).toHaveBeenCalledOnce()
+    }
   })
 
   it('maps, misses, and rejects external-work reads', async () => {
