@@ -42,6 +42,21 @@ it('trusts forwarding headers only on Vercel and rejects missing, multiple or in
   vi.stubEnv('VERCEL', '')
   await expect(reserveTranscription({ headers: {} } as any, 1)).rejects.toMatchObject({ status: 503 })
 })
+it.each(['development', undefined])('uses the socket peer on Vercel when VERCEL_ENV is %s', async environment => {
+  vi.stubEnv('VERCEL', '1')
+  vi.stubEnv('VERCEL_ENV', environment)
+  await reserveTranscription(request({ 'x-forwarded-for': '198.51.100.1' }), 1)
+  const identity = m.rpc.mock.lastCall![1].p_client
+  for (const value of ['198.51.100.2', undefined, 'bad']) {
+    await reserveTranscription(request({ 'x-forwarded-for': value }), 1)
+    expect(m.rpc.mock.lastCall![1].p_client).toBe(identity)
+  }
+  await reserveTranscription(request({ 'x-forwarded-for': '198.51.100.1' }, '192.0.2.2'), 1)
+  expect(m.rpc.mock.lastCall![1].p_client).not.toBe(identity)
+  m.rpc.mockClear()
+  await expect(reserveTranscription({ headers: { 'x-forwarded-for': '198.51.100.1' }, socket: {} } as any, 1)).rejects.toMatchObject({ status: 503 })
+  expect(m.rpc).not.toHaveBeenCalled()
+})
 it('fails closed for missing secrets and bad configuration, and accepts explicit positive limits', async () => {
   vi.stubEnv('SHARE_TOKEN_SECRET', '')
   await expect(reserveTranscription(request(), 1)).rejects.toMatchObject({ status: 503 })

@@ -171,7 +171,7 @@ describe('Product Audit API', () => {
   it.each([
     { vercel: '', environment: 'production' },
     { vercel: '1', environment: 'development' },
-    { vercel: '1', environment: '' },
+    { vercel: '1', environment: undefined },
   ])('uses only the canonical socket peer outside a hosted deployment (%j)', async ({ vercel, environment }) => {
     vi.stubEnv('VERCEL', vercel)
     vi.stubEnv('VERCEL_ENV', environment)
@@ -186,7 +186,36 @@ describe('Product Audit API', () => {
     expect(createAuditRun).toHaveBeenCalledWith(expect.objectContaining({ ipHash: 'ip-hash' }))
   })
 
-  it.each([undefined, ['192.0.2.1'], ['192.0.2.1', '192.0.2.2'], '192.0.2.1, 192.0.2.2', 'bad', 'fe80::1%en0', ''])(
+  it.each([
+    ['2001:db8::c000:201', '2001:db8::192.0.2.1', '2001:DB8:0:0:0:0:192.0.2.1', '2001:0db8:0:0:0:0:c000:0201'],
+    ['64:ff9b::192.0.2.1', '64:ff9b::c000:201', '64:ff9b:0:0:0:0:192.0.2.1', '0064:FF9B::C000:0201'],
+    ['192.0.2.1', '::ffff:192.0.2.1', '::ffff:c000:201', '0:0:0:0:0:FFFF:192.0.2.1'],
+  ])('counts every spelling of %s against one anonymous quota', async (...spellings) => {
+    const used = new Map<unknown, number>()
+    vi.mocked(hashAuditIp).mockImplementation(ip => `hash:${ip}`)
+    vi.mocked(createAuditRun).mockImplementation(async ({ ipHash }) => {
+      const count = (used.get(ipHash) ?? 0) + 1
+      used.set(ipHash, count)
+      return count > 3 ? { status: 'rate_limited' } : { status: 'created', auditId }
+    })
+    for (const hosted of [true, false]) {
+      used.clear()
+      vi.mocked(startAuditExecution).mockClear()
+      vi.stubEnv('VERCEL', hosted ? '1' : '')
+      vi.stubEnv('VERCEL_ENV', hosted ? 'production' : '')
+      const codes: number[] = []
+      for (const ip of spellings) {
+        codes.push((await call(createHandler, createReq(undefined, {
+          'idempotency-key': 'spelling', 'x-forwarded-for': hosted ? ip : undefined,
+        }, hosted ? '203.0.113.1' : ip))).statusCode)
+      }
+      expect(codes).toEqual([202, 202, 202, 429])
+      expect(used.size).toBe(1)
+      expect(startAuditExecution).toHaveBeenCalledTimes(3)
+    }
+  })
+
+  it.each([undefined, ['192.0.2.1'], ['192.0.2.1', '192.0.2.2'], '192.0.2.1, 192.0.2.2', 'bad', 'fe80::1%en0', '2001:db8::192.0.2.256', '[2001:db8::1]:443', ''])(
     'rejects missing or malformed Vercel ingress identity without falling back (%j)', async value => {
       vi.stubEnv('VERCEL', '1')
       vi.stubEnv('VERCEL_ENV', 'production')
