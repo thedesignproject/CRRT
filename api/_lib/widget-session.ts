@@ -91,16 +91,23 @@ export async function requireWidgetSession(req: VercelRequest, connectionId: str
   return data
 }
 
-export async function revokeWidgetSession(req: VercelRequest) {
+export async function revokeWidgetSession(req: VercelRequest, connectionId: string | null = null) {
   const { tokenHash, origin } = widgetCredential(req)
   const db = getServiceSupabase()
-  // Read the table, not read_widget_session: inactive accounts must still be able to sign out.
-  const lookup = await db.from('widget_auth_sessions').select('project_key').eq('token_hash', tokenHash)
-    .eq('origin', origin).is('storybook_connection_id', null).gt('expires_at', new Date().toISOString()).maybeSingle()
-  if (lookup.error) throw new Error('Widget session lookup failed')
-  if (!lookup.data) throw new WidgetSessionError(401, 'Sign in to CRRT again')
-  await assertWidgetProject(lookup.data.project_key, origin)
-  const { error } = await db.from('widget_auth_sessions').delete().eq('token_hash', tokenHash)
+  // Website logout keeps its live-session and project checks. A Storybook session
+  // can be surrendered even after the connection or project access changes.
+  if (connectionId === null) {
+    // Read the table, not read_widget_session: inactive accounts must still be able to sign out.
+    const lookup = await db.from('widget_auth_sessions').select('project_key').eq('token_hash', tokenHash)
+      .eq('origin', origin).is('storybook_connection_id', null).gt('expires_at', new Date().toISOString()).maybeSingle()
+    if (lookup.error) throw new Error('Widget session lookup failed')
+    if (!lookup.data) throw new WidgetSessionError(401, 'Sign in to CRRT again')
+    await assertWidgetProject(lookup.data.project_key, origin)
+  }
+  const query = db.from('widget_auth_sessions').delete().eq('token_hash', tokenHash).eq('origin', origin)
+  const { error } = await (connectionId === null
+    ? query.is('storybook_connection_id', null)
+    : query.eq('storybook_connection_id', connectionId))
   if (error) throw new Error('Widget sign-out failed')
 }
 
