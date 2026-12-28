@@ -20,13 +20,15 @@ import './style.css'
 
 type Response = { ok: true; data?: unknown } | { ok: false; error: string }
 
-async function send(message: AuthMessage | HostedAuthMessage | { type: 'comment:activate' } | { type: 'record:open' }) {
+async function send(message: AuthMessage | HostedAuthMessage | { type: 'comment:activate' | 'record:open'; tabId?: number }) {
   const response = await browser.runtime.sendMessage(message) as Response
   if (!response?.ok) throw new Error(response?.error || 'Extension background is unavailable')
   return response.data
 }
 
 export function Popup() {
+  // Set when the popup opens in its own window: the page it was opened from.
+  const tabId = Number(new URLSearchParams(location.search).get('tab')) || undefined
   const [disclosureAccepted, setDisclosureAccepted] = useState<boolean | null>(null)
   const [session, setSession] = useState<SessionSummary | null>(null)
   const [error, setError] = useState('')
@@ -38,7 +40,7 @@ export function Popup() {
 
   async function loadWorkspace(nextSession: SessionSummary | null, currentPageUrl?: string | null) {
     // The tab URL is local and immediate; show it before waiting on the network.
-    const resolvedPageUrl = currentPageUrl === undefined ? await getCurrentTabUrl() : currentPageUrl
+    const resolvedPageUrl = currentPageUrl === undefined ? await getCurrentTabUrl(tabId) : currentPageUrl
     setPageUrl(resolvedPageUrl)
     setSession(nextSession)
     if (!nextSession) {
@@ -66,7 +68,7 @@ export function Popup() {
       .then(async (accepted) => {
         setDisclosureAccepted(accepted)
         if (!accepted) return
-        const [nextSession, currentPageUrl] = await Promise.all([send({ type: 'auth:get' }) as Promise<SessionSummary | null>, getCurrentTabUrl()])
+        const [nextSession, currentPageUrl] = await Promise.all([send({ type: 'auth:get' }) as Promise<SessionSummary | null>, getCurrentTabUrl(tabId)])
         await loadWorkspace(nextSession, currentPageUrl)
       })
       .catch((e) => setError(e instanceof Error ? e.message : 'Could not load CRRT'))
@@ -103,14 +105,14 @@ export function Popup() {
 
   async function activate() {
     setBusy(true); setError('')
-    try { await send({ type: 'comment:activate' }); window.close() }
+    try { await send({ type: 'comment:activate', tabId }); window.close() }
     catch (e) { setError(e instanceof Error ? e.message : 'Could not start commenting') }
     finally { setBusy(false) }
   }
 
   async function record() {
     setBusy(true); setError('')
-    try { await send({ type: 'record:open' }); window.close() }
+    try { await send({ type: 'record:open', tabId }); window.close() }
     catch (e) { setError(e instanceof Error ? e.message : 'Could not open CRRT Record') }
     finally { setBusy(false) }
   }

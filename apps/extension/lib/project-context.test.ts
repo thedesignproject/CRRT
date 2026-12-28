@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 const storageState = vi.hoisted(() => ({} as Record<string, unknown>))
 const local = vi.hoisted(() => ({ get: vi.fn(), set: vi.fn(), remove: vi.fn() }))
-const tabs = vi.hoisted(() => ({ query: vi.fn() }))
+const tabs = vi.hoisted(() => ({ query: vi.fn(), get: vi.fn() }))
 vi.mock('wxt/browser', () => ({ browser: { storage: { local }, tabs } }))
 
 import {
@@ -144,5 +144,13 @@ describe('extension project context', () => {
     await expect(getCurrentTabUrl()).resolves.toBe('https://example.com/path')
     tabs.query.mockResolvedValueOnce([{ url: 'chrome://settings' }])
     await expect(getCurrentTabUrl()).resolves.toBeNull()
+  })
+
+  it('reads the URL of a chosen tab, or nothing once it is gone', async () => {
+    tabs.get.mockResolvedValueOnce({ url: 'https://example.com/path' }).mockRejectedValueOnce(new Error('No tab with id: 7'))
+    await expect(getCurrentTabUrl(7)).resolves.toBe('https://example.com/path')
+    await expect(getCurrentTabUrl(7)).resolves.toBeNull()
+    expect(tabs.get).toHaveBeenCalledWith(7)
+    expect(tabs.query).not.toHaveBeenCalled()
   })
 })

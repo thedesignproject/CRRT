@@ -126,8 +126,51 @@ it.each([
   browser.storage.local.get.mockResolvedValue({})
   unavailable()
   state.command('start-recording')
-  await vi.waitFor(() => expect(browser.windows.create).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ url: 'chrome-extension://extension-id/popup.html', type: 'popup' })))
+  await vi.waitFor(() => expect(browser.windows.create).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ url: 'chrome-extension://extension-id/popup.html?tab=7', type: 'popup' })))
   expect(state.session).toEqual({})
+})
+
+it.each([
+  ['the page it was opened from', { id: 7, url: 'https://example.com' }, [[12, { url: 'chrome-extension://extension-id/popup.html?tab=7' }]]],
+  ['a page without web access', { id: 8, url: 'chrome://newtab' }, [[12, { url: 'chrome-extension://extension-id/popup.html' }]]],
+  ['the notice window itself', { id: 12, url: 'chrome-extension://extension-id/popup.html?tab=7' }, []],
+])('reuses an open notice window when asked again from %s', async (_, tab, updates) => {
+  browser.storage.local.get.mockResolvedValue({})
+  browser.action.openPopup = undefined
+  browser.tabs.query.mockResolvedValue([tab])
+  browser.runtime.getContexts.mockResolvedValue([{ tabId: 9 }, { documentUrl: 'chrome-extension://extension-id/popup.html?tab=7', tabId: 12, windowId: 4 }])
+  state.command('start-recording')
+  await vi.waitFor(() => expect(browser.windows.update).toHaveBeenCalledWith(4, { focused: true }))
+  expect(browser.tabs.update.mock.calls).toEqual(updates)
+  expect(browser.windows.create).not.toHaveBeenCalled()
+})
+
+it('reports unexpected shortcut errors but not the expected notice', async () => {
+  const log = vi.spyOn(console, 'error').mockImplementation(() => {})
+  browser.storage.local.get.mockResolvedValue({})
+  state.command('start-recording')
+  await vi.waitFor(() => expect(browser.action.openPopup).toHaveBeenCalled())
+  await new Promise((resolve) => setTimeout(resolve))
+  expect(log).not.toHaveBeenCalled()
+  const failure = new Error('No window could be opened')
+  browser.action.openPopup = undefined
+  browser.windows.create.mockRejectedValue(failure)
+  state.command('start-recording')
+  await vi.waitFor(() => expect(log).toHaveBeenCalledExactlyOnceWith(failure))
+  log.mockRestore()
+})
+
+it.each(['record:open', 'comment:activate'])('accepts a chosen tab for %s from our own pages only', async (type) => {
+  accept()
+  browser.tabs.query.mockResolvedValue([{ id: 7, url: 'https://example.com' }])
+  await expect(send({ type, tabId: 8 }, { ...surface, url: 'https://example.com' })).resolves.toEqual({ ok: true })
+  expect(browser.scripting.executeScript).toHaveBeenLastCalledWith(expect.objectContaining({ target: { tabId: 7 } }))
+  expect(browser.tabs.update).not.toHaveBeenCalled()
+  state.session = {}
+  await expect(send({ type, tabId: 8 }, extensionPage('popup'))).resolves.toEqual({ ok: true })
+  expect(browser.scripting.executeScript).toHaveBeenLastCalledWith(expect.objectContaining({ target: { tabId: 8 } }))
+  expect(browser.tabs.update).toHaveBeenCalledWith(8, { active: true })
+  expect(browser.windows.update).toHaveBeenCalledWith(2, { focused: true })
 })
 
 describe.each(refused)('a recording in progress when the notice is %s', (_, disclosure) => {

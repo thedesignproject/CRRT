@@ -128,6 +128,7 @@ describe('extension background', () => {
     expect(browser.action.openPopup).toHaveBeenCalledOnce()
     expect(browser.scripting.executeScript).not.toHaveBeenCalled()
     expect(browser.windows.create).not.toHaveBeenCalled()
+    browser.tabs.query.mockResolvedValueOnce([{ id: 9, url: 'chrome-extension://extension-id/record.html' }]).mockResolvedValueOnce([{ id: 9 }])
     browser.action.openPopup.mockRejectedValue(new Error('Browser window has no toolbar.'))
     await expect(send({ type: 'auth:open-popup' })).resolves.toEqual({ ok: true })
     expect(browser.windows.create).toHaveBeenCalledWith(expect.objectContaining({ url: 'chrome-extension://extension-id/popup.html', type: 'popup' }))

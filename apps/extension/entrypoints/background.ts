@@ -77,18 +77,46 @@ function activeTabState(value: unknown): value is ActiveTabState {
   )
 }
 
-async function currentWebTab() {
+async function focusTab(tab: { id?: number; windowId?: number }) {
+  await browser.tabs.update(tab.id!, { active: true })
+  if (typeof tab.windowId === 'number') await browser.windows.update(tab.windowId, { focused: true })
+}
+
+// Only our own pages may name a tab: the popup's window names the page it was opened from.
+async function requestedTab(tabId: unknown, sender: unknown) {
+  if (isExtensionPage(sender) && Number.isInteger(tabId)) {
+    const tab = await browser.tabs.get(tabId as number).catch(() => undefined)
+    if (tab && webOrigin(tab.url)) {
+      await focusTab(tab)
+      return tab
+    }
+  }
   const [tab] = await browser.tabs.query({ active: true, currentWindow: true })
+  return tab
+}
+
+async function currentWebTab(tabId: unknown, sender: unknown) {
+  const tab = await requestedTab(tabId, sender)
   const origin = webOrigin(tab?.url)
   if (typeof tab?.id !== 'number' || !origin) throw new Error('Open a regular web page to start commenting')
   return { id: tab.id, origin }
 }
 
+const recordingNoticeNeeded = 'Review the CRRT privacy summary before recording'
+
 async function openPopup() {
   try { await browser.action.openPopup() }
   catch {
     // Chrome before 127 cannot open the popup here, and a window without a toolbar has none.
-    await browser.windows.create({ url: browser.runtime.getURL('/popup.html' as any), type: 'popup', width: 400, height: 720 })
+    const popup = browser.runtime.getURL('/popup.html' as any)
+    const [tab] = await browser.tabs.query({ active: true, currentWindow: true })
+    const url = webOrigin(tab?.url) ? `${popup}?tab=${tab!.id}` : popup
+    const open = (await browser.runtime.getContexts({ contextTypes: ['TAB'] })).find((context) => context.documentUrl?.startsWith(popup))
+    if (!open) await browser.windows.create({ url, type: 'popup', width: 400, height: 720 })
+    else {
+      if (tab?.id !== open.tabId) await browser.tabs.update(open.tabId, { url })
+      await browser.windows.update(open.windowId, { focused: true })
+    }
   }
 }
 
@@ -96,22 +124,20 @@ async function requireRecordingDisclosure() {
   // An unreadable choice counts as not accepted; the popup shows why with the notice.
   if (await hasAcceptedDisclosure().catch(() => false)) return
   await openPopup()
-  throw new Error('Review the CRRT privacy summary before recording')
+  throw new Error(recordingNoticeNeeded)
 }
 
-async function openRecorder(signal: AbortSignal, allowStandalone = false) {
+async function openRecorder(signal: AbortSignal, allowStandalone = false, tabId?: unknown, sender?: unknown) {
   // Serialize entry points so two rapid clicks cannot replace an unsaved session.
   return withRecordingOperation(signal, async () => {
     const previous = await recordingSession()
     signal.throwIfAborted()
     if (previous) {
-      const target = await browser.tabs.get(previous.controllerTabId ?? previous.tabId)
-      await browser.tabs.update(target.id!, { active: true })
-      if (typeof target.windowId === 'number') await browser.windows.update(target.windowId, { focused: true })
+      await focusTab(await browser.tabs.get(previous.controllerTabId ?? previous.tabId))
       return previous
     }
     await requireRecordingDisclosure()
-    const [tab] = await browser.tabs.query({ active: true, currentWindow: true })
+    const tab = await requestedTab(tabId, sender)
     if (typeof tab?.id !== 'number' || !webOrigin(tab.url)) {
       if (!allowStandalone) throw new Error('Open a regular web page to start recording')
       await browser.windows.create({ url: browser.runtime.getURL('/record.html' as any), type: 'popup', width: 1180, height: 820 })
@@ -467,9 +493,9 @@ async function clearNavigatedTab(tabId: number, pageUrl: string): Promise<void> 
   })
 }
 
-export async function activateCurrentTab(): Promise<void> {
+export async function activateCurrentTab(tabId?: unknown, sender?: unknown): Promise<void> {
   if (!await hasAcceptedDisclosure()) throw new Error('Review the CRRT privacy summary before commenting')
-  const tab = await currentWebTab()
+  const tab = await currentWebTab(tabId, sender)
   const key = activeTabKey(tab.id)
   const activation = await withTabOperation(tab.id, async () => {
     const stored = await browser.storage.session.get(key)
@@ -639,11 +665,11 @@ export default defineBackground(() => {
         return { ok: true }
       }
       if ((message as { type?: unknown } | null)?.type === 'comment:activate') {
-        await activateCurrentTab()
+        await activateCurrentTab((message as { tabId?: unknown }).tabId, sender)
         return { ok: true }
       }
       if ((message as { type?: unknown } | null)?.type === 'record:open') {
-        await openRecorder(signal, isExtensionPage(sender))
+        await openRecorder(signal, isExtensionPage(sender), (message as { tabId?: unknown }).tabId, sender)
         return { ok: true }
       }
       if ((message as { type?: unknown } | null)?.type === 'record:require-disclosure') {
@@ -735,6 +761,6 @@ export default defineBackground(() => {
   })
   browser.commands?.onCommand.addListener((command) => {
     /* v8 ignore next -- Chrome may dispatch other configured commands in future manifests */
-    if (command === 'start-recording') void openRecorder(recordingAuth.signal, true).catch(() => undefined)
+    if (command === 'start-recording') void openRecorder(recordingAuth.signal, true).catch((error) => { if (error.message !== recordingNoticeNeeded) console.error(error) })
   })
 })

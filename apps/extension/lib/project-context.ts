@@ -138,7 +138,9 @@ export async function setProjectForPage(pageUrl: string, project: ExtensionProje
   await browser.storage.local.set({ [hostProjectStorageKey(hostname)]: project })
 }
 
-export async function getCurrentTabUrl() {
-  const [tab] = await browser.tabs.query({ active: true, currentWindow: true })
+export async function getCurrentTabUrl(tabId?: number) {
+  const [tab] = tabId
+    ? [await browser.tabs.get(tabId).catch(() => undefined)]
+    : await browser.tabs.query({ active: true, currentWindow: true })
   return typeof tab?.url === 'string' && normalizePageHostname(tab.url) ? tab.url : null
 }
