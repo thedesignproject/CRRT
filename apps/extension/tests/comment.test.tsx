@@ -151,6 +151,10 @@ it('uses the selected project for authenticated extension comments', async () =>
     projectId: 'project', body: 'Project feedback', visibility: 'internal',
   }), undefined)
   expect(adapter.externalWork).toBeUndefined()
+  const owned = extensionComments({ publicKey: 'project', name: 'Storefront' }, 'shared', undefined, 'page', undefined, 'user-1')
+  await owned.update('c1', 'Updated'); await owned.remove('c1')
+  expect(updatePageComment).toHaveBeenCalledWith('c1', 'Updated', 'user-1')
+  expect(deletePageComment).toHaveBeenCalledWith('c1', 'user-1')
 
   const tracker = extensionComments({
     publicKey: 'project', name: 'Storefront', role: 'member', capabilities: ['integrations:send'],
