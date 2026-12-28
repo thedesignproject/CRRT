@@ -90,7 +90,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     })
   } catch (error) {
     if (error instanceof Error && error.message === 'integration_changed') {
-      return jsonError(req, res, 409, 'This connection was changed in the meantime, so nothing was saved. Reload it, then try again.')
+      return jsonError(req, res, 409, 'The connection changed. Reload settings and check the destination, then try again.')
     }
     const known = error instanceof Error && ['missing_jira_oauth_credentials', 'jira_reauthorization_required'].includes(error.message)
     if (!known) console.error('Jira project integration failed')

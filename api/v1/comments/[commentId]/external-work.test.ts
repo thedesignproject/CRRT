@@ -386,9 +386,50 @@ it.each([['linear', null], ['linear', { id: 'reconnected' }], ['jira', { workspa
   const res = response()
   await call({ ...post(), body: { provider, draft: { title: 'Title', body: 'Body' } } }, res)
   expect(res.statusCode).toBe(409)
-  expect(res.body).toEqual({ error: expect.stringContaining('nothing was sent') })
+  expect(res.body).toEqual({ error: expect.stringContaining('no issue was created'), code: 'integration_changed' })
   expect(beginTrackerDispatch).not.toHaveBeenCalled()
   expect(createLinearIssue).not.toHaveBeenCalled()
   expect(createJiraIssue).not.toHaveBeenCalled()
   expect(releaseCommentExternalWork).toHaveBeenCalledOnce()
+})
+
+describe('the connection the sender saw', () => {
+  const send = async (body: Record<string, unknown>) => {
+    const res = response()
+    await call({ ...post(), body: { provider: 'linear', draft: { title: 'Title', body: 'Body' }, ...body } }, res)
+    return res
+  }
+
+  it('comes with Linear and Jira drafts, but not GitHub ones', async () => {
+    for (const [provider, connection] of [['linear', 'integration:workspace:team'], ['jira', 'integration:cloud:100'], ['github', undefined]]) {
+      const res = response()
+      await call({ method: 'GET', query: { commentId: 'c', provider }, headers: {} }, res)
+      expect((res.body as { connection?: string }).connection).toBe(connection)
+    }
+  })
+
+  it.each([['linear', 'integration:workspace:team'], ['jira', 'integration:cloud:100'], ['linear', undefined]])('lets %s send with %s', async (provider, connection) => {
+    expect((await send({ provider, connection })).statusCode).toBe(201)
+  })
+
+  it.each([
+    ['another connection', { id: 'reconnected' }], ['another workspace', { workspaceId: 'elsewhere' }],
+    ['another team in the same workspace', { containerId: 'other' }], ['no destination', { containerId: null }], ['no connection', null],
+  ])('stops the send before any work when the project now has %s', async (_name, change) => {
+    const before = await vi.mocked(getProjectIntegration)('p', 'linear')
+    vi.mocked(getProjectIntegration).mockResolvedValue(change && { ...before!, ...change })
+    const res = await send({ connection: 'integration:workspace:team' })
+    expect(res.statusCode).toBe(409)
+    expect(res.body).toMatchObject({ code: 'integration_changed' })
+    expect(claimCommentExternalWork).not.toHaveBeenCalled()
+    expect(getLinearAccessToken).not.toHaveBeenCalled()
+    expect(createLinearIssue).not.toHaveBeenCalled()
+  })
+
+  it.each([null, 1, ['integration:workspace:team']])('rejects a malformed value (%j)', async (connection) => {
+    const res = await send({ connection })
+    expect(res.statusCode).toBe(400)
+    expect(res.body).toEqual({ error: 'invalid_external_work_connection' })
+    expect(claimCommentExternalWork).not.toHaveBeenCalled()
+  })
 })

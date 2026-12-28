@@ -166,7 +166,7 @@ describe('Jira project integration API', () => {
     const res = mockRes()
     await call({ method: 'GET', query: { projectId: 'p' }, headers: {} }, res)
     expect(res.statusCode).toBe(409)
-    expect(res.body).toEqual({ error: expect.stringContaining('Reload it') })
+    expect(res.body).toEqual({ error: 'The connection changed. Reload settings and check the destination, then try again.' })
   })
 
   it('maps known setup errors to conflicts and unknown failures to a safe gateway error', async () => {

@@ -6,7 +6,7 @@ import { requireProjectCapability, requireProjectCommentCapability, requireUser 
 import { createDefaultCommentIssueContent } from '../../../_lib/comment-issue-content.js'
 import { isGitHubInstallationActive } from '../../../_lib/github-app.js'
 import { formatGithubIssueBody } from '../../../_lib/github-issues.js'
-import { sameConnection } from '../../../_lib/integration-connection.js'
+import { connectionKey, sameConnection } from '../../../_lib/integration-connection.js'
 import { getJiraAccessToken } from '../../../_lib/jira-connection.js'
 import { createJiraIssue, getJiraDestinations } from '../../../_lib/jira.js'
 import { getLinearAccessToken } from '../../../_lib/linear-connection.js'
@@ -69,6 +69,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
           provider,
           connected: Boolean(integration?.containerId),
           destination: integration?.containerName ?? null,
+          connection: integration ? connectionKey(integration) : undefined,
           existing: existing?.state === 'created' ? {
             externalId: existing.externalId,
             externalKey: existing.externalKey,
@@ -89,6 +90,11 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
           createdAt: existing.createdAt,
           created: false,
         })
+      }
+      const shownConnection = req.body?.connection
+      if (shownConnection !== undefined) {
+        if (typeof shownConnection !== 'string') return jsonError(req, res, 400, 'invalid_external_work_connection')
+        if (!integration || connectionKey(integration) !== shownConnection) throw new Error('integration_changed')
       }
       if (!integration?.containerId) return jsonError(req, res, 409, `${provider}_not_connected`)
       const draft = req.body?.draft
@@ -195,7 +201,11 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     const code = error instanceof Error ? error.message : ''
     if (code === 'forbidden') return jsonError(req, res, 403, 'Forbidden', error)
     if (code === 'integration_changed') {
-      return jsonError(req, res, 409, 'This connection was changed or disconnected in the meantime, so nothing was sent. Check it in Project settings, then try again.')
+      setCors(req, res, METHODS)
+      return res.status(409).json({
+        error: 'This connection was changed or disconnected in the meantime, so no issue was created. Check it in Project settings, then try again.',
+        code,
+      })
     }
     const status = code.includes('recovery_pending') || code.includes('creation_in_progress')
       ? 409

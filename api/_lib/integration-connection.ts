@@ -14,11 +14,14 @@ function isUsable({ tokenExpiresAt }: StoredIntegration) {
   return !tokenExpiresAt || Date.parse(tokenExpiresAt) > Date.now() + 60_000
 }
 
+/** Identifies a connection and its destination. Clients send it back to prove which one the person saw. */
+export function connectionKey({ id, workspaceId, containerId }: StoredIntegration) {
+  return [id, workspaceId, containerId].join(':')
+}
+
 /** True while the project still sends to the connection and destination that `expected` was read from. */
 export function sameConnection(expected: StoredIntegration, current: StoredIntegration | null): current is StoredIntegration {
-  return current?.id === expected.id
-    && current.workspaceId === expected.workspaceId
-    && current.containerId === expected.containerId
+  return current !== null && connectionKey(current) === connectionKey(expected)
 }
 
 /** Returns a token for exactly the connection it was given, or throws `integration_changed`. */

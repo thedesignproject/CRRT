@@ -48,9 +48,8 @@ const stored = () => ({ access: decryptToken(row.access_token_ciphertext as stri
 
 function deferred<T>() {
   let resolve!: (value: T) => void
-  let reject!: (error: Error) => void
-  const promise = new Promise<T>((yes, no) => { resolve = yes; reject = no })
-  return { promise, resolve, reject }
+  const promise = new Promise<T>((yes) => { resolve = yes })
+  return { promise, resolve }
 }
 
 beforeEach(() => {
@@ -97,10 +96,11 @@ describe.each([
   })
 
   it('saves refreshed tokens and keeps the refresh token and scopes when no new ones are returned', async () => {
-    refresh.mockResolvedValueOnce(issued('new'))
+    refresh.mockResolvedValueOnce({ ...issued('new'), expiresAt: '2999-01-02T03:04:05.678Z' })
     await expect(getToken(await read())).resolves.toBe('new-access')
     expect(refresh).toHaveBeenCalledExactlyOnceWith('old-refresh')
     expect(stored()).toEqual({ access: 'new-access', refresh: 'new-refresh' })
+    expect(row.token_expires_at).toBe('2999-01-02T03:04:05.678Z')
     expect(row.granted_scopes).toBe('read,write')
 
     row.token_expires_at = new Date(0).toISOString()
@@ -190,4 +190,16 @@ describe.each([
     await expect(getToken(await read())).resolves.toBe('new-access')
     expect(refresh).toHaveBeenLastCalledWith('old-refresh')
   })
+})
+
+it('refreshes Jira tokens, which come without scopes', async () => {
+  row = {
+    id: 'connection', project_key: 'project', provider: 'jira',
+    access_token_ciphertext: encryptToken('old-access'), refresh_token_ciphertext: encryptToken('old-refresh'),
+    token_expires_at: new Date(0).toISOString(), granted_scopes: null, workspace_id: 'site', container_id: '100',
+  }
+  vi.mocked(refreshJiraToken).mockReset().mockResolvedValueOnce({ accessToken: 'new-access', refreshToken: 'new-refresh', expiresAt: '2999-01-02T03:04:05.678Z' })
+  await expect(getJiraAccessToken((await getProjectIntegration('project', 'jira'))!)).resolves.toBe('new-access')
+  expect(stored()).toEqual({ access: 'new-access', refresh: 'new-refresh' })
+  expect(row).toMatchObject({ token_expires_at: '2999-01-02T03:04:05.678Z', granted_scopes: null })
 })
