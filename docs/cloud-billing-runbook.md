@@ -132,5 +132,6 @@ Before rollout, configure all four distinct prices and the server-only signing s
 
 `billing_accounts.included_pro` is the only thing that grants Cloud Pro without Stripe: `'early_access'`, `'appsumo'`, or null. `is_legacy` only records who was an early user; a check keeps every early user's `included_pro` set.
 
+- **Open Checkout:** redeeming a code closes the account's open Pro Checkout; Studio stays open. If Stripe is unreachable, the code still counts and the next billing summary closes it. The same summary covers accounts given included Pro by hand. A subscription that was already paid for is never changed.
 - **AppSumo refund:** run `select revoke_appsumo_code('<code>');` as the service role. The code stays used, and the account returns to `'early_access'` if it is an early user, otherwise to no included plan. Codes redeemed before migration 0054 also set `is_legacy`, so for those buyers clear `included_pro` (and `is_legacy`, if they were not early users) by hand instead.
 - **Ending early access:** in a migration, drop the `billing_accounts_legacy_included_pro` check, then `update billing_accounts set included_pro = null where included_pro = 'early_access'`. AppSumo buyers keep Pro. Update `revoke_appsumo_code` at the same time, since it assumes early access is still running.

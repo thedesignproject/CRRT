@@ -1,4 +1,6 @@
 import { getServiceSupabase } from '../supabase.js'
+import { closeProCheckout } from './service.js'
+import { withAccount } from './store.js'
 
 type AppsumoOutcome = 'redeemed' | 'invalid_code' | 'already_redeemed' | 'already_has_plan' | 'rate_limited'
 
@@ -22,14 +24,27 @@ export function normalizeAppsumoCode(value: unknown) {
 }
 
 // The database claims the code and grants the plan in one transaction, and
-// counts failed attempts per user for the rate limit.
+// counts failed attempts per user for the rate limit. The account lease keeps
+// checkout out meanwhile; a busy lease fails before the code is looked at.
 export async function redeemAppsumoCode(userId: string, input: unknown) {
   const code = normalizeAppsumoCode(input)
   if (!code) throw new AppsumoRedemptionError(400, 'invalid_code', ERRORS.invalid_code[1])
-  // A thrown RPC error reaches the handler, which answers 503.
-  const { data, error } = await getServiceSupabase().rpc('redeem_appsumo_code', { p_user: userId, p_code: code })
-  if (!error && data === 'redeemed') return { redeemed: true as const }
-  const outcome = data as Exclude<AppsumoOutcome, 'redeemed'>
-  if (error || !Object.prototype.hasOwnProperty.call(ERRORS, outcome)) throw new AppsumoRedemptionError(503, 'unavailable', 'AppSumo redemption is temporarily unavailable.')
-  throw new AppsumoRedemptionError(ERRORS[outcome][0], outcome, ERRORS[outcome][1])
+  let redeemed = false
+  try {
+    await withAccount(userId, async (account, save) => {
+      // A thrown RPC error reaches the handler, which answers 503.
+      const { data, error } = await getServiceSupabase().rpc('redeem_appsumo_code', { p_user: userId, p_code: code })
+      if (error || data !== 'redeemed') {
+        const outcome = data as Exclude<AppsumoOutcome, 'redeemed'>
+        if (error || !Object.prototype.hasOwnProperty.call(ERRORS, outcome)) throw new AppsumoRedemptionError(503, 'unavailable', 'AppSumo redemption is temporarily unavailable.')
+        throw new AppsumoRedemptionError(ERRORS[outcome][0], outcome, ERRORS[outcome][1])
+      }
+      redeemed = true
+      await closeProCheckout(account, save)
+    })
+  } catch (error) {
+    // Once the code is claimed, a failed lease release is not a failed redemption.
+    if (!redeemed) throw error
+  }
+  return { redeemed: true as const }
 }
