@@ -84,6 +84,21 @@ async function currentWebTab() {
   return { id: tab.id, origin }
 }
 
+async function openPopup() {
+  try { await browser.action.openPopup() }
+  catch {
+    // Chrome before 127 cannot open the popup here, and a window without a toolbar has none.
+    await browser.windows.create({ url: browser.runtime.getURL('/popup.html' as any), type: 'popup', width: 400, height: 720 })
+  }
+}
+
+async function requireRecordingDisclosure() {
+  // An unreadable choice counts as not accepted; the popup shows why with the notice.
+  if (await hasAcceptedDisclosure().catch(() => false)) return
+  await openPopup()
+  throw new Error('Review the CRRT privacy summary before recording')
+}
+
 async function openRecorder(signal: AbortSignal, allowStandalone = false) {
   // Serialize entry points so two rapid clicks cannot replace an unsaved session.
   return withRecordingOperation(signal, async () => {
@@ -95,6 +110,7 @@ async function openRecorder(signal: AbortSignal, allowStandalone = false) {
       if (typeof target.windowId === 'number') await browser.windows.update(target.windowId, { focused: true })
       return previous
     }
+    await requireRecordingDisclosure()
     const [tab] = await browser.tabs.query({ active: true, currentWindow: true })
     if (typeof tab?.id !== 'number' || !webOrigin(tab.url)) {
       if (!allowStandalone) throw new Error('Open a regular web page to start recording')
@@ -127,6 +143,7 @@ function isRecordingSurface(current: RecordingSessionDescriptor, sender: unknown
 
 async function tabStreamId(tabId: unknown, sender: unknown) {
   if (!isExtensionPage(sender) || !Number.isInteger(tabId)) throw new Error('Invalid recording request')
+  await requireRecordingDisclosure()
   const tab = await browser.tabs.get(tabId as number)
   if (!webOrigin(tab.url)) throw new Error('This tab cannot be recorded. Choose Window or Entire screen.')
   return browser.tabCapture.getMediaStreamId({ targetTabId: tabId as number })
@@ -558,6 +575,7 @@ export default defineBackground(() => {
   })
 
   async function requireRecordingOwner(current: RecordingSessionDescriptor) {
+    await requireRecordingDisclosure()
     const ownerId = await signedInOwner(await authClient())
     if (!ownerId) throw new Error('Sign in to CRRT to record.')
     if (current.ownerId && current.ownerId !== ownerId) throw new Error('Recording account changed. Start a new recording.')
@@ -617,7 +635,7 @@ export default defineBackground(() => {
       if ((message as { type?: unknown } | null)?.type === 'auth:owner') return { ok: true, data: await signedInOwner(await authClient()) }
       if (isAuthMessage(message)) return { ok: true, data: await handleAuthMessage(await authClient(), message) }
       if ((message as { type?: unknown } | null)?.type === 'auth:open-popup') {
-        await browser.action.openPopup()
+        await openPopup()
         return { ok: true }
       }
       if ((message as { type?: unknown } | null)?.type === 'comment:activate') {
@@ -626,6 +644,10 @@ export default defineBackground(() => {
       }
       if ((message as { type?: unknown } | null)?.type === 'record:open') {
         await openRecorder(signal, isExtensionPage(sender))
+        return { ok: true }
+      }
+      if ((message as { type?: unknown } | null)?.type === 'record:require-disclosure') {
+        await requireRecordingDisclosure()
         return { ok: true }
       }
       if ((message as { type?: unknown } | null)?.type === 'record:tab-stream') {
@@ -713,6 +735,6 @@ export default defineBackground(() => {
   })
   browser.commands?.onCommand.addListener((command) => {
     /* v8 ignore next -- Chrome may dispatch other configured commands in future manifests */
-    if (command === 'start-recording') void openRecorder(recordingAuth.signal, true)
+    if (command === 'start-recording') void openRecorder(recordingAuth.signal, true).catch(() => undefined)
   })
 })
