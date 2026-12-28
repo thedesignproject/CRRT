@@ -1,6 +1,7 @@
 import React from 'react'
 import ReactDOM from 'react-dom/client'
 import { App } from './App'
+import '../google-analytics'
 import '../posthog'
 import '../speed-insights'
 import tokensRaw from '../../branding/crrt/tokens.css?raw'

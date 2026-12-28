@@ -3,16 +3,19 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { disconnectLinear, getLinearIntegration, selectLinearTeam, type ProjectTrackerIntegration } from '../api'
 import { cn } from '../lib/utils'
 import { Spinner } from './primitives'
+import { useMounted } from '../hooks/useMounted'
 
 const button = 'inline-flex items-center justify-center rounded-md px-3 py-2 text-xs font-semibold transition-all disabled:opacity-50'
 
 export function LinearIntegrationSettings({ apiBase, accessToken, projectKey }: { apiBase: string; accessToken: string; projectKey: string }) {
+  const mounted = useMounted()
   const [integration, setIntegration] = useState<ProjectTrackerIntegration | null>(null)
   const [loading, setLoading] = useState(true)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const popup = useRef<Window | null>(null)
   const load = useCallback(async () => {
+    if (!mounted.current) return
     setLoading(true); setError(null)
     try { setIntegration(await getLinearIntegration(apiBase, accessToken, projectKey)) }
     catch { setError('Could not load the Linear connection.') }
@@ -48,6 +51,7 @@ export function LinearIntegrationSettings({ apiBase, accessToken, projectKey }: 
     setBusy(true); setError(null)
     try {
       const response = await getLinearIntegration(apiBase, accessToken, projectKey, true)
+      if (!mounted.current) return
       if (!response.authorizeUrl || new URL(response.authorizeUrl).origin !== 'https://linear.app') throw new Error('invalid_authorize_url')
       popup.current = window.open(response.authorizeUrl, 'crrt-linear-connect')
       if (!popup.current) throw new Error('popup_blocked')

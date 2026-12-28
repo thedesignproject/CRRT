@@ -215,3 +215,12 @@ it('refreshes in the background without showing the loading state', async () => 
   await act(async () => { finish([comment('renewed')]); await pending })
   expect(result.current.comments[0]?.body).toBe('renewed')
 })
+
+it('requests nothing once the dashboard is gone', async () => {
+  vi.mocked(listComments).mockResolvedValue([])
+  const view = renderHook(() => useComments('/api', 'token', 'first'))
+  await waitFor(() => expect(view.result.current.commentsProjectId).toBe('first'))
+  view.unmount()
+  await view.result.current.refresh()
+  expect(listComments).toHaveBeenCalledOnce()
+})

@@ -9,12 +9,14 @@ interface ConnectionNoticeProps {
   state: ConnectionState;
   onRetry: () => void;
   onSignIn: () => void;
+  signInDisabled: boolean;
 }
 
 export const ConnectionNotice = ({
   state,
   onRetry,
   onSignIn,
+  signInDisabled,
 }: ConnectionNoticeProps) => {
   if (state.kind === "ready" || state.code === "forbidden") return null;
   const isError = state.kind === "offline_error";
@@ -40,7 +42,7 @@ export const ConnectionNotice = ({
         {state.message ?? connectionStateMessage(state.kind)}
       </span>
       {(state.kind === "authentication_required" || state.kind === "session_expired" || state.kind === "access_denied") && (
-        <button type="button" onClick={onSignIn} style={{ ...styles.retry, ...styles.action }}>Sign in to CRRT</button>
+        <button type="button" disabled={signInDisabled} onClick={onSignIn} style={{ ...styles.retry, ...styles.action, ...(signInDisabled ? disabledButton : {}) }}>Sign in to CRRT</button>
       )}
       {state.actionUrl &&
       state.kind !== "connecting" &&
@@ -62,6 +64,8 @@ export const ConnectionNotice = ({
     </div>
   );
 };
+
+export const disabledButton: React.CSSProperties = { opacity: 0.5, cursor: "not-allowed" };
 
 const styles: Record<string, React.CSSProperties> = {
   notice: {

@@ -2947,8 +2947,72 @@ describe('<FeedbackWidget />', () => {
       await expectNoEditInMenus('↗ Send to…')
     })
 
+    async function clickButton(label: string) {
+      const button = await waitFor(() => {
+        const match = [...document.querySelectorAll<HTMLButtonElement>('[data-fw] button')]
+          .find((candidate) => candidate.textContent?.trim() === label)
+        if (!match) throw new Error(`${label} not found`)
+        return match
+      })
+      await act(async () => { fireEvent.click(button) })
+    }
+
+    it.each([
+      { pageUrl: 'http://example.test/feedback?view=all#pin', destination: 'http://example.test/feedback?view=all#pin' },
+      { pageUrl: 'javascript:', destination: null },
+      { pageUrl: '/relative', destination: null },
+    ])('checks project feedback navigation to $pageUrl', async ({ pageUrl, destination }) => {
+      mockFetch()
+      const open = vi.spyOn(window, 'open').mockReturnValue(null)
+      const adapter = personalCommentsAdapter([seedComment({ pageUrl })], {
+        scope: { value: 'project', onChange: vi.fn() },
+      })
+      render(<FeedbackWidget projectId="proj" apiBase="https://x.example/api" personalComments={adapter} />)
+
+      const card = await waitFor(() => {
+        const result = document.querySelector('[data-fw] .fw-sidebar-card')
+        if (!result) throw new Error('Project feedback card not rendered')
+        return result
+      })
+      fireEvent.click(card)
+
+      if (destination) expect(open).toHaveBeenCalledExactlyOnceWith(destination, '_blank', 'noopener,noreferrer')
+      else expect(open).not.toHaveBeenCalled()
+    })
+
+    it.each([
+      { issueUrl: ' HTTPS://Example.test/issues/1 ', destination: 'https://example.test/issues/1', existing: true },
+      { issueUrl: 'mailto:tracker@example.test', destination: null, existing: true },
+      { issueUrl: 'https://example.test/issues/2', destination: 'https://example.test/issues/2', existing: false },
+      { issueUrl: 'data:,text', destination: null, existing: false },
+    ])('checks tracker navigation to $issueUrl (existing: $existing)', async ({ issueUrl, destination, existing }) => {
+      mockFetch()
+      const open = vi.spyOn(window, 'open').mockReturnValue(null)
+      const draft = { destination: 'acme/app', title: 'Feedback', body: 'Details' }
+      const prepare = vi.fn(async () => existing ? { ...draft, existingUrl: issueUrl } : draft)
+      const send = vi.fn(async () => ({ issueUrl }))
+      const adapter = personalCommentsAdapter([seedComment()], {
+        externalWork: { providers: ['github'], prepare, send },
+      })
+      render(<FeedbackWidget projectId="proj" apiBase="https://x.example/api" personalComments={adapter} />)
+
+      await openCardMenu()
+      await clickButton('↗ Send to…')
+      await clickButton('GitHub')
+      expect(prepare).toHaveBeenCalledExactlyOnceWith('github', 'c1')
+      if (existing) {
+        expect(send).not.toHaveBeenCalled()
+      } else {
+        await clickButton('Create issue')
+        expect(send).toHaveBeenCalledExactlyOnceWith('github', 'c1', { title: draft.title, body: draft.body })
+      }
+      if (destination) expect(open).toHaveBeenCalledExactlyOnceWith(destination, '_blank', 'noopener,noreferrer')
+      else expect(open).not.toHaveBeenCalled()
+    })
+
     it('Escape closes the Send to… dialogs before anything behind them, but not while sending', async () => {
       mockFetch()
+      vi.spyOn(window, 'open').mockReturnValue(null)
       let finishSend: (value: { issueUrl: string }) => void = () => {}
       const adapter = personalCommentsAdapter([seedComment()], {
         externalWork: {
@@ -2959,10 +3023,6 @@ describe('<FeedbackWidget />', () => {
       })
       render(<FeedbackWidget projectId="proj" apiBase="https://x.example/api" personalComments={adapter} />)
       const dialogText = () => Array.from(document.querySelectorAll('[data-fw] [role="dialog"]')).map((d) => d.textContent ?? '').join('|')
-      const clickButton = async (label: string) => {
-        const btn = await waitFor(() => Array.from(document.querySelectorAll<HTMLButtonElement>('[data-fw] button')).find((b) => b.textContent?.trim() === label) ?? Promise.reject(new Error(`${label} not found`)))
-        await act(async () => { fireEvent.click(btn) })
-      }
       const pressEscape = () => act(async () => { fireEvent.keyDown(window, { key: 'Escape' }) })
 
       // Provider picker closes, the sidebar behind it stays open.
