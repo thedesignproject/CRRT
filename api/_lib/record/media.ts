@@ -54,17 +54,25 @@ export async function saveDerived(recording: string, source: ArtifactRow, key: s
   const bucket = recordObjectStorage(guard.storage)
   if (guard.signal.aborted) throw new RecordError('record_job_cancelled', 409)
   await guard.check()
-  const authorization = checked<{ signedUrl: string; headers?: Record<string, string> } | null>(await bucket.signUpload(path))
-  if (!authorization) throw new RecordError('record_unavailable', 503, true)
-  // Recheck after minting, so any usable token predates deletion's grace.
-  await guard.check()
-  const response = await fetch(authorization.signedUrl, { method: 'PUT', body: Buffer.from(bytes),
-    headers: { 'Content-Type': 'image/jpeg', ...authorization.headers }, signal: AbortSignal.any([guard.signal, AbortSignal.timeout(60_000)]) })
-  if (!response.ok) {
+  const signed = await bucket.signUpload(path)
+  // Supabase refuses to sign over an existing object; R2 refuses the PUT. Match
+  // the message: Supabase also answers 409 for unrelated, retryable failures.
+  let refused = signed.error?.message === 'The resource already exists'
+  if (!refused) {
+    const authorization = checked<{ signedUrl: string; headers?: Record<string, string> } | null>(signed)
+    if (!authorization) throw new RecordError('record_unavailable', 503, true)
+    // Recheck after minting, so any usable token predates deletion's grace.
+    await guard.check()
+    const response = await fetch(authorization.signedUrl, { method: 'PUT', body: Buffer.from(bytes),
+      headers: { 'Content-Type': 'image/jpeg', ...authorization.headers }, signal: AbortSignal.any([guard.signal, AbortSignal.timeout(60_000)]) })
+    refused = !response.ok
+  }
+  if (refused) {
     // An expired worker can have completed this exact immutable object. Never
     // overwrite it: reuse only when the bytes match this derivation.
     const previous = checked(await bucket.download(path))
-    if (!previous || digest(new Uint8Array(await previous.arrayBuffer())) !== digest(bytes)) throw new RecordError('record_derivation_conflict', 409)
+    if (!previous) throw new RecordError('record_unavailable', 503, true)
+    if (digest(new Uint8Array(await previous.arrayBuffer())) !== digest(bytes)) throw new RecordError('record_derivation_conflict', 409)
   }
   if (guard.signal.aborted) throw new RecordError('record_job_cancelled', 409)
   await guard.check()

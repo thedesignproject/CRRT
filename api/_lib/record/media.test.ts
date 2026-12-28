@@ -4,6 +4,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { EventEmitter } from 'node:events'
 import { basename } from 'node:path'
 import { writeFile } from 'node:fs/promises'
+import { StorageApiError } from '@supabase/supabase-js'
 const m = vi.hoisted(() => ({ spawn: vi.fn(), signed: vi.fn(), upload: vi.fn(), download: vi.fn() }))
 vi.mock('node:child_process', () => ({ spawn: m.spawn, default: { spawn: m.spawn } }))
 vi.mock('./core.js', async original => ({ ...await original<typeof import('./core')>(), database: () => ({ storage: { from: () => ({ createSignedUrl: m.signed, createSignedUploadUrl: m.signed, download: m.download }) } }) }))
@@ -17,6 +18,7 @@ const signal = new AbortController().signal
 const checkWrite = vi.fn().mockResolvedValue(undefined)
 let metadata: any, output: Uint8Array, mode: string
 beforeEach(() => {
+  for (const mock of Object.values(m)) mock.mockReset()
   metadata = { format: { duration: 2 }, streams: [{ codec_type: 'video', width: 320, height: 240 }, { codec_type: 'audio' }] }
   output = jpeg; mode = 'success'
   m.signed.mockResolvedValue({ data: { signedUrl: 'https://storage.test/private' }, error: null })
@@ -75,10 +77,16 @@ it('derives metadata, thumbnail, event frames and normalized crops from immutabl
   metadata.streams = []
   expect(await ffmpegProcessor.audio(row, [source], signal)).toBeNull()
 })
-it('reuses the same stored JPEG on retry while assigning a new database ID', async () => {
+// Supabase Storage answers a sign request for an existing object with this error.
+const duplicate = { data: null, error: new StorageApiError('The resource already exists', 400, '409') }
+const refusals: [string, () => void][] = [
+  ['Supabase at signing', () => { m.signed.mockResolvedValueOnce(duplicate) }],
+  ['R2 at the PUT', () => { m.upload.mockResolvedValueOnce({ error: { message: 'PreconditionFailed' } }) }],
+]
+it.each(refusals)('reuses the same stored JPEG on retry while assigning a new database ID, refused by %s', async (_provider, refuse) => {
   const guard = { signal, check: checkWrite }
   const first = await saveDerived(id, source, 'thumbnail', 'thumbnail', jpeg, guard)
-  m.upload.mockResolvedValueOnce({ error: { message: 'already exists' } })
+  refuse()
   m.download.mockResolvedValueOnce({ data: new Blob([jpeg]), error: null })
   const retry = await saveDerived(id, source, 'thumbnail', 'thumbnail', jpeg, guard)
 
@@ -88,6 +96,45 @@ it('reuses the same stored JPEG on retry while assigning a new database ID', asy
   expect(first.id).not.toBe(basename(first.path, '.jpg'))
   expect(retry.id).toMatch(/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/)
   expect(retry.sha256).toBe(first.sha256)
+})
+it.each(refusals)('never replaces or accepts a different stored JPEG, refused by %s', async (_provider, refuse) => {
+  refuse()
+  m.download.mockResolvedValueOnce({ data: new Blob(['different']), error: null })
+  await expect(saveDerived(id, source, 'thumbnail', 'thumbnail', jpeg, { signal, check: checkWrite }))
+    .rejects.toMatchObject({ code: 'record_derivation_conflict', retryable: false })
+})
+it.each(refusals)('retries when the stored JPEG cannot be downloaded, refused by %s', async (_provider, refuse) => {
+  for (const result of [{ data: null, error: new StorageApiError('timeout', 504, '504') }, { data: null, error: null }]) {
+    refuse()
+    m.download.mockResolvedValueOnce(result)
+    await expect(saveDerived(id, source, 'thumbnail', 'thumbnail', jpeg, { signal, check: checkWrite }))
+      .rejects.toMatchObject({ code: 'record_unavailable', retryable: true })
+  }
+  expect(m.download).toHaveBeenCalledTimes(2)
+})
+it.each(refusals)('does not return a reused JPEG after losing the lease or being cancelled, refused by %s', async (_provider, refuse) => {
+  const lost = new RecordError('record_job_cancelled', 409)
+  let leased = true
+  const check = async () => { if (!leased) throw lost }
+  refuse()
+  m.download.mockImplementationOnce(async () => { leased = false; return { data: new Blob([jpeg]), error: null } })
+  await expect(saveDerived(id, source, 'thumbnail', 'thumbnail', jpeg, { signal, check })).rejects.toBe(lost)
+  const during = new AbortController()
+  refuse()
+  m.download.mockImplementationOnce(async () => { during.abort(); return { data: new Blob([jpeg]), error: null } })
+  await expect(saveDerived(id, source, 'thumbnail', 'thumbnail', jpeg, { signal: during.signal, check: checkWrite })).rejects.toThrow('record_job_cancelled')
+  expect(m.download).toHaveBeenCalledTimes(2)
+})
+it.each([
+  new StorageApiError('Internal Server Error', 500, '500'),
+  // Storage also uses 409 for failures that say nothing about the object.
+  new StorageApiError('Transaction failed', 400, '409'),
+])('retries other signing errors without reading the stored object: $message', async error => {
+  m.signed.mockResolvedValueOnce({ data: null, error })
+  await expect(saveDerived(id, source, 'thumbnail', 'thumbnail', jpeg, { signal, check: checkWrite }))
+    .rejects.toMatchObject({ code: 'record_unavailable', retryable: true })
+  expect(m.download).not.toHaveBeenCalled()
+  expect(m.upload).not.toHaveBeenCalled()
 })
 it('fences stale or cancelled writes before and after minting upload tokens', async () => {
   const aborted = new AbortController(); aborted.abort()
@@ -147,16 +194,9 @@ it('maps missing/broken/oversized worker processes to bounded safe failures', as
   await vi.advanceTimersByTimeAsync(120_001)
   await expectation
 })
-it('bounds derived-image/audio sizes and reuses only byte-identical existing objects', async () => {
+it('bounds derived-image/audio sizes', async () => {
   output = new Uint8Array(2_097_153)
   await expect(ffmpegProcessor.derive(row, [source], signal, checkWrite)).rejects.toThrow('record_derivation_too_large')
   output = new Uint8Array(33_554_433)
   await expect(ffmpegProcessor.audio(row, [source], signal)).rejects.toThrow('record_audio_too_large')
-  m.upload.mockResolvedValue({ data: null, error: { message: 'already exists' } })
-  m.download.mockResolvedValue({ data: new Blob([jpeg]), error: null })
-  expect((await saveDerived(id, source, 'thumbnail', 'thumbnail', jpeg, { signal, check: checkWrite })).bytes).toBe(3)
-  for (const data of [null, new Blob(['different'])]) {
-    m.download.mockResolvedValue({ data, error: null })
-    await expect(saveDerived(id, source, 'thumbnail', 'thumbnail', jpeg, { signal, check: checkWrite })).rejects.toThrow('record_derivation_conflict')
-  }
 })
