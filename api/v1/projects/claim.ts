@@ -20,12 +20,12 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
   try {
     const project = await claimProject(user.userId, projectKey, name)
     setCors(req, res, ['POST', 'OPTIONS'])
-    // Whoever claims a project owns it, so the access matches GET /v1/projects.
+    // A newly created project has the same owner access shape as GET /v1/projects.
     return res.status(200).json({ ...project, role: 'owner', capabilities: projectCapabilities('owner') })
   } catch (error) {
     const msg = error instanceof Error ? error.message : undefined
     if (msg === 'not_found') return jsonError(req, res, 404, 'Project not found', error)
-    if (msg === 'already_claimed') return jsonError(req, res, 409, 'Project already claimed', error)
+    if (msg === 'already_claimed') return jsonError(req, res, 409, 'Project key is already in use', error)
     console.error(error)
     return jsonError(req, res, 500, 'Internal server error', error)
   }

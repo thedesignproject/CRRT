@@ -1184,8 +1184,8 @@ export async function getAdminStats(now = new Date()): Promise<AdminStats> {
 }
 
 /**
- * Atomically claim an existing widget-made project or create a dashboard-made
- * project. The database function serializes claims by project key and commits
+ * Atomically create a new project and assign its owner.
+ * The database function serializes creation by project key and commits
  * the project, repo config, and admin-backed owner membership together.
  */
 export async function claimProject(
@@ -3079,8 +3079,8 @@ async function claimInvite(email: string, projectKey: string) {
 
 /**
  * Convert a pending invitation into membership in one database transaction.
- * The RPC holds the invitation row and the owner's seat lock through deletion
- * and insertion, so reserved capacity cannot be stolen between those writes.
+ * The RPC checks the recipient's confirmed email and the inviter's current
+ * admin role before moving the reservation into membership.
  */
 export async function acceptInvite(userId: string, email: string, projectKey: string): Promise<string | null> {
   const { data, error } = await getSupabase().rpc('accept_project_invite_with_seat', {
