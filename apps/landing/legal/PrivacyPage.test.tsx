@@ -22,7 +22,7 @@ it('publishes the implemented extension data inventory and verified contact', ()
   expect(screen.getByText(/CRRT does not store the audio\s+of spoken comments/)).toBeInTheDocument()
   expect(screen.getByText(/The audio is sent to Deepgram to create a transcript/)).toBeInTheDocument()
   expect(screen.getByText(/these events are\s+linked to your account ID and email address/)).toBeInTheDocument()
-  for (const provider of ['Deepgram', 'OpenAI', 'PostHog', 'Cloudflare R2']) {
+  for (const provider of ['Deepgram', 'OpenAI', 'PostHog', 'Google Analytics', 'Cloudflare R2']) {
     expect(screen.getByText(provider, { selector: 'strong' })).toBeInTheDocument()
   }
   expect(screen.getByText(/GitHub, Linear, or Jira receives the fields shown in that draft only after/)).toBeInTheDocument()

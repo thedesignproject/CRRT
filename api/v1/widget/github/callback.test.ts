@@ -11,6 +11,7 @@ vi.mock('../../../_lib/store.js', () => ({
   deleteGitHubUserInstallation: vi.fn(),
   getGithubConnectionVersion: vi.fn(() => 0),
   getGitHubUserInstallation: vi.fn(),
+  getProject: vi.fn(),
   getProjectMember: vi.fn(() => ({ role: 'admin' })),
   getRepoConfig: vi.fn(),
   upsertGitHubUserInstallation: vi.fn(),
@@ -38,6 +39,7 @@ import {
   deleteGitHubUserInstallation,
   getGithubConnectionVersion,
   getGitHubUserInstallation,
+  getProject,
   getProjectMember,
   getRepoConfig,
   upsertGitHubUserInstallation,
@@ -48,6 +50,7 @@ import {
   exchangeGitHubCode,
   getGitHubUser,
   verifyWidgetGithubState,
+  widgetCallbackHtml,
 } from '../../../_lib/widget-github-auth.js'
 
 function mockRes() {
@@ -77,11 +80,13 @@ beforeEach(() => {
   vi.mocked(deleteGitHubUserInstallation).mockReset()
   vi.mocked(getGithubConnectionVersion).mockReset().mockResolvedValue(0)
   vi.mocked(getGitHubUserInstallation).mockReset()
+  vi.mocked(getProject).mockReset().mockResolvedValue({ allowedOrigins: ['app.example'] } as never)
   vi.mocked(getProjectMember).mockReset().mockResolvedValue({ role: 'admin' } as never)
   vi.mocked(getRepoConfig).mockReset()
   vi.mocked(upsertGitHubUserInstallation).mockReset().mockResolvedValue({ id: 'opaque-ref' } as never)
   vi.mocked(assertGitHubRepoAccess).mockReset()
   vi.mocked(createWidgetAuthToken).mockClear()
+  vi.mocked(widgetCallbackHtml).mockClear()
   vi.mocked(exchangeGitHubCode).mockReset().mockResolvedValue('gh-token')
   vi.mocked(getGitHubUser).mockReset().mockResolvedValue({ id: '42', login: 'octo' })
   vi.mocked(verifyWidgetGithubState).mockReset().mockReturnValue({
@@ -111,6 +116,63 @@ describe('api/v1/widget/github/callback', () => {
     res = mockRes()
     await call({ method: 'GET', query: { code: 'c', state: 's' }, headers: {} }, res)
     expect(res.statusCode).toBe(400)
+  })
+
+  it('rejects an invalid origin in otherwise verified state before exchange', async () => {
+    vi.mocked(verifyWidgetGithubState).mockReturnValueOnce({
+      projectKey: 'p', origin: 'http://app.example', nonce: 'n', iat: 1, exp: 2,
+    })
+    const res = mockRes()
+    await call({ method: 'GET', query: { code: 'c', state: 's' }, headers: {} }, res)
+    expect(res.statusCode).toBe(400)
+    expect(getProject).not.toHaveBeenCalled()
+    expect(exchangeGitHubCode).not.toHaveBeenCalled()
+    expect(widgetCallbackHtml).not.toHaveBeenCalled()
+  })
+
+  it('rejects an origin removed since login before exchanging the code', async () => {
+    vi.mocked(getProject).mockResolvedValueOnce({ allowedOrigins: ['different.test'] } as never)
+    const res = mockRes()
+    await call({ method: 'GET', query: { code: 'c', state: 's' }, headers: {} }, res)
+    expect(res.statusCode).toBe(403)
+    expect(getProject).toHaveBeenCalledExactlyOnceWith('p')
+    expect(exchangeGitHubCode).not.toHaveBeenCalled()
+    expect(createWidgetAuthToken).not.toHaveBeenCalled()
+    expect(widgetCallbackHtml).not.toHaveBeenCalled()
+  })
+
+  it('rechecks the project immediately before minting and posting the token', async () => {
+    vi.mocked(getRepoConfig).mockResolvedValueOnce({ githubOwner: 'acme', githubRepo: 'widgets' } as never)
+    vi.mocked(getGitHubUser).mockImplementationOnce(async () => {
+      vi.mocked(getProject).mockResolvedValueOnce({ allowedOrigins: [] } as never)
+      return { id: '42', login: 'octo' }
+    })
+    const res = mockRes()
+    await call({ method: 'GET', query: { code: 'c', state: 's' }, headers: {} }, res)
+    expect(res.statusCode).toBe(403)
+    expect(exchangeGitHubCode).toHaveBeenCalledOnce()
+    expect(getProject).toHaveBeenCalledTimes(2)
+    expect(createWidgetAuthToken).not.toHaveBeenCalled()
+    expect(widgetCallbackHtml).not.toHaveBeenCalled()
+  })
+
+  it.each(['before exchange', 'before delivery'])('fails closed on an allowlist lookup error %s', async (stage) => {
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {})
+    try {
+      vi.mocked(getRepoConfig).mockResolvedValueOnce({ githubOwner: 'acme', githubRepo: 'widgets' } as never)
+      if (stage === 'before delivery') {
+        vi.mocked(getProject).mockResolvedValueOnce({ allowedOrigins: ['app.example'] } as never)
+      }
+      vi.mocked(getProject).mockRejectedValueOnce(new Error('Database unavailable'))
+      const res = mockRes()
+      await call({ method: 'GET', query: { code: 'c', state: 's' }, headers: {} }, res)
+      expect(res.statusCode).toBe(500)
+      expect(exchangeGitHubCode).toHaveBeenCalledTimes(stage === 'before delivery' ? 1 : 0)
+      expect(createWidgetAuthToken).not.toHaveBeenCalled()
+      expect(widgetCallbackHtml).not.toHaveBeenCalled()
+    } finally {
+      log.mockRestore()
+    }
   })
 
   it('returns popup errors for missing repo config and GitHub failures', async () => {
@@ -158,6 +220,9 @@ describe('api/v1/widget/github/callback', () => {
 
   it('exchanges the code, checks repo access, and returns a widget token', async () => {
     vi.mocked(getRepoConfig).mockResolvedValueOnce({ githubOwner: 'acme', githubRepo: 'widgets' } as never)
+    vi.mocked(verifyWidgetGithubState).mockReturnValueOnce({
+      projectKey: 'p', origin: 'https://app.example:8443', nonce: 'n', iat: 1, exp: 2,
+    })
     const res = mockRes()
     await call({ method: 'GET', query: { code: 'c', state: 's' }, headers: {} }, res)
     expect(res.statusCode).toBe(200)
@@ -170,6 +235,9 @@ describe('api/v1/widget/github/callback', () => {
     expect(exchangeGitHubCode).toHaveBeenCalledWith('c')
     expect(assertGitHubRepoAccess).toHaveBeenCalledWith('gh-token', 'acme', 'widgets')
     expect(getGitHubUser).toHaveBeenCalledWith('gh-token')
+    expect(widgetCallbackHtml).toHaveBeenCalledExactlyOnceWith(
+      'https://app.example:8443', expect.objectContaining({ token: 'widget-token' }),
+    )
     expect(createWidgetAuthToken).toHaveBeenCalledWith({
       projectKey: 'p',
       githubUserId: '42',

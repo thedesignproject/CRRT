@@ -387,33 +387,30 @@ describe('membership helpers + claim', () => {
     await expect(listProjectsForUser('u')).rejects.toThrow('boom')
   })
 
-  it('claimProject atomically returns the claimed project and forwards creation input', async () => {
-    const claimedProject = { ...PROJECT_ROW, allowed_origins: ['https://example.com'] }
-    const db = membershipSupabase({
-      claimRpc: { data: { status: 'claimed', project: claimedProject }, error: null },
-    })
-    vi.mocked(getServiceSupabase).mockReturnValue(db as never)
+  it.each([{ origins: ['https://example.com'] }, { origins: null }])(
+    'claimProject atomically returns the created project with $origins allowed origins',
+    async ({ origins }) => {
+      const db = membershipSupabase({
+        claimRpc: { data: { status: 'claimed', project: { ...PROJECT_ROW, allowed_origins: origins } }, error: null },
+      })
+      vi.mocked(getServiceSupabase).mockReturnValue(db as never)
 
-    expect((await claimProject('u', 'pk', 'Acme')).publicKey).toBe('pk')
-    expect(db.rpc).toHaveBeenCalledWith('claim_project', {
-      p_user_id: 'u', p_project_key: 'pk', p_name: 'Acme',
-    })
-
-    const existingDb = membershipSupabase({
-      claimRpc: { data: { status: 'claimed', project: { ...claimedProject, allowed_origins: null } }, error: null },
-    })
-    vi.mocked(getServiceSupabase).mockReturnValue(existingDb as never)
-    await expect(claimProject('u', 'pk')).resolves.toMatchObject({ allowedOrigins: [] })
-    expect(existingDb.rpc).toHaveBeenCalledWith('claim_project', {
-      p_user_id: 'u', p_project_key: 'pk', p_name: null,
-    })
-  })
+      await expect(claimProject('u', 'pk', 'Acme')).resolves.toMatchObject({
+        publicKey: 'pk', allowedOrigins: origins ?? [],
+      })
+      expect(db.rpc).toHaveBeenCalledWith('claim_project', {
+        p_user_id: 'u', p_project_key: 'pk', p_name: 'Acme',
+      })
+    },
+  )
 
   it.each(['not_found', 'already_claimed'])('claimProject maps %s', async (status) => {
-    vi.mocked(getServiceSupabase).mockReturnValue(membershipSupabase({
-      claimRpc: { data: { status }, error: null },
-    }) as never)
+    const db = membershipSupabase({ claimRpc: { data: { status }, error: null } })
+    vi.mocked(getServiceSupabase).mockReturnValue(db as never)
     await expect(claimProject('u', 'pk')).rejects.toThrow(status)
+    expect(db.rpc).toHaveBeenCalledWith('claim_project', {
+      p_user_id: 'u', p_project_key: 'pk', p_name: null,
+    })
   })
 
   it('claimProject fails closed for malformed success data and database errors', async () => {

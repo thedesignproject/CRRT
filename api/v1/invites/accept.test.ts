@@ -57,6 +57,22 @@ describe('api/v1/invites/accept', () => {
     expect(res.statusCode).toBe(401)
   })
 
+  it('uses session identity for acceptance and sends no notice for a declined admission', async () => {
+    vi.mocked(requireUser).mockResolvedValue({ userId: 'signed-in-user', email: 'member@example.test' })
+    vi.mocked(acceptInvite).mockRejectedValue(new Error('not_found'))
+    const res = mockRes()
+    await call({
+      method: 'POST',
+      body: { projectKey: '  project  ', userId: 'other-user', email: 'other@example.test' },
+      query: {},
+      headers: {},
+    }, res)
+    expect(acceptInvite).toHaveBeenCalledExactlyOnceWith('signed-in-user', 'member@example.test', 'project')
+    expect(res.statusCode).toBe(404)
+    expect(res.body).toEqual({ error: 'Invite not found' })
+    expect(createNotification).not.toHaveBeenCalled()
+  })
+
   it('validates body + not_found + happy path + 500', async () => {
     vi.mocked(requireUser).mockResolvedValue({ userId: 'u', email: 'a@b.c' })
 
