@@ -20,7 +20,7 @@ describe('authenticated Agent handoff API', () => {
     }))
     expect(fetch).toHaveBeenNthCalledWith(2, '/api/v1/feedback-shares/share%2F1/prompt?target=claude-code', expect.anything())
     expect(fetch).toHaveBeenNthCalledWith(3, '/api/v1/billing', expect.objectContaining({
-      method: 'POST', body: JSON.stringify({ action: 'checkout' }),
+      method: 'POST', body: JSON.stringify({ action: 'checkout', plan: 'pro' }),
     }))
   })
 

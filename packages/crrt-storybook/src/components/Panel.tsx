@@ -1,5 +1,5 @@
-import { connectStorybook, clearScopedSession, subscribeScopedSessions } from "../auth";
-import React, { useCallback, useEffect, useState, useRef } from "react";
+import { connectStorybook, hasScopedSession, key as sessionKey, signOutStorybook, subscribeScopedSessions } from "../auth";
+import React, { useCallback, useEffect, useState, useRef, useSyncExternalStore } from "react";
 import {
   useParameter,
   useStorybookApi,
@@ -15,7 +15,10 @@ import {
 import type { CrrtParameters, StoryContext } from "../types";
 import { ComplianceSection } from "./ComplianceSection";
 import { FeedbackSection } from "./FeedbackSection";
-import { ConnectionNotice } from "./ConnectionNotice";
+import { ConnectionNotice, disabledButton } from "./ConnectionNotice";
+
+type AuthStatus = "signing-in" | "signing-out" | "sign-out-failed";
+const isPending = (status?: AuthStatus) => status === "signing-in" || status === "signing-out";
 
 /**
  * The CRRT 🥕 panel. Two sections, in this order on purpose:
@@ -34,12 +37,29 @@ export const Panel = () => {
   const { storyId } = useStorybookState();
   const parameters = useParameter<CrrtParameters>(PARAM_KEY, {}) ?? {};
   const crrt = { ...getInjectedCrrtParameters(), ...parameters };
-  const [connection, setConnection] = useState<ConnectionState>(() =>
+  const [checkedConnection, setConnection] = useState<ConnectionState>(() =>
     crrt.connectionId ? { kind: "connecting" } : { kind: "ready" },
   );
 
+  const { connectionId, apiBase } = crrt;
+  const scope = connectionId ? sessionKey({ connectionId, apiBase }) : "";
+  // The ref rejects a second click before React renders the disabled button.
+  const authStatusRef = useRef<Record<string, AuthStatus | undefined>>({});
+  const [authStatuses, setAuthStatuses] = useState(authStatusRef.current);
+  const setAuthStatus = (key: string, status?: AuthStatus) => {
+    authStatusRef.current = { ...authStatusRef.current, [key]: status };
+    setAuthStatuses(authStatusRef.current);
+  };
+  const authStatus = authStatuses[scope];
+  const connection: ConnectionState = authStatus === "signing-in"
+    ? { kind: "connecting", message: "Finish signing in in the CRRT window…" }
+    : checkedConnection;
+  const hasSession = useSyncExternalStore(subscribeScopedSessions, () =>
+    Boolean(connectionId && hasScopedSession({ connectionId, apiBase })),
+  );
+
   const revision = useRef(0);
-  const signingIn = useRef(false);
+  const visibleScope = useRef("");
   const refreshConnection = useCallback(async () => {
     if (!crrt.connectionId) {
       setConnection({ kind: "ready" });
@@ -55,24 +75,35 @@ export const Panel = () => {
   }, [crrt.apiBase, crrt.connectionId]);
 
   useEffect(() => {
+    visibleScope.current = scope;
     void refreshConnection();
-    const remove = subscribeScopedSessions(() => { void refreshConnection(); });
-    const focus = () => { if (!signingIn.current) void refreshConnection(); };
+    const remove = subscribeScopedSessions(changedKey => { if (changedKey === scope) void refreshConnection(); });
+    const focus = () => { if (authStatusRef.current[scope] !== "signing-in") void refreshConnection(); };
     window.addEventListener("focus", focus);
-    return () => { revision.current++; remove(); window.removeEventListener("focus", focus); };
-  }, [refreshConnection]);
+    return () => { visibleScope.current = ""; revision.current++; remove(); window.removeEventListener("focus", focus); };
+  }, [refreshConnection, scope]);
 
   const signIn = async () => {
-    if (!crrt.connectionId || !crrt.projectId || signingIn.current) return;
-    signingIn.current = true;
-    revision.current++;
-    setConnection({ kind: "connecting", message: "Finish signing in in the CRRT window…" });
+    if (!crrt.connectionId || !crrt.projectId || isPending(authStatusRef.current[scope])) return;
+    setAuthStatus(scope, "signing-in");
     try {
       await connectStorybook({ connectionId: crrt.connectionId, projectId: crrt.projectId, apiBase: crrt.apiBase, dashboardUrl: crrt.dashboardUrl });
-      await refreshConnection();
     } catch (error) {
+      // The person may have switched stories; only the visible connection's error belongs in the panel.
+      if (visibleScope.current !== scope) return;
+      revision.current++;
       setConnection({ kind: "authentication_required", message: error instanceof Error ? error.message : "Sign in again." });
-    } finally { signingIn.current = false; }
+    } finally { setAuthStatus(scope); }
+  };
+  const signOut = async (input: { connectionId: string; apiBase?: string }) => {
+    if (isPending(authStatusRef.current[scope])) return;
+    setAuthStatus(scope, "signing-out");
+    try {
+      await signOutStorybook(input);
+      setAuthStatus(scope);
+    } catch {
+      setAuthStatus(scope, "sign-out-failed");
+    }
   };
   const feedbackReady = canSendFeedback(connection);
 
@@ -117,11 +148,21 @@ export const Panel = () => {
       </div>
 
       {crrt.connectionId && (
-        <ConnectionNotice state={connection} onRetry={refreshConnection} onSignIn={signIn} />
+        <ConnectionNotice state={connection} onRetry={refreshConnection} onSignIn={signIn} signInDisabled={isPending(authStatus)} />
       )}
 
-      {crrt.connectionId && feedbackReady && (
-        <button type="button" onClick={() => clearScopedSession({ connectionId: crrt.connectionId!, apiBase: crrt.apiBase })} style={{ marginBottom: 12, cursor: "pointer" }}>Sign out of this Storybook</button>
+      {connectionId && hasSession && (
+        <button
+          type="button"
+          disabled={isPending(authStatus)}
+          onClick={() => signOut({ connectionId, apiBase })}
+          style={{ marginBottom: 12, cursor: "pointer", ...(isPending(authStatus) ? disabledButton : {}) }}
+        >
+          {authStatus === "signing-out" ? "Signing out…" : "Sign out of this Storybook"}
+        </button>
+      )}
+      {hasSession && authStatus === "sign-out-failed" && (
+        <p role="alert">Could not sign out of CRRT. Try again.</p>
       )}
 
       <ComplianceSection

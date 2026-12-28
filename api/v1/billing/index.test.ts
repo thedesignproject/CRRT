@@ -10,6 +10,7 @@ import { billingSummary, checkout, planRequired, portal, trialAvailable } from '
 import { BillingBusyError } from '../../_lib/billing/store.js'
 import handler from './index.js'
 import { createCheckoutState, readCheckoutState } from '../../_lib/billing/checkout-state.js'
+import { beginBillingCheckout } from '../../../apps/dashboard/api.js'
 const user = { userId: 'authenticated-user', email: 'owner@example.com' }
 function res() {
   return { statusCode: 200, body: null as unknown, setHeader: vi.fn(), status(code: number) { this.statusCode = code; return this }, json(value: unknown) { this.body = value; return this }, end() { return this } }
@@ -17,7 +18,7 @@ function res() {
 async function call(method: string, body?: unknown, headers: Record<string, string | undefined> = { authorization: 'Bearer session' }, query: Record<string, unknown> = {}) {
   const response = res(); await handler({ method, body, headers, query } as never, response as never); return response
 }
-afterEach(()=>vi.unstubAllEnvs())
+afterEach(()=>{vi.unstubAllEnvs();vi.unstubAllGlobals()})
 beforeEach(() => {
   vi.stubEnv('CRRT_DEPLOYMENT_MODE','community')
   vi.resetAllMocks(); vi.mocked(stripeEnabled).mockReturnValue(true); vi.mocked(requireUser).mockResolvedValue(user)
@@ -131,6 +132,27 @@ it('passes only validated plan and cycle into direct checkout', async () => {
   vi.mocked(checkout).mockClear()
   expect((await call('POST', { action: 'checkout', plan: 'pro', cycle: 'weekly' })).statusCode).toBe(400)
   expect(checkout).not.toHaveBeenCalled()
+})
+
+// The dashboard's real request body against this handler's real plan check.
+function dashboardUpgrade() {
+  vi.stubGlobal('fetch', async (_url: string, init: { method: string; headers: Record<string, string>; body: string }) => {
+    const { statusCode, body } = await call(init.method, JSON.parse(init.body), { authorization: init.headers.Authorization })
+    return new Response(JSON.stringify(body), { status: statusCode })
+  })
+  return beginBillingCheckout('/api', 'session')
+}
+it('accepts the dashboard upgrade button as monthly Pro on Cloud', async () => {
+  cloudConfig(); vi.mocked(checkout).mockResolvedValue({ url: 'checkout' })
+  await expect(dashboardUpgrade()).resolves.toEqual({ url: 'checkout' })
+  expect(checkout).toHaveBeenCalledWith(user, 'pro', 'monthly')
+})
+it('answers the dashboard upgrade button the same as before when Cloud is off', async () => {
+  vi.mocked(stripeEnabled).mockReturnValue(false)
+  await expect(dashboardUpgrade()).rejects.toMatchObject({ status: 404, message: 'Billing is unavailable' })
+  vi.mocked(stripeEnabled).mockReturnValue(true); vi.mocked(checkout).mockResolvedValue({ url: 'checkout' })
+  await expect(dashboardUpgrade()).resolves.toEqual({ url: 'checkout' })
+  expect(checkout).toHaveBeenCalledExactlyOnceWith(user)
 })
 
 it('redeems AppSumo codes for the session user only and maps failures', async () => {
