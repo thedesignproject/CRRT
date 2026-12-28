@@ -153,14 +153,13 @@ async function uploadImage(projectKey: string, mimeType: string, base64Data: str
   const path = `${projectKey}/${Date.now()}-${Math.random().toString(36).slice(2)}.${ext}`
 
   const supabase = getServiceSupabase()
-  const { data, error } = await supabase.storage
+  const { error } = await supabase.storage
     .from('extension-feedback-images')
     .upload(path, buffer, { contentType: mimeType, upsert: false })
 
   if (error) throw new Error(`Storage upload failed: ${error.message}`)
 
-  // Storage collapses empty path parts, so the file can be at a different path than requested.
-  return data.path
+  return path
 }
 
 async function handlePost(req: VercelRequest, res: VercelResponse) {

@@ -16,13 +16,13 @@ export async function protectProjectScreenshots(projectKey: string) {
       if (url.origin !== base.origin || !url.pathname.startsWith(prefix)) throw new Error('Screenshot needs manual protection before enabling privacy')
       const path = decodeURIComponent(url.pathname.slice(prefix.length))
       if (!path.startsWith(`${projectKey}/`)) throw new Error('Screenshot is outside this project')
+      const privatePath = row.screenshot_storage_path ?? `widget/${projectKey}/${row.id}`
       if (!row.screenshot_storage_path) {
         const download = await db.storage.from('feedback-images').download(path)
         if (download.error || !download.data) throw new Error('Could not read existing screenshot')
-        const upload = await db.storage.from('extension-feedback-images').upload(`widget/${projectKey}/${row.id}`, download.data, { contentType: download.data.type, upsert: true })
+        const upload = await db.storage.from('extension-feedback-images').upload(privatePath, download.data, { contentType: download.data.type, upsert: true })
         if (upload.error) throw new Error('Could not protect existing screenshot')
-        // Storage collapses empty path parts, so the file can be at a different path than requested.
-        const saved = await db.from('comments').update({ screenshot_storage_path: upload.data.path }).eq('id', row.id).eq('project_id', projectKey)
+        const saved = await db.from('comments').update({ screenshot_storage_path: privatePath }).eq('id', row.id).eq('project_id', projectKey)
         if (saved.error) throw new Error('Could not save protected screenshot')
       }
       const removed = await db.storage.from('feedback-images').remove([path])

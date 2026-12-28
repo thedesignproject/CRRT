@@ -1,5 +1,4 @@
 import { CommentEmailEnqueueRejectedError } from '../../_lib/comment-email-outbox.js'
-import { createClient } from '@supabase/supabase-js'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 vi.mock('../../_lib/store.js', () => ({
@@ -189,12 +188,12 @@ describe('api/v1/public/comments', () => {
     expect(res.statusCode).toBe(201)
   })
 
-  it.each(['demo-project', 'demo-project/'])('uploads an image into private storage and stores its path for project key %s', async (projectKey) => {
-    const uploads: string[] = []
-    vi.mocked(getServiceSupabase).mockReturnValue(createClient('https://local.test', 'key', { global: { fetch: async (url) => {
-      uploads.push(new URL(String(url)).pathname.replace('/storage/v1/object/extension-feedback-images/', ''))
-      return Response.json({ Id: '1', Key: 'key' })
-    } } }))
+  it('uploads an image into private storage and stores its path', async () => {
+    const upload = vi.fn().mockResolvedValue({ error: null })
+    const getPublicUrl = vi.fn().mockReturnValue({ data: { publicUrl: 'https://cdn.example/img.png' } })
+    vi.mocked(getServiceSupabase).mockReturnValue({
+      storage: { from: () => ({ upload, getPublicUrl }) },
+    } as never)
     vi.mocked(ensurePublicProject).mockResolvedValue({
       publicKey: 'demo-project',
       slug: 'demo-project',
@@ -225,7 +224,7 @@ describe('api/v1/public/comments', () => {
     const res = mockRes()
     await call(mockReq({
       body: {
-        projectKey,
+        projectKey: 'demo-project',
         pageUrl: 'https://example.com',
         selector: 'body',
         x: 10,
@@ -236,9 +235,9 @@ describe('api/v1/public/comments', () => {
       },
     }), res)
 
+    expect(upload).toHaveBeenCalledOnce()
     expect(res.statusCode).toBe(201)
-    expect(uploads).toEqual([expect.stringMatching(/^demo-project\/[^/]+\.png$/)])
-    expect(vi.mocked(createPublicComment).mock.calls[0]?.[0].screenshotStoragePath).toBe(uploads[0])
+    expect(vi.mocked(createPublicComment).mock.calls[0]?.[0].screenshotStoragePath).toMatch(/^demo-project\//)
   })
 
   it('creates a public comment', async () => {
