@@ -160,7 +160,7 @@ export function ExtensionWidget({ activate, page }: { activate: boolean; page?: 
     return () => { alive = false; window.clearTimeout(retry); unwatch(); browser.storage.onChanged.removeListener(refresh) }
   }, [page?.url])
   // A changed email is still the same person, so only the ID decides ownership.
-  const userId = identity === undefined ? undefined : identity?.userId ?? null
+  const userId = identity && identity.userId
   const comments = useMemo(
     () => project ? extensionComments(project, visibility, setVisibility, scope, setScope, userId ?? undefined) : localComments,
     [userId, project, scope, visibility],
