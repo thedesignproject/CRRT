@@ -872,6 +872,59 @@ describe('<FeedbackWidget />', () => {
       expect(screenshotMock.focusSource.mock.lastCall?.[0]()).toBeNull()
     })
 
+    it('leaves no post-send timer running after the widget is removed', async () => {
+      mockFetch()
+      const view = render(<FeedbackWidget projectId="proj" apiBase="https://x.example/api" />)
+      const { textarea, getSendButton, targetNode } = await enterCommentingMode()
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+      try {
+        fireEvent.change(textarea, { target: { value: 'sent, then removed' } })
+        await act(async () => { fireEvent.click(getSendButton()) })
+        expect(document.body.textContent).toContain('Saved. Drop another')
+        expect(vi.getTimerCount()).toBeGreaterThanOrEqual(3)
+        view.unmount()
+        expect(vi.getTimerCount()).toBe(0)
+      } finally {
+        vi.useRealTimers()
+        targetNode.remove()
+      }
+    })
+
+    it('gives a second quick comment its full animations and hint', async () => {
+      mockFetch()
+      render(<FeedbackWidget projectId="proj" apiBase="https://x.example/api" />)
+      const { textarea, getSendButton, targetNode } = await enterCommentingMode()
+      const launcher = document.querySelector<HTMLButtonElement>('button[aria-label="Open CRRT menu"]')!
+      const animating = (name: string) => launcher.parentElement!.outerHTML.includes(name)
+      const hint = () => document.body.textContent!.includes('Saved. Drop another')
+      const advance = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms) })
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+      try {
+        fireEvent.change(textarea, { target: { value: 'first' } })
+        await act(async () => { fireEvent.click(getSendButton()) })
+        await advance(600)
+        await act(async () => { fireEvent.click(targetNode, { clientX: 130, clientY: 210 }) })
+        fireEvent.change(document.querySelector('textarea')!, { target: { value: 'second' } })
+        await act(async () => { fireEvent.click(getSendButton()) })
+
+        await advance(649)
+        expect(animating('fw-widget-receive')).toBe(true)
+        await advance(1)
+        expect(animating('fw-widget-receive')).toBe(false)
+        await advance(69)
+        expect(animating('fw-badge-pop')).toBe(true)
+        await advance(1)
+        expect(animating('fw-badge-pop')).toBe(false)
+        await advance(1479)
+        expect(hint()).toBe(true)
+        await advance(1)
+        expect(hint()).toBe(false)
+      } finally {
+        vi.useRealTimers()
+        targetNode.remove()
+      }
+    })
+
     it('shows an error and keeps the draft when the public API rejects a send', async () => {
       vi.spyOn(console, 'warn').mockImplementation(() => {})
       mockFetch(() => new Response('{"error":"boom"}', { status: 500 }))
