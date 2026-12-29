@@ -459,3 +459,30 @@ it('opens no tracker page once a suspended widget is removed', async () => {
   await act(async () => { prepared.resolve({ destination: '', title: '', body: '', existingUrl: 'https://tracker.example.test/1' }) })
   expect(open).not.toHaveBeenCalled()
 })
+
+// --- Rendered into an element that is not on the page ---
+
+it('sends after Strict Mode mounts it in an element that joins the page later', async () => {
+  const container = document.createElement('div')
+  render(<React.StrictMode><Widget /></React.StrictMode>, { container })
+  document.body.append(container)
+  await compose()
+  await press()
+  expect(posts()).toHaveLength(1)
+  expect(draft()).toBeNull()
+  container.remove()
+})
+
+it.skipIf(!Activity)('sends after its element was off the page while <Activity> hid it', async () => {
+  const container = document.body.appendChild(document.createElement('div'))
+  const view = render(boundary('visible'), { container })
+  await compose()
+  container.remove()
+  await act(async () => { view.rerender(boundary('hidden')) })
+  document.body.append(container)
+  await showAgain(view)
+  await press()
+  expect(posts()).toHaveLength(1)
+  expect(draft()).toBeNull()
+  container.remove()
+})

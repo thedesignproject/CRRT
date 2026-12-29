@@ -3,6 +3,7 @@ import { useWidgetLogin } from './useWidgetLogin'
 import { ViewerId } from './viewerId'
 import { WidgetRequestError, type WidgetLoginSession } from '../../lib/widgetLogin'
 import { storedWidgetToken, widgetSessionKey } from '../../lib/widgetSessionStorage'
+import * as React from 'react'
 import { type ReactNode, useCallback, useContext, useEffect, useInsertionEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { Bot, MessageCircle, PanelRightOpen, Video, X } from 'lucide-react'
 import { getSelector } from '../../lib/getSelector'
@@ -667,12 +668,12 @@ function FeedbackWidgetInner({
   useInsertionEffect(() => {
     if (shown.current.person !== person) shown.current = { person: '', draft: {} }
   }, [person])
-  // Marks a real removal. Hiding with <Activity> runs only the second cleanup, with the element still on the page.
-  // Before React 19.2, removing a suspended widget skips the first.
+  // Marks a real removal. React versions without <Activity> skip this when they remove a suspended widget.
   useInsertionEffect(() => () => { shown.current = { ...shown.current, removed: true } }, [])
+  // There the ordinary cleanup means removal too, except when Strict Mode sets the effect up again.
   useEffect(() => {
-    const root = widgetRef.current
-    return () => { if (root?.isConnected === false) shown.current = { ...shown.current, removed: true } }
+    shown.current.removed = false
+    return () => { if (!('Activity' in React)) shown.current = { ...shown.current, removed: true } }
   }, [])
   // Runs before paint, so the next owner never sees the previous one's feedback.
   useLayoutEffect(() => {
