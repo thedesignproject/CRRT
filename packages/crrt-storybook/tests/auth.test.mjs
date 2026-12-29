@@ -134,3 +134,18 @@ test('the public entry point ends the server session before clearing the local t
     assert.equal(getScopedToken(input), undefined);
   } finally { env.restore(); }
 });
+test('session listeners are called without arguments, once per listener', async () => {
+  const env = browser(complete);
+  const calls = [];
+  function refresh(force = false, ...rest) { calls.push([force, ...rest]); }
+  const remove = subscribeScopedSessions(refresh);
+  subscribeScopedSessions(refresh);
+  try {
+    await connectStorybook(input);
+    clearScopedSession(input);
+    assert.deepEqual(calls, [[false], [false]]);
+    remove();
+    await connectStorybook(input);
+    assert.equal(calls.length, 2);
+  } finally { remove(); env.restore(); }
+});

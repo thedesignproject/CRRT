@@ -1,4 +1,4 @@
-import { connectStorybook, hasScopedSession, key as sessionKey, signOutStorybook, subscribeScopedSessions } from "../auth";
+import { connectStorybook, hasScopedSession, key as sessionKey, signOutStorybook, subscribeScopedSessions, subscribeSessionKeys } from "../auth";
 import React, { useCallback, useEffect, useState, useRef, useSyncExternalStore } from "react";
 import {
   useParameter,
@@ -77,7 +77,7 @@ export const Panel = () => {
   useEffect(() => {
     visibleScope.current = scope;
     void refreshConnection();
-    const remove = subscribeScopedSessions(changedKey => { if (changedKey === scope) void refreshConnection(); });
+    const remove = subscribeSessionKeys(changedKey => { if (changedKey === scope) void refreshConnection(); });
     const focus = () => { if (authStatusRef.current[scope] !== "signing-in") void refreshConnection(); };
     window.addEventListener("focus", focus);
     return () => { visibleScope.current = ""; revision.current++; remove(); window.removeEventListener("focus", focus); };

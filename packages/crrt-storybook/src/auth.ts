@@ -8,16 +8,24 @@ export interface AuthConnection {
 }
 type Session = { accessToken: string; expiresAt: string; displayName: string };
 const sessions = new Map<string, Session>();
-const listeners = new Set<(changedKey: string) => void>();
+const listeners = new Set<() => void>();
+const keyListeners = new Set<(changedKey: string) => void>();
 const proof = /^[A-Za-z0-9_-]{43}$/;
 type SessionScope = Pick<AuthConnection, "connectionId" | "apiBase">;
 export const key = (input: SessionScope) =>
   `${(input.apiBase ?? DEFAULT_API_BASE).replace(/\/+$/, "")}|${input.connectionId}`;
-function changed(changedKey: string) { for (const listener of listeners) listener(changedKey); }
-/** The listener receives the API address and connection ID whose session changed, as `address|id`. */
-export function subscribeScopedSessions(listener: (changedKey: string) => void) {
+function changed(changedKey: string) {
+  for (const listener of listeners) listener();
+  for (const listener of keyListeners) listener(changedKey);
+}
+export function subscribeScopedSessions(listener: () => void) {
   listeners.add(listener);
   return () => { listeners.delete(listener); };
+}
+/** For the panel only, not a package export. The listener receives the `key` of the session that changed. */
+export function subscribeSessionKeys(listener: (changedKey: string) => void) {
+  keyListeners.add(listener);
+  return () => { keyListeners.delete(listener); };
 }
 export function clearScopedSession(input: SessionScope, expectedToken?: string) {
   if (expectedToken !== undefined && sessions.get(key(input))?.accessToken !== expectedToken) return;
