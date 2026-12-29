@@ -153,6 +153,8 @@ describe.skipIf(!local)('public image cleanup on local Supabase', () => {
     // A good one among them is still handled.
     const good = await comment(project)
     await expect(remove(...ids, good.id)).resolves.toBeDefined()
+    // The worker, not the trigger, decides what is ours.
+    expect(await jobs()).toHaveLength(urls.length + 1)
     await cleanPublic()
     expect(store.removed).toEqual([good.file])
     expect(store.files).toContain(kept.file)
@@ -173,6 +175,20 @@ describe.skipIf(!local)('public image cleanup on local Supabase', () => {
     await remove(plain.id, query.id, odd.id)
     await cleanPublic()
     expect(store.removed.sort()).toEqual([plain.file, query.file, odd.file].sort())
+    expect(await jobs()).toHaveLength(0)
+  })
+
+  it.each([
+    ['a line break in the bucket name', (url: string) => url.replace('feedback-images', 'feedback-\nimages')],
+    ['backslashes', (url: string) => url.replace('/public/', '\\public\\')],
+    ['a dot segment', (url: string) => url.replace('/public/', '/./public/')],
+  ])('removes a file whose URL has %s before the file name', async (_case, write) => {
+    const { project } = await fixture()
+    const path = `${project}/a.png`
+    const { id, file } = await comment(project, { path, url: write(root + path) })
+    await remove(id)
+    await cleanPublic()
+    expect(store.removed).toEqual([file])
     expect(await jobs()).toHaveLength(0)
   })
 

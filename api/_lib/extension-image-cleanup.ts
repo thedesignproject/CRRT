@@ -54,6 +54,7 @@ function ownPublicPath(projectKey: string, imageUrl: string) {
 /** Which of these files the project's remaining comments show. Throws rather than return a partial answer. */
 async function readUsedPaths(projectKey: string, paths: Set<string | null>, signal: AbortSignal) {
   const used = new Set<string | null>()
+  // shortcut: a project whose comments can't be read in one run starts over on each retry, store the cursor when that happens.
   for (let last = ''; ;) {
     let query = getServiceSupabase().from('comments').select('id,image_url').eq('project_id', projectKey).not('image_url', 'is', null)
     if (last) query = query.gt('id', last)
