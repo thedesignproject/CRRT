@@ -5309,3 +5309,171 @@ REVOKE ALL ON FUNCTION public.exchange_widget_handoff(text, text, text, text, te
 GRANT EXECUTE ON FUNCTION public.exchange_widget_handoff(text, text, text, text, text, uuid, text),
   public.read_widget_session(text, text, uuid) TO service_role;
 `
+
+const backendFunctionSignatures = `    'public.write_github_repo_connection_if_admin(text, uuid, integer, text, text, text, text)',
+    'public.update_comment_review_status(uuid, text, text)',
+    'public.claim_comment_github_issue(uuid, text, uuid, integer, boolean)',
+    'public.finalize_comment_github_issue(uuid, text, uuid, integer, text, timestamptz)',
+    'public.release_comment_github_issue(uuid, text, uuid)',
+    'public.mark_comment_github_issue_uncertain(uuid, text, uuid)',
+    'public.reset_comment_github_issue_attempt(uuid, text, uuid)',
+    'public.reserve_comment_activity_email(text, integer)',
+    'public.release_comment_activity_email_reservation(text, integer)',
+    'public.admin_projects_with_comments(integer)',
+    'public.admin_user_project_counts()'`
+
+// Limit these functions to the service role instead of PUBLIC, anon and authenticated.
+export const backendFunctionGrantsSql = `
+DO $$
+DECLARE
+  v_name text;
+  v_function regprocedure;
+  v_revokees text;
+BEGIN
+  SELECT concat_ws(', ', 'PUBLIC', string_agg(quote_ident(rolname), ', ')) INTO v_revokees
+    FROM pg_catalog.pg_roles WHERE rolname IN ('anon', 'authenticated');
+
+  FOREACH v_name IN ARRAY ARRAY[
+${backendFunctionSignatures}
+  ] LOOP
+    v_function := to_regprocedure(v_name);
+    CONTINUE WHEN v_function IS NULL;
+    EXECUTE format('REVOKE ALL ON FUNCTION %s FROM %s', v_function, v_revokees);
+    IF to_regrole('service_role') IS NOT NULL THEN
+      EXECUTE format('GRANT EXECUTE ON FUNCTION %s TO service_role', v_function);
+    END IF;
+  END LOOP;
+END;
+$$;
+`
+
+// PostgreSQL only warns when a role cannot change a grant, so confirm the result and stop the deploy if it differs.
+export const backendFunctionGrantsCheckSql = `
+DO $$
+DECLARE
+  v_problems text;
+BEGIN
+  SELECT string_agg(format('%s owned by %I: %s %s execute', p.oid::regprocedure, pg_get_userbyid(p.proowner),
+      r.name, CASE WHEN r.allowed THEN 'cannot' ELSE 'can' END), '; ' ORDER BY f.position, r.name)
+    INTO v_problems
+  FROM unnest(ARRAY[
+${backendFunctionSignatures}
+  ]) WITH ORDINALITY AS f(signature, position)
+  JOIN pg_catalog.pg_proc p ON p.oid = to_regprocedure(f.signature)
+  CROSS JOIN (VALUES ('public', false), ('anon', false), ('authenticated', false), ('service_role', true)) AS r(name, allowed)
+  -- CASE keeps the privilege check from running for a role that does not exist.
+  WHERE CASE WHEN r.name = 'public' OR to_regrole(r.name) IS NOT NULL
+    THEN has_function_privilege(r.name, p.oid, 'EXECUTE') <> r.allowed END;
+
+  IF v_problems IS NOT NULL THEN
+    RAISE EXCEPTION 'Backend function grants are not as expected. %. As the owner of each function, run REVOKE ALL ON FUNCTION <function> FROM PUBLIC, anon, authenticated and GRANT EXECUTE ON FUNCTION <function> TO service_role, then migrate again.', v_problems;
+  END IF;
+END;
+$$;
+`
+
+// Removing a member also cancels their pending invites, under the project lock the wrapper already holds.
+export const memberRemovalInvitesSql = `
+CREATE OR REPLACE FUNCTION public.remove_project_member_unfenced(
+  p_project_key text,
+  p_actor_user_id uuid,
+  p_target_user_id uuid
+)
+RETURNS text
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = ''
+AS $$
+DECLARE
+  v_actor_role text;
+  v_role text;
+  v_is_owner boolean;
+BEGIN
+  PERFORM 1
+  FROM public.project_members AS member
+  WHERE member.project_key = p_project_key
+  ORDER BY member.user_id
+  FOR UPDATE;
+
+  SELECT member.role
+  INTO v_actor_role
+  FROM public.project_members AS member
+  WHERE member.project_key = p_project_key AND member.user_id = p_actor_user_id;
+
+  IF v_actor_role IS NULL OR v_actor_role <> 'admin' THEN
+    RETURN 'forbidden';
+  END IF;
+
+  SELECT member.role, member.is_owner
+  INTO v_role, v_is_owner
+  FROM public.project_members AS member
+  WHERE member.project_key = p_project_key AND member.user_id = p_target_user_id;
+
+  IF v_role IS NULL THEN
+    RETURN 'not_found';
+  END IF;
+
+  IF v_is_owner THEN
+    RETURN 'owner_protected';
+  END IF;
+
+  PERFORM pg_advisory_xact_lock(hashtextextended('crrt-github-issue:' || p_project_key, 0));
+
+  UPDATE public.comments AS comment
+  SET github_issue_lease_token = NULL, github_issue_lease_expires_at = NULL
+  WHERE comment.project_id = p_project_key
+    AND comment.github_issue_number IS NULL
+    AND comment.github_issue_uncertain_at IS NULL
+    AND comment.github_issue_lease_expires_at <= now();
+
+  IF EXISTS (
+    SELECT 1
+    FROM public.comments AS comment
+    WHERE comment.project_id = p_project_key
+      AND comment.github_issue_number IS NULL
+      AND (
+        comment.github_issue_lease_token IS NOT NULL
+        OR comment.github_issue_uncertain_at IS NOT NULL
+      )
+  ) THEN
+    RAISE EXCEPTION 'github_issue_creation_in_progress';
+  END IF;
+
+  DELETE FROM public.project_members AS member
+  WHERE member.project_key = p_project_key AND member.user_id = p_target_user_id;
+
+  DELETE FROM public.project_invites AS invite
+  USING auth.users AS account
+  WHERE invite.project_key = p_project_key
+    AND account.id = p_target_user_id
+    AND invite.email = lower(account.email);
+
+  RETURN 'removed';
+END;
+$$;
+`
+
+// Every stored screenshot lives in the same private bucket, so the 0040 trigger now covers comments from any source.
+// Project deletion leaves queueing to it: a file queued before its comment is locked can deadlock with another delete.
+export const storedScreenshotCleanupSql = `
+CREATE OR REPLACE FUNCTION public.delete_owned_project(p_project text, p_actor uuid)
+RETURNS text LANGUAGE plpgsql SET search_path = '' AS $$
+BEGIN
+  PERFORM 1 FROM public.projects p WHERE p.public_key=p_project FOR UPDATE;
+  IF NOT FOUND THEN RETURN 'not_found'; END IF;
+  IF NOT EXISTS (SELECT 1 FROM public.project_members m WHERE m.project_key=p_project AND m.user_id=p_actor AND m.is_owner) THEN
+    RETURN 'forbidden';
+  END IF;
+  -- Waits for any tracker export in flight on this project's comments.
+  PERFORM pg_advisory_xact_lock(hashtextextended('crrt-github-issue:'||p_project,0));
+  DELETE FROM public.comments c WHERE c.project_id=p_project;
+  DELETE FROM public.notifications n WHERE n.payload->>'projectKey'=p_project;
+  DELETE FROM public.projects p WHERE p.public_key=p_project;
+  RETURN 'deleted';
+END;
+$$;
+--> statement-breakpoint
+CREATE OR REPLACE TRIGGER comments_extension_image_cleanup AFTER DELETE ON public.comments
+FOR EACH ROW WHEN (OLD.screenshot_storage_path IS NOT NULL)
+EXECUTE FUNCTION public.enqueue_extension_image_cleanup();
+`
