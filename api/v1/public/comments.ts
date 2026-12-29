@@ -145,12 +145,11 @@ const MAX_COMMENT_BODY_LENGTH = 8_000
 const MAX_PAGE_URL_LENGTH = 2_048
 const MAX_SELECTOR_LENGTH = 1_000
 
-async function uploadImage(projectKey: string, mimeType: string, base64Data: string): Promise<string> {
+async function uploadImage(mimeType: string, base64Data: string): Promise<string> {
   const buffer = Buffer.from(base64Data, 'base64')
   if (buffer.byteLength > MAX_IMAGE_BYTES) throw new Error('Image exceeds 5 MB limit')
 
-  const ext = mimeType.split('/')[1] ?? 'png'
-  const path = `${projectKey}/${Date.now()}-${Math.random().toString(36).slice(2)}.${ext}`
+  const path = `widget/${crypto.randomUUID()}.${mimeType === 'image/jpeg' ? 'jpg' : mimeType.split('/')[1]}`
 
   const supabase = getServiceSupabase()
   const { error } = await supabase.storage
@@ -233,7 +232,7 @@ async function handlePost(req: VercelRequest, res: VercelResponse) {
 
     let imageUrl: string | null = null
     if (imageBase64 && imageMimeType) {
-      imageUrl = await uploadImage(resolvedProjectKey, imageMimeType, imageBase64)
+      imageUrl = await uploadImage(imageMimeType, imageBase64)
     }
 
     const comment = await createPublicComment({

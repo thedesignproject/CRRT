@@ -1,6 +1,7 @@
 import type { VercelRequest, VercelResponse } from '@vercel/node'
 import { getStringQuery, handleOptions, jsonError, methodNotAllowed } from '../../../_lib/http.js'
 import { verifyIssueScreenshotToken } from '../../../_lib/issue-screenshot.js'
+import { signScreenshot } from '../../../_lib/screenshot-storage.js'
 import { getServiceSupabase } from '../../../_lib/supabase.js'
 
 // Explicit tracker export delegates access to this screenshot only. The durable
@@ -20,7 +21,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     if (error) throw new Error('Screenshot lookup failed')
     const linked = data?.github_issue_url || data?.comment_external_work?.some((work) => work.state === 'created' && work.external_url)
     if (!data?.screenshot_storage_path || !linked || !verifyIssueScreenshotToken(token, data.project_id, data.id, data.screenshot_storage_path)) return jsonError(req, res, 404, 'Screenshot not found')
-    const signed = await db.storage.from('extension-feedback-images').createSignedUrl(data.screenshot_storage_path, 300)
+    const signed = await signScreenshot(db, data.screenshot_storage_path)
     if (signed.error) throw new Error('Screenshot signing failed')
     res.setHeader('Location', signed.data.signedUrl)
     return res.status(302).end()
