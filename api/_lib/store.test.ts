@@ -11,6 +11,7 @@ import {
   claimProject,
   createInvite,
   reserveInvite,
+  reserveRoleChangeEmail,
   createOrIncrementCommentActivityNotification,
   createNotification,
   createPublicComment,
@@ -889,6 +890,15 @@ describe('invite helpers', () => {
 
     rpc.mockResolvedValueOnce({ data: null, error: { message: 'boom' } })
     await expect(reserveInvite('u', 'p')).rejects.toThrow('boom')
+    rpc.mockResolvedValueOnce({ data: null, error: null })
+    await expect(reserveInvite('u', 'p')).rejects.toThrow('invalid_limiter_reply')
+  })
+
+  it('reserveRoleChangeEmail: counts per project and member', async () => {
+    const rpc = vi.fn().mockResolvedValue({ data: 90, error: null })
+    vi.mocked(getServiceSupabase).mockReturnValue({ rpc } as never)
+    await expect(reserveRoleChangeEmail('p', 'u')).resolves.toBe(90)
+    expect(rpc.mock.calls).toEqual([['mcp_reserve_window', { p_key: 'role-email:p:u', p_limit: 10, p_window: '1 hour' }]])
   })
 
   it('createInvite: success / already_invited / other error', async () => {

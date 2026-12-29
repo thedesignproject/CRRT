@@ -12,13 +12,14 @@ vi.mock('../../../../_lib/store.js', () => ({
   getProjectMember: vi.fn(),
   getUserEmailsByIds: vi.fn(),
   removeProjectMember: vi.fn(),
+  reserveRoleChangeEmail: vi.fn(),
 }))
 
 import handler from './[userId].js'
 import { waitUntil } from '@vercel/functions'
 import { requireUser } from '../../../../_lib/auth.js'
 import { getProjectRoleChangeDashboardUrl, sendProjectRoleChangeEmail } from '../../../../_lib/project-role-change-email.js'
-import { changeProjectMemberRole, getProject, getProjectMember, getUserEmailsByIds, removeProjectMember } from '../../../../_lib/store.js'
+import { changeProjectMemberRole, getProject, getProjectMember, getUserEmailsByIds, removeProjectMember, reserveRoleChangeEmail } from '../../../../_lib/store.js'
 
 const TARGET_USER_ID = '00000000-0000-0000-0000-000000000001'
 
@@ -43,6 +44,7 @@ beforeEach(() => {
   vi.mocked(getProjectMember).mockReset()
   vi.mocked(getUserEmailsByIds).mockReset().mockResolvedValue({ [TARGET_USER_ID]: 'member@example.com' })
   vi.mocked(removeProjectMember).mockReset()
+  vi.mocked(reserveRoleChangeEmail).mockReset().mockResolvedValue(0)
   vi.mocked(sendProjectRoleChangeEmail).mockReset().mockResolvedValue({ skipped: false })
   vi.mocked(getProjectRoleChangeDashboardUrl).mockReset().mockReturnValue('https://crrt.ai/dashboard')
   vi.mocked(waitUntil).mockReset()
@@ -203,6 +205,31 @@ describe('api/v1/projects/[projectId]/members/[userId]', () => {
     await vi.mocked(waitUntil).mock.calls[0]?.[0]
     expect(sendProjectRoleChangeEmail).not.toHaveBeenCalled()
     expect(warnSpy).toHaveBeenCalledWith('Project role change email skipped: recipient email is missing')
+    warnSpy.mockRestore()
+  })
+
+  it.each([
+    ['is reached', () => Promise.resolve(90), ['Project role change email skipped: limit reached']],
+    ['cannot be checked', () => Promise.reject(new Error('limiter down')), ['Project role change email failed', new Error('limiter down')]],
+  ])('changes the role without an email when the limit %s', async (_when, reserve, warning) => {
+    const userId = 'abcdef00-0000-4000-8000-000000000001'
+    const changed = { projectKey: 'p', userId, previousRole: 'member', role: 'admin', changed: true } as const
+    vi.mocked(requireUser).mockResolvedValue({ userId: 'u', email: 'actor@example.com' })
+    vi.mocked(getProjectMember).mockResolvedValue({ role: 'admin' })
+    vi.mocked(changeProjectMemberRole).mockResolvedValue(changed)
+    vi.mocked(getUserEmailsByIds).mockResolvedValue({ [userId]: 'member@example.com' })
+    vi.mocked(reserveRoleChangeEmail).mockImplementation(reserve)
+    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {})
+
+    const res = mockRes()
+    await call({ method: 'PATCH', query: { projectId: 'p', userId: userId.toUpperCase() }, body: { role: 'admin' }, headers: {} }, res)
+    await vi.mocked(waitUntil).mock.calls[0]?.[0]
+
+    expect(res).toMatchObject({ statusCode: 200, body: changed })
+    expect(changeProjectMemberRole).toHaveBeenCalledWith(expect.objectContaining({ targetUserId: userId }))
+    expect(reserveRoleChangeEmail).toHaveBeenCalledWith('p', userId)
+    expect(sendProjectRoleChangeEmail).not.toHaveBeenCalled()
+    expect(warnSpy.mock.calls).toEqual([warning])
     warnSpy.mockRestore()
   })
 

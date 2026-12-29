@@ -505,6 +505,13 @@
       "when": 1798548708434,
       "tag": "0071_agent_presence_rate",
       "breakpoints": true
+    },
+    {
+      "idx": 72,
+      "version": "7",
+      "when": 1798551419232,
+      "tag": "0072_project_email_grants",
+      "breakpoints": true
     }
   ]
 }

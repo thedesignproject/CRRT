@@ -105,7 +105,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
         projectKey,
         role,
         dashboardUrl: getProjectInviteDashboardUrl(projectKey, email),
-        idempotencyKey: getProjectInviteEmailIdempotencyKey(projectKey, email),
+        idempotencyKey: getProjectInviteEmailIdempotencyKey(projectKey, email, invite.createdAt),
       }))
     } catch (scheduleError) {
       console.warn('Project invite email scheduling failed', scheduleError)

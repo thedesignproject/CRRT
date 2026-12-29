@@ -3040,14 +3040,26 @@ function mapInvite(row: InviteRow) {
   }
 }
 
+/** Counts one use of the key. Returns 0, or the seconds to wait when it is at its limit. */
+async function reserveWindow(key: string, limit: number, window: string): Promise<number> {
+  const { data, error } = await getSupabase().rpc('mcp_reserve_window', { p_key: key, p_limit: limit, p_window: window })
+  if (error || typeof data !== 'number') throw new Error(error?.message ?? 'invalid_limiter_reply')
+  return data
+}
+
 /** Counts one invite for the sender, then the project. Returns 0, or the seconds to wait when either is at its limit. */
 export async function reserveInvite(userId: string, projectKey: string): Promise<number> {
   for (const key of [`invite-user:${userId}`, `invite-project:${projectKey}`]) {
-    const { data, error } = await getSupabase().rpc('mcp_reserve_window', { p_key: key, p_limit: 20, p_window: '10 minutes' })
-    if (error) throw new Error(error.message)
-    if (data !== 0) return data
+    const wait = await reserveWindow(key, 20, '10 minutes')
+    if (wait) return wait
   }
   return 0
+}
+
+/** Counts one role change email for this member of this project. Returns 0, or the seconds to wait at the limit. */
+export async function reserveRoleChangeEmail(projectKey: string, userId: string): Promise<number> {
+  // Trying all four roles and undoing it takes five changes, so ten an hour leaves room for that twice.
+  return reserveWindow(`role-email:${projectKey}:${userId}`, 10, '1 hour')
 }
 
 export async function createInvite(input: {

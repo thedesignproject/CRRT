@@ -57,11 +57,12 @@ describe('project invite email', () => {
     expect(injected.text).toContain('Demo Bcc: victim@example.com')
   })
 
-  it('creates a stable, recipient-normalized idempotency key', () => {
-    const key = getProjectInviteEmailIdempotencyKey('project-a', ' Invitee@Example.com ')
+  it('creates one recipient-normalized idempotency key per invite', () => {
+    const key = getProjectInviteEmailIdempotencyKey('project-a', ' Invitee@Example.com ', 't1')
     expect(key).toMatch(/^project-invite\/[a-f0-9]{64}$/)
-    expect(key).toBe(getProjectInviteEmailIdempotencyKey('project-a', 'invitee@example.com'))
-    expect(key).not.toBe(getProjectInviteEmailIdempotencyKey('project-b', 'invitee@example.com'))
+    expect(key).toBe(getProjectInviteEmailIdempotencyKey('project-a', 'invitee@example.com', 't1'))
+    expect(key).not.toBe(getProjectInviteEmailIdempotencyKey('project-b', 'invitee@example.com', 't1'))
+    expect(key).not.toBe(getProjectInviteEmailIdempotencyKey('project-a', 'invitee@example.com', 't2'))
   })
 
   it('uses a safe timeout default and accepts a positive override', () => {
