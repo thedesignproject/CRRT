@@ -5753,3 +5753,8 @@ export const agentPresenceRateSql = [
   'REVOKE ALL ON FUNCTION public.write_agent_presence(uuid,text,text,text,text) FROM PUBLIC,anon,authenticated;',
   'GRANT EXECUTE ON FUNCTION public.write_agent_presence(uuid,text,text,text,text) TO service_role;',
 ].join('\n--> statement-breakpoint\n')
+
+// Only the service role uses these tables. Row-level security already blocks the client roles.
+export const projectEmailGrantsSql = `
+REVOKE ALL ON TABLE public.project_invites, public.mcp_limits FROM PUBLIC,anon,authenticated;
+`

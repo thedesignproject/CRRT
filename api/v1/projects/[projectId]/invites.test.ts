@@ -180,7 +180,7 @@ describe('api/v1/projects/[projectId]/invites', () => {
     expect(res.statusCode).toBe(409)
 
     // happy path: invitee exists → notification fired
-    vi.mocked(createInvite).mockResolvedValueOnce({ projectKey: 'p', email: 'x@y.z' } as never)
+    vi.mocked(createInvite).mockResolvedValueOnce({ projectKey: 'p', email: 'x@y.z', createdAt: 'created-1' } as never)
     vi.mocked(findUserIdByEmail).mockResolvedValueOnce('invitee-1')
     res = mockRes()
     await call({ method: 'POST', query: { projectId: 'p' }, body: { email: 'x@y.z', role: 'admin' }, headers: {} }, res)
@@ -199,7 +199,7 @@ describe('api/v1/projects/[projectId]/invites', () => {
       dashboardUrl: 'https://app.example/dashboard',
       idempotencyKey: 'project-invite/test',
     })
-    expect(getProjectInviteEmailIdempotencyKey).toHaveBeenCalledWith('p', 'x@y.z')
+    expect(getProjectInviteEmailIdempotencyKey).toHaveBeenCalledWith('p', 'x@y.z', 'created-1')
     expect(getProjectInviteDashboardUrl).toHaveBeenCalledWith('p', 'x@y.z')
 
     // Guest is an explicit, persisted feedback-only role.

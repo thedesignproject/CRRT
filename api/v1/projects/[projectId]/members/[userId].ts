@@ -1,7 +1,7 @@
 import type { VercelRequest, VercelResponse } from '@vercel/node'
 import { waitUntil } from '@vercel/functions'
 import { requireUser } from '../../../../_lib/auth.js'
-import { changeProjectMemberRole, getProject, getProjectMember, getUserEmailsByIds, removeProjectMember, type ProjectMemberRole, type ProjectMemberRoleChange } from '../../../../_lib/store.js'
+import { changeProjectMemberRole, getProject, getProjectMember, getUserEmailsByIds, removeProjectMember, reserveRoleChangeEmail, type ProjectMemberRole, type ProjectMemberRoleChange } from '../../../../_lib/store.js'
 import { getStringQuery, handleOptions, jsonError, methodNotAllowed, setCors } from '../../../../_lib/http.js'
 import { getProjectRoleChangeDashboardUrl, sendProjectRoleChangeEmail } from '../../../../_lib/project-role-change-email.js'
 
@@ -21,6 +21,10 @@ async function sendRoleChangeEmailInBackground(input: {
     const recipient = emails[input.change.userId]
     if (!recipient) {
       console.warn('Project role change email skipped: recipient email is missing')
+      return
+    }
+    if (await reserveRoleChangeEmail(input.change.projectKey, input.change.userId)) {
+      console.warn('Project role change email skipped: limit reached')
       return
     }
     const result = await sendProjectRoleChangeEmail({
@@ -45,7 +49,8 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
 
   // `projectId` is the project public_key (see sibling invites.ts note).
   const projectKey = getStringQuery(req.query.projectId)
-  const targetUserId = getStringQuery(req.query.userId)
+  // Lowercase, as the database returns it, so every spelling is the same member.
+  const targetUserId = getStringQuery(req.query.userId)?.toLowerCase()
   if (!projectKey) return jsonError(req, res, 400, 'Missing projectId')
   if (!targetUserId) return jsonError(req, res, 400, 'Missing userId')
   if (!UUID_RE.test(targetUserId)) return jsonError(req, res, 400, 'Invalid userId')

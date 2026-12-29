@@ -25,9 +25,10 @@ function sanitizeEmailHeader(value: string) {
   return value.replace(/[\u0000-\u001f\u007f]+/g, ' ').trim()
 }
 
-export function getProjectInviteEmailIdempotencyKey(projectKey: string, recipient: string) {
+/** `createdAt` tells a new invite apart from a cancelled one for the same address. */
+export function getProjectInviteEmailIdempotencyKey(projectKey: string, recipient: string, createdAt: string) {
   const digest = createHash('sha256')
-    .update(`${projectKey}\0${recipient.trim().toLowerCase()}`)
+    .update(`${projectKey}\0${recipient.trim().toLowerCase()}\0${createdAt}`)
     .digest('hex')
   return `project-invite/${digest}`
 }
