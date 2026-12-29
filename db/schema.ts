@@ -5604,21 +5604,22 @@ RETURNS TABLE(id uuid,project_id text,access_mode text,title text,version intege
 LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path='' AS $$
 BEGIN
   RETURN QUERY
+  -- IN lets Postgres look invites up in a hash. Joining them compared every document with every invite.
   SELECT d.id,d.project_id,d.access_mode,
     CASE WHEN a.role IN ('guest','reader') THEN (SELECT r.title FROM public.document_revisions r WHERE r.document_id=d.id AND r.number=d.published_revision) ELSE d.title END,
     d.version,d.published_revision,d.share_key,d.sharing,d.password_hash,d.archived,d.updated_at,a.role
   FROM public.documents d
   LEFT JOIN public.project_members m ON m.project_key=d.project_id AND m.user_id=p_actor
   LEFT JOIN public.project_members c ON c.project_key=d.project_id AND c.user_id=d.created_by AND c.role IN ('admin','member')
-  LEFT JOIN (SELECT i.document_id FROM public.document_invites i JOIN auth.users u ON i.email=lower(u.email) WHERE u.id=p_actor) i ON i.document_id=d.id
   CROSS JOIN LATERAL (SELECT CASE
     WHEN d.created_by=p_actor AND (d.project_id IS NULL OR c.role IS NOT NULL) THEN 'admin'
     WHEN m.role='admin' AND c.role IS NULL THEN 'admin'
     WHEN d.access_mode='project' THEN m.role
-    WHEN d.access_mode='private' AND i.document_id IS NOT NULL THEN 'reader' END AS role) a
+    WHEN d.access_mode='private' AND d.id IN (SELECT i.document_id FROM public.document_invites i JOIN auth.users u ON i.email=lower(u.email) WHERE u.id=p_actor) THEN 'reader' END AS role) a
   WHERE (p_project IS NULL OR d.project_id=p_project)
     AND (p_scope IS DISTINCT FROM 'mine' OR d.created_by=p_actor)
-    AND (p_project IS NOT NULL OR p_scope IS NOT NULL OR d.created_by=p_actor OR i.document_id IS NOT NULL)
+    AND (p_project IS NOT NULL OR p_scope IS NOT NULL OR d.created_by=p_actor
+      OR d.id IN (SELECT i.document_id FROM public.document_invites i JOIN auth.users u ON i.email=lower(u.email) WHERE u.id=p_actor))
     AND (a.role IN ('admin','member') OR (a.role IN ('guest','reader') AND NOT d.archived AND d.published_revision IS NOT NULL))
   ORDER BY d.updated_at DESC,d.id LIMIT 50 OFFSET p_offset;
 END;

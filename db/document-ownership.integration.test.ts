@@ -104,7 +104,7 @@ describe.skipIf(!local)('document ownership on local Supabase', () => {
   type Fixture = Awaited<ReturnType<typeof fixture>>
   /** Checks each person's access, in the order of `modes`, and that lists show exactly those documents. */
   async function expectAccess({ key, docs, people }: Fixture, expected: Record<string, Level[]>) {
-    await Promise.all(Object.entries(expected).map(async ([name, wanted]) => {
+    for (const [name, wanted] of Object.entries(expected)) {
       const who = people[name as keyof Fixture['people']]
       for (const [index, mode] of modes.entries()) expect({ name, mode, ...(await access(who, docs[mode])) }).toEqual({ name, mode, ...levels[wanted[index]] })
       const listed = async (fields: object) => (await executeDocument({ action: 'list', ...fields }, who)).documents!.map((d) => d.title).sort()
@@ -114,7 +114,7 @@ describe.skipIf(!local)('document ownership on local Supabase', () => {
       const inProject = await listed({ projectId: key }).catch((error: Error) => error.message)
       const [joined] = await sql`select 1 from project_members where project_key=${key} and user_id=${who.userId}`
       expect({ name, inProject }).toEqual({ name, inProject: joined ? visible.filter((mode) => mode !== 'personal').sort() : 'forbidden' })
-    }))
+    }
   }
   const others: Record<string, Level[]> = {
     member: ['none', 'member', 'none', 'none', 'none'],
@@ -285,6 +285,23 @@ describe.skipIf(!local)('document ownership on local Supabase', () => {
     }
   })
 
+  it('lists every published private document someone is invited to, across pages', async () => {
+    const [creator, invited, other] = await Promise.all([person(), person(), person()])
+    const key = await project([[creator, 'owner'], [invited, 'member']])
+    await sql`update auth.users set email=upper(email) where id=${invited.userId}`
+    const rows = Array.from({ length: 210 }, (_, index) => ({ creator, project: index % 2 ? key : null, title: `${index}`, published: true, invited }))
+    await insertDocuments(rows.map((r, index) => [r, { ...r, published: false }, { ...r, archived: true }, { ...r, invited: other }, { ...r, mode: 'link' }, r, r][index % 7]))
+    const expected = rows.flatMap((r, index) => [0, 5, 6].includes(index % 7) ? [`Published ${r.title}`] : []).reverse()
+    for (const fields of [{}, { scope: 'all' }]) {
+      const { documents, pages } = await list(invited, fields)
+      expect(pages.map((page) => page.nextOffset)).toEqual([50, null])
+      expect(documents.map((d) => d.title)).toEqual(expected)
+      expect(documents.every((d) => d.canComment && !d.canEdit && d.shareKey === '')).toBe(true)
+    }
+    expect((await list(invited, { projectId: key })).documents.map((d) => d.title)).toEqual(expected.filter((title) => Number(title.split(' ')[1]) % 2))
+    expect((await list(invited, { scope: 'mine' })).documents).toEqual([])
+  })
+
   it('lists exactly what the rule for single documents allows, in every combination', { timeout: 60_000 }, async () => {
     const people = await Promise.all(Array.from({ length: 9 }, person))
     const [owner, admin, member, guest, adminCreator, memberCreator, guestCreator, goneCreator, outsider] = people
@@ -296,10 +313,13 @@ describe.skipIf(!local)('document ownership on local Supabase', () => {
     const created = await sql`select id,created_by,project_id from documents where id=any(${ids}) order by updated_at desc,id`
     const invited = await sql`select document_id as id,email from document_invites where document_id=any(${ids})`
     for (const who of people) {
-      const single = (await Promise.all(created.map(async (d) => {
+      const visible = async (d: postgres.Row) => {
         const read = await executeDocument({ action: 'read', id: d.id }, who).catch((error) => { expect([403, 404]).toContain(error.status); return null })
-        return read ? [{ ...d, view: { ...read.document!, body: '' } }] : []
-      }))).flat()
+        return read ? [{ ...d, view: { ...read.document!, body: '' } } as postgres.Row] : []
+      }
+      const single: postgres.Row[] = []
+      // Small groups, so a local relay is not flooded with connections.
+      for (let start = 0; start < created.length; start += 16) single.push(...(await Promise.all(created.slice(start, start + 16).map(visible))).flat())
       const views = (rows: typeof single) => rows.map((d) => d.view)
       const personal = (id: string, creator: string) => creator === who.userId || invited.some((invite) => invite.id === id && invite.email === who.email)
       expect((await list(who, { scope: 'all' })).documents).toEqual(views(single))
