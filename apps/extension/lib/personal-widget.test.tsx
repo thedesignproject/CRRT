@@ -201,3 +201,16 @@ it.each(['person', 'project'])('leaves the choice for the next %s alone when an 
   expect(audience()).toBe('internal')
   expect(screen.queryByRole('alert')).toBeNull()
 })
+
+it.each(['the account leaves', 'the widget is removed'])('sends nothing when %s while the screenshot is prepared', async (what) => {
+  fireEvent.click(screen.getByLabelText('Send'))
+  if (what === 'the widget is removed') view.unmount()
+  else act(() => {
+    const [key, oldValue] = [...stored][0]
+    stored.clear()
+    for (const listener of [...listeners]) listener({ [key]: { oldValue } }, 'local')
+  })
+  expect(draft()).toBeNull()
+  await flush()
+  expect(writes).toEqual([])
+})

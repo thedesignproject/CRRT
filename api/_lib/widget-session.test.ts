@@ -44,6 +44,10 @@ describe('widget handoff and session boundary', () => {
     const result = await exchangeWidgetHandoff(exchange, origin)
     expect(result).toMatchObject({ displayName: 'ada', expiresAt: '2099-01-01' })
     expect(result.accessToken).toMatch(/^crrt_widget_[A-Za-z0-9_-]{43}$/)
+    // The same person gets the same ID from another sign-in, and the website never sees the account ID.
+    database()
+    expect((await exchangeWidgetHandoff(exchange, origin)).personId).toBe(result.personId)
+    expect(result.personId).toBe(hashProof('project:user'))
     expect(q.rpc).toHaveBeenCalledExactlyOnceWith('exchange_widget_handoff', {
       p_code_hash: hashProof(proof),
       p_state_hash: hashProof(proof),
