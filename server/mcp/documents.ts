@@ -1,6 +1,6 @@
 import { documentUnlockTool } from './document-unlock.js'
 import { z } from 'zod'
-import { documentSchemas, type DocumentAction } from '../../shared/documents.js'
+import { documentRefusals, documentSchemas, type DocumentAction } from '../../shared/documents.js'
 import { DocumentError, executeDocument } from '../../api/_lib/documents.js'
 import { config, ensure, hasScope, DASHBOARD_SCOPE, McpError } from './auth.js'
 import type { ToolSpec } from './transport.js'
@@ -15,7 +15,7 @@ const definitions: Array<[DocumentAction, string, string]> = [
   ['save', 'update_document', 'Saves a document draft. Requires expectedVersion from get_document and returns a conflict if the draft changed since. key is a UUID that makes retries safe.'],
   ['publish', 'publish_document', 'Publishes the current draft as an immutable revision. Requires userRequested:true and the current expectedVersion, with a summary and optional agentId.'],
   ['restore', 'restore_document_revision', 'Copies an earlier revision into the editable draft. History is kept and nothing is published.'],
-  ['assign', 'assign_document_project', 'Attaches a document to a project, or detaches it with projectId:null. Detaching a project-only document makes it private.'],
+  ['assign', 'assign_document_project', 'Attaches a document to a project, or detaches it with projectId:null. Only an admin of the project a document is in can move it out, and a document whose creator is no longer an admin or member there cannot be detached. Detaching a project-only document makes it private.'],
   ['invite', 'set_document_invitation', 'Invites an email address to a private document, or revokes the invitation with remove:true. Invitees can read published content and leave feedback.'],
   ['sharing', 'set_document_sharing', 'Sets document access to private, project (requires a project), link, or password. Project guests can only view. Omitting password keeps the current one; passwords are never returned or logged. Changes revoke existing grants, and rotateLink also invalidates the old URL.'],
   ['archive', 'archive_document', 'Archives a document, which disables reader access, or restores an archived document.'],
@@ -58,7 +58,7 @@ export const documentTools: ToolSpec[] = definitions.map(([action, name, descrip
         }
         return { ...output }
       } catch (error) {
-        if (error instanceof DocumentError) throw new McpError(error.status, error.message)
+        if (error instanceof DocumentError) throw new McpError(error.status, documentRefusals[error.message] ? `${error.message}: ${documentRefusals[error.message]}` : error.message)
         throw error
       }
     }

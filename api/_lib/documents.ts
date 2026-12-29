@@ -37,6 +37,8 @@ type Row = {
 }
 const failures: Record<string, number> = {
   forbidden: 403,
+  project_admin_required: 403,
+  document_needs_project: 409,
   version_conflict: 409,
   idempotency_conflict: 409,
   document_archived: 409,
@@ -190,7 +192,9 @@ export async function executeDocument(raw: unknown, actor: Actor): Promise<Docum
     // invited readers, guests, and link or password readers see the name before the @.
     const feedback = role === 'admin' || role === 'member' ? rows : rows.map((row) => ({ ...row, author: maskEmail(row.author) }))
     const invites = role === 'admin' && !byShare ? await result<{ email: string }[]>(db.from('document_invites').select('email').eq('document_id', d.id)) : []
-    return { document: view(shown, role), feedback: feedback as DocumentResult['feedback'], invites: invites.map((i) => i.email), nextOffset: !input.feedbackId && feedback.length === 50 ? input.offset + 50 : null }
+    // Admins also manage project-only documents of creators who are still active.
+    const creatorLeft = role === 'admin' && d.created_by !== actor!.userId && !canWrite(await membership(d.created_by, d.project_id!))
+    return { document: view(shown, role), feedback: feedback as DocumentResult['feedback'], invites: invites.map((i) => i.email), creatorLeft, nextOffset: !input.feedbackId && feedback.length === 50 ? input.offset + 50 : null }
   }
   if (input.action === 'history') {
     const revisions = await result(

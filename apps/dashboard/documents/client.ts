@@ -1,4 +1,5 @@
-import type { DocumentComment, DocumentResult } from '../../../shared/documents'
+import { documentRefusals, type DocumentComment, type DocumentResult } from '../../../shared/documents'
+export const memberMoveWarning = 'You aren’t an admin of this project, so you won’t be able to move the document out again.'
 export function mergeFeedback(current: DocumentComment[], incoming: DocumentComment[]) {
   return [...new Map([...current, ...incoming].map((row) => [row.id, row])).values()]
 }
@@ -19,6 +20,7 @@ export async function documentRequest(apiBase: string, session: string | null, i
   return data
 }
 const messages: Record<string, string> = {
+  ...documentRefusals,
   document_busy: 'Wait for the current request to finish, then try again.',
   feedback_account_changed: 'Sign back in to the account that started this feedback, or discard it to start a new note.',
   feedback_draft_changed: 'Retry or discard your pending feedback before changing it.',

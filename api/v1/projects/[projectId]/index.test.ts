@@ -282,6 +282,13 @@ describe('api/v1/projects/[projectId] DELETE', () => {
     expect(deleteOwnedProject).toHaveBeenCalledTimes(2)
   })
 
+  it.each([[1, '1 document whose creator is no longer an admin or member. Move it to another project or delete it first.'], [3, '3 documents whose creators are no longer admins or members. Move them to another project or delete them first.']])('answers 409 with what to do while admins still hold %i documents', async (count, reason) => {
+    vi.mocked(deleteOwnedProject).mockRejectedValueOnce(new Error(`project_has_documents:${count}`))
+    const res = await remove()
+    expect(res.statusCode).toBe(409)
+    expect(res.body).toEqual({ error: `This project has ${reason} Archived documents must be restored before moving.` })
+  })
+
   it('answers 409 while a tracker export or delivery holds the project, and 500 otherwise', async () => {
     for (const code of ['tracker_dispatch_in_progress', 'feedback_delivery_in_progress', 'project_membership_busy']) {
       vi.mocked(deleteOwnedProject).mockRejectedValueOnce(new Error(code))

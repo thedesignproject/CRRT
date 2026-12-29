@@ -6,7 +6,7 @@ import { useEffect, useState } from 'react'
 vi.mock('./client',async original=>({...await original<object>(),documentRequest:vi.fn()}))
 vi.mock('../hooks/useProjects',()=>({useProjects:vi.fn()}))
 import { documentSchemas, type DocumentView, type DocumentComment } from '../../../shared/documents'
-import { documentRequest, DocumentRequestError } from './client'
+import { documentRequest, DocumentRequestError, memberMoveWarning } from './client'
 import { DocumentSharing } from './DocumentSharing'
 import { DocumentWorkspace } from './DocumentWorkspace'
 import { DocumentsPage } from './DocumentsPage'
@@ -26,7 +26,7 @@ afterEach(()=>{
   vi.useRealTimers()
 })
 it('orders access modes, requires passwords, assigns optional projects and manages invitations',async()=>{
-  const action=vi.fn().mockResolvedValue(true),view=render(<DocumentSharing document={initial} disabled={false} onAction={action} projects={[{publicKey:'p',name:'Project'}]} invites={['reviewer@test.local']}/>),access=screen.getByLabelText('Who can open this document?')
+  const action=vi.fn().mockResolvedValue(true),view=render(<DocumentSharing document={initial} disabled={false} onAction={action} projects={[{publicKey:'p',name:'Project',role:'admin'}]} invites={['reviewer@test.local']}/>),access=screen.getByLabelText('Who can open this document?')
   expect(Array.from(access.querySelectorAll('option')).map(o=>o.textContent)).toEqual(['Private','Project members only','Anyone with the link','Anyone with the link + password'])
   fireEvent.change(screen.getByLabelText('Email'),{target:{value:'new@test.local'}});fireEvent.click(screen.getByText('Invite'));expect(action).toHaveBeenLastCalledWith('invite',{email:'new@test.local',remove:false,userRequested:true})
   fireEvent.click(screen.getByText('Remove invitation'));expect(action).toHaveBeenLastCalledWith('invite',{email:'reviewer@test.local',remove:true,userRequested:true})
@@ -377,6 +377,34 @@ it('offers only document assignment destinations allowed by project membership',
     fireEvent.change(picker,{target:{value:projectId}});fireEvent.click(screen.getByRole('button',{name:'Save project'}))
     expect(action).toHaveBeenLastCalledWith('assign',{projectId,userRequested:true})
   }
+})
+const places=[{publicKey:'p',name:'Current',role:'admin' as const},{publicKey:'team',name:'Team',role:'member' as const},{publicKey:'mine',name:'Mine',role:'owner' as const}]
+const offered=()=>[...screen.getByLabelText('Project (optional)').querySelectorAll('option')].map(option=>option.textContent)
+it.each(['member','guest',undefined] as const)('offers no move out of a project to someone who is not its admin: %s',role=>{
+  const action=vi.fn();render(<DocumentSharing document={initial} disabled={false} onAction={action} projects={[{...places[0],role},places[1],places[2]]}/>)
+  expect(offered()).toEqual(['Current']);expect(screen.getByLabelText('Project (optional)')).toBeDisabled();expect(screen.getByText(/Only an admin of that project can move it out\./)).toBeInTheDocument();expect(screen.queryByText(/makes it Private/)).not.toBeInTheDocument()
+  fireEvent.submit(screen.getByLabelText('Project (optional)').closest('form')!);expect(action).not.toHaveBeenCalled()
+})
+it('keeps a document whose creator left in a project, and lets an admin move it to another',()=>{
+  const action=vi.fn();render(<DocumentSharing document={initial} creatorLeft disabled={false} onAction={action} projects={places}/>)
+  expect(offered()).toEqual(['Current','Team','Mine']);expect(screen.getByText(/It has to stay in a project because its creator is no longer an admin or member of this one\./)).toBeInTheDocument()
+  fireEvent.change(screen.getByLabelText('Project (optional)'),{target:{value:'mine'}});fireEvent.click(screen.getByText('Save project'));expect(action).toHaveBeenCalledWith('assign',{projectId:'mine',userRequested:true})
+})
+it.each([['with no project',null],['from another project','p']])('warns before a move into a project the person does not administer: %s',(_name,projectId)=>{
+  render(<DocumentSharing document={{...initial,projectId}} disabled={false} onAction={vi.fn()} projects={places}/>);const picker=screen.getByLabelText('Project (optional)')
+  expect(offered()).toEqual(['No project','Current','Team','Mine']);expect(screen.queryByText(memberMoveWarning)).not.toBeInTheDocument()
+  fireEvent.change(picker,{target:{value:'team'}});expect(screen.getByRole('status')).toHaveTextContent(memberMoveWarning)
+  fireEvent.change(picker,{target:{value:'mine'}});expect(screen.queryByText(memberMoveWarning)).not.toBeInTheDocument()
+})
+it.each([['member',true],['admin',false]] as const)('warns a %s before creating a document in a project',async(role,warned)=>{
+  memory();render(<DocumentWorkspace userId={id} apiBase="/api" session="s" projectId="p" canCreate author="Me" projects={[{...places[0],role}]}/>)
+  fireEvent.click(await screen.findByLabelText('New document'));expect(Boolean(screen.queryByText(memberMoveWarning))).toBe(warned)
+})
+it('explains a refused move and keeps the document open',async()=>{
+  memory([initial]);render(<DocumentWorkspace userId={id} apiBase="/api" session="s" projectId="p" canCreate author="Me" projects={places}/>)
+  fireEvent.click(await screen.findByText('Proposal'));await screen.findByLabelText('Markdown');fireEvent.click(screen.getByText('Sharing'))
+  fireEvent.change(screen.getByLabelText('Project (optional)'),{target:{value:''}});request.mockRejectedValueOnce(new DocumentRequestError('document_needs_project'));fireEvent.click(screen.getByText('Save project'))
+  expect(await screen.findByRole('alert')).toHaveTextContent('it has to stay in a project. Move it to another project or delete it.');expect(screen.getByLabelText('Document sharing')).toBeInTheDocument()
 })
 it('blocks a previously selected assignment destination after project permissions change',()=>{
   const action=vi.fn().mockResolvedValue(true),props={document:{...initial,projectId:null},disabled:false,onAction:action},view=render(<DocumentSharing {...props} projects={[{publicKey:'target',name:'Target project',role:'member'}]}/>),picker=screen.getByLabelText('Project (optional)')

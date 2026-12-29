@@ -4,12 +4,15 @@ import { readFileSync } from 'node:fs'
 import postgres from 'postgres'
 import { afterAll, describe, expect, it, vi } from 'vitest'
 import { executeDocument } from '../api/_lib/documents.js'
-import { changeProjectMemberRole, removeProjectMember } from '../api/_lib/store.js'
+import { changeProjectMemberRole, deleteOwnedProject, removeProjectMember } from '../api/_lib/store.js'
+import { DASHBOARD_SCOPE, McpError } from '../server/mcp/auth.js'
+import { documentTools } from '../server/mcp/documents.js'
 import { assertLocalMcpTargets } from '../server/mcp/local-test-targets'
-import { documentOwnershipSql } from './schema'
+import { documentOwnershipSql, documentsLeavingProjectsSql } from './schema'
 
 it('ships the document ownership rules from the schema source', () => {
   expect(readFileSync('db/migrations/0065_document_ownership.sql', 'utf8').trim()).toBe(documentOwnershipSql.trim())
+  expect(readFileSync('db/migrations/0066_documents_leaving_projects.sql', 'utf8').trim()).toBe(documentsLeavingProjectsSql.trim())
 })
 
 const local = process.env.MCP_TEST_LOCAL === '1'
@@ -335,11 +338,11 @@ describe.skipIf(!local)('document ownership on local Supabase', () => {
   it('does not let an admin of another project claim a document by naming that project', async () => {
     const { docs, people: { creator, outsider } } = await fixture()
     const elsewhere = await project([[outsider, 'owner']])
-    for (const id of [docs.personal, docs.private]) {
+    for (const [id, refusal] of [[docs.personal, 'forbidden'], [docs.private, 'project_admin_required']]) {
       const input = { projectId: elsewhere, userRequested: true, expectedVersion: (await row(id)).version }
       await expect(act(outsider, 'assign', id, input)).rejects.toThrow('forbidden')
       await expect(sql`select document_command(${outsider.userId}::uuid,${id}::uuid,'assign',${sql.json(input)},${randomUUID()},'claim')`).rejects.toThrow('forbidden')
-      await expect(act(creator, 'assign', id, input)).rejects.toThrow('forbidden')
+      await expect(act(creator, 'assign', id, input)).rejects.toThrow(refusal)
     }
   })
 
@@ -401,9 +404,9 @@ describe.skipIf(!local)('document ownership on local Supabase', () => {
     ['invite', { email: 'late@ownership.test' }], ['archive', { archived: true }], ['delete', {}], ['assign', { projectId: null }],
   ])('is ordered with an overlapping %s', async (action, fields) => {
     const [owner, creator, invited] = await Promise.all([person(), person(), person()])
-    const key = await project([[owner, 'owner'], [creator, 'member']])
+    const role = action === 'assign' ? 'admin' : 'member', key = await project([[owner, 'owner'], [creator, role]])
     for (const endFirst of [true, false]) {
-      await sql`insert into project_members(project_key,user_id,role) values(${key},${creator.userId},'member') on conflict(project_key,user_id) do update set role='member'`
+      await sql`insert into project_members(project_key,user_id,role) values(${key},${creator.userId},${role}) on conflict(project_key,user_id) do update set role=${role}`
       const id = await document(creator, key, 'private', invited), before = await row(id)
       const work = command(creator, id, action, { expectedVersion: before.version, ...fields })
       if (endFirst) {
@@ -419,8 +422,8 @@ describe.skipIf(!local)('document ownership on local Supabase', () => {
 
   it('applies the rules of the project a document ends up in when a move and a removal overlap', async () => {
     const [ownerA, ownerB, creator, invited] = await Promise.all([person(), person(), person(), person()])
-    const a = await project([[ownerA, 'owner'], [creator, 'member']]), b = await project([[ownerB, 'owner'], [creator, 'member']])
-    const back = (key: string) => sql`insert into project_members(project_key,user_id,role) values(${key},${creator.userId},'member') on conflict do nothing`
+    const a = await project([[ownerA, 'owner'], [creator, 'admin']]), b = await project([[ownerB, 'owner'], [creator, 'member']])
+    const back = (key: string) => sql`insert into project_members(project_key,user_id,role) values(${key},${creator.userId},${key === a ? 'admin' : 'member'}) on conflict do nothing`
     const control = async (id: string) => {
       const names: string[] = []
       for (const [name, who] of Object.entries({ ownerA, ownerB, creator })) if ((await access(who, id)).canManage) names.push(name)
@@ -449,7 +452,7 @@ describe.skipIf(!local)('document ownership on local Supabase', () => {
 
   it('finishes many overlapping moves, edits, invites and removals without a deadlock', { timeout: 60_000 }, async () => {
     const [owner, creator, invited] = await Promise.all([person(), person(), person()])
-    const [a, b] = [await project([[owner, 'owner'], [creator, 'member']]), await project([[owner, 'owner'], [creator, 'member']])]
+    const [a, b] = [await project([[owner, 'owner'], [creator, 'admin']]), await project([[owner, 'owner'], [creator, 'admin']])]
     const first = await document(creator, a, 'project', invited), second = await document(creator, b, 'private', invited)
     const messages = new Set<string>()
     for (let round = 0; round < 25; round++) {
@@ -463,17 +466,202 @@ describe.skipIf(!local)('document ownership on local Supabase', () => {
         ])),
       ]
       for (const outcome of await Promise.allSettled(work.map((run) => run(sql)))) if (outcome.status === 'rejected') messages.add(outcome.reason.message)
-      for (const key of [a, b]) await sql`insert into project_members(project_key,user_id,role) values(${key},${creator.userId},'member') on conflict do nothing`
+      for (const key of [a, b]) await sql`insert into project_members(project_key,user_id,role) values(${key},${creator.userId},'admin') on conflict do nothing`
     }
     expect([...messages].filter((message) => !['forbidden', 'version_conflict'].includes(message))).toEqual([])
+  })
+
+  describe('moving a document out of a project', () => {
+    type Move = (who: Person, id: string, projectId: string | null, key?: string) => Promise<unknown>
+    const input = async (id: string, projectId: string | null) => ({ expectedVersion: (await row(id)).version, projectId, userRequested: true })
+    const paths: Record<string, Move> = {
+      database: async (who, id, projectId) => sql`select document_command(${who.userId}::uuid,${id}::uuid,'assign',${sql.json(await input(id, projectId))},${randomUUID()},'move')`,
+      API: async (who, id, projectId) => act(who, 'assign', id, await input(id, projectId)),
+      MCP: async (who, id, projectId) => documentTools.find((tool) => tool.name === 'assign_document_project')!
+        .run({ id, key: randomUUID(), ...(await input(id, projectId)) }, { user_id: who.userId, email: who.email, connection_id: randomUUID(), scope: DASHBOARD_SCOPE } as never),
+    }
+    const outcome = (move: Promise<unknown>) => move.then(() => 'moved', (error: Error) => {
+      if (error instanceof McpError && error.code !== 'forbidden') expect(error.code).toMatch(/^\w+: .+\.$/)
+      return error.message.split(':')[0]
+    })
+    const [out, stay, no] = ['project_admin_required', 'document_needs_project', 'forbidden']
+
+    it.each(Object.keys(paths))('follows the roles in the project it leaves: %s', { timeout: 60_000 }, async (path) => {
+      const [owner, admin, memberCreator, adminCreator, removed, demoted, rejoined] = await Promise.all(Array.from({ length: 7 }, person))
+      const everyone: [Person, string][] = [[admin, 'admin'], [memberCreator, 'member'], [adminCreator, 'admin'], [demoted, 'guest']]
+      const key = await project([[owner, 'owner'], ...everyone, [removed, 'member'], [rejoined, 'member']])
+      // Everyone may put documents here, so only the project being left can refuse.
+      const target = await project([[owner, 'owner'], ...[admin, memberCreator, adminCreator, removed, demoted, rejoined].map((who): [Person, string] => [who, 'member'])])
+      for (const who of [removed, rejoined]) expect(await removeProjectMember(key, owner.userId, who.userId)).toBe(true)
+      await join(key, rejoined, 'member')
+
+      const cases: [string, Person, Person, string, [string, string, string]][] = [
+        ['creator who is a member', memberCreator, memberCreator, 'private', ['moved', out, out]],
+        ['creator who is a member, project-only', memberCreator, memberCreator, 'project', ['moved', out, out]],
+        ['creator who is an admin', adminCreator, adminCreator, 'private', ['moved', 'moved', 'moved']],
+        ['creator who rejoined as a member', rejoined, rejoined, 'private', ['moved', out, out]],
+        ['removed creator', removed, removed, 'private', [no, no, no]],
+        ['creator who is now a guest', demoted, demoted, 'private', [no, no, no]],
+        ...[owner, admin].flatMap((who): typeof cases => [
+          ['admin, private, active creator', who, memberCreator, 'private', [no, no, no]],
+          ['admin, link, active creator', who, memberCreator, 'link', [no, no, no]],
+          ['admin, private, rejoined creator', who, rejoined, 'private', [no, no, no]],
+          ['admin, project-only, active creator', who, memberCreator, 'project', ['moved', 'moved', 'moved']],
+          ['admin, removed creator', who, removed, 'private', ['moved', 'moved', stay]],
+          ['admin, project-only, removed creator', who, removed, 'project', ['moved', 'moved', stay]],
+          ['admin, creator now a guest', who, demoted, 'private', ['moved', 'moved', stay]],
+        ]),
+      ]
+      for (const [name, who, creator, mode, expected] of cases) for (const [index, projectId] of [key, target, null].entries()) {
+        const [id] = await insertDocuments([{ creator, project: key, title: name, mode, published: true }]), before = await row(id)
+        expect({ name, projectId, result: await outcome(paths[path](who, id, projectId)) }).toEqual({ name, projectId, result: expected[index] })
+        if (expected[index] === 'moved') expect((await row(id)).project_id).toBe(projectId)
+        else expect(await row(id)).toEqual(before)
+      }
+
+      // Putting a document into a project works as before, and can't be undone by a member.
+      const [personal] = await insertDocuments([{ creator: memberCreator, project: null, title: 'Personal' }])
+      expect(await outcome(paths[path](memberCreator, personal, null))).toBe('moved')
+      expect(await outcome(paths[path](owner, personal, key))).toBe(no)
+      expect(await outcome(paths[path](memberCreator, personal, key))).toBe('moved')
+      expect(await outcome(paths[path](memberCreator, personal, null))).toBe(out)
+    })
+
+    it('never lets an admin open a private document of an active creator, before or after trying to move it', async () => {
+      const { key, docs, people: { owner, admin } } = await fixture(), elsewhere = await project([[owner, 'owner'], [admin, 'admin']])
+      for (const who of [owner, admin]) for (const projectId of [key, elsewhere, null]) {
+        await expect(change(who, 'assign', docs.private, { projectId })).rejects.toMatchObject({ status: 403, message: 'forbidden' })
+        await expect(executeDocument({ action: 'read', id: docs.private }, who)).rejects.toMatchObject({ status: 403 })
+      }
+    })
+
+    it('tells whoever manages a document when its creator left', async () => {
+      const { key, docs, people: { owner, creator, member } } = await fixture()
+      const left = async (who: Person, id: string) => (await executeDocument({ action: 'read', id }, who)).creatorLeft
+      expect([await left(owner, docs.project), await left(creator, docs.project), await left(creator, docs.personal), await left(member, docs.project)]).toEqual([false, false, false, false])
+      await setRole(key, owner, creator, 'guest')
+      expect([await left(owner, docs.project), await left(owner, docs.private), await left(member, docs.project), await left(creator, docs.personal)]).toEqual([true, true, false, false])
+    })
+
+    it('answers a repeated move with the first result while the person still controls the document', async () => {
+      const [owner, creator, removed] = await Promise.all([person(), person(), person()])
+      const key = await project([[owner, 'owner'], [creator, 'admin'], [removed, 'member']]), target = await project([[owner, 'owner'], [creator, 'member']]), elsewhere = await project([[removed, 'owner'], [owner, 'member']])
+      const [own, taken, given] = await insertDocuments([{ creator, project: key, title: 'Own' }, { creator: removed, project: key, title: 'Taken over' }, { creator: removed, project: key, title: 'Given back' }])
+      await removeProjectMember(key, owner.userId, removed.userId)
+      const twice = async (who: Person, id: string, projectId: string | null) => {
+        const request = { action: 'assign', id, key: randomUUID(), ...(await input(id, projectId)) }
+        const first = await executeDocument(request, who), after = await row(id)
+        return { again: await executeDocument(request, who).then((result) => { expect(result).toEqual(first); return 'same' }, (error: Error) => error.message), unchanged: JSON.stringify(await row(id)) === JSON.stringify(after) }
+      }
+      // In the target the creator is a member, so only the saved result can answer.
+      expect(await twice(creator, own, target)).toEqual({ again: 'same', unchanged: true })
+      expect(await twice(owner, taken, target)).toEqual({ again: 'same', unchanged: true })
+      expect(await twice(owner, given, elsewhere)).toEqual({ again: 'forbidden', unchanged: true })
+      const [free] = await insertDocuments([{ creator, project: key, title: 'Freed' }])
+      expect(await twice(creator, free, null)).toEqual({ again: 'same', unchanged: true })
+    })
+
+    it('returns control with the role a creator rejoins with', async () => {
+      const { key, docs, people: { owner, creator } } = await fixture()
+      await removeProjectMember(key, owner.userId, creator.userId)
+      await expect(change(owner, 'assign', docs.private, { projectId: null })).rejects.toMatchObject({ status: 409, message: stay })
+      await join(key, creator, 'member')
+      await expect(change(creator, 'assign', docs.private, { projectId: null })).rejects.toMatchObject({ status: 403, message: out })
+      await setRole(key, owner, creator, 'admin')
+      await change(creator, 'assign', docs.private, { projectId: null })
+      expect(await row(docs.private)).toMatchObject({ project_id: null, created_by: creator.userId })
+    })
+  })
+
+  const deletion = (key: string, who: Person) => (db: postgres.ISql) => db`select delete_owned_project(${key},${who.userId}) as status`
+
+  it('keeps a project until the documents admins took over are moved or deleted', async () => {
+    const { key, docs, people: { owner, admin, creator, member } } = await fixture(), other = await project([[owner, 'owner']])
+    const [archived] = await insertDocuments([{ creator: member, project: key, title: 'Archived', archived: true, published: true }])
+    const [active] = await insertDocuments([{ creator: admin, project: key, title: 'Active', mode: 'project' }])
+    await setRole(key, owner, creator, 'guest')
+    await removeProjectMember(key, owner.userId, member.userId)
+    const state = () => sql`select (select jsonb_agg(d order by d.id) from documents d where d.project_id=${key}) as documents,
+      (select jsonb_agg(m order by m.user_id) from project_members m where m.project_key=${key}) as members, (select to_jsonb(p) from projects p where p.public_key=${key}) as project`
+    const before = await state()
+    expect(await deleteOwnedProject(key, admin.userId)).toBe('forbidden')
+    await expect(deleteOwnedProject(key, owner.userId)).rejects.toThrow(/^project_has_documents:5$/)
+    await expect(sql.begin(deletion(key, owner))).rejects.toThrow(/^project_has_documents:5$/)
+    expect(await state()).toEqual(before)
+
+    await change(admin, 'delete', archived)
+    for (const mode of ['private', 'project', 'link'] as const) await change(owner, 'assign', docs[mode], { projectId: other })
+    await expect(deleteOwnedProject(key, owner.userId)).rejects.toThrow(/^project_has_documents:1$/)
+    await change(admin, 'delete', docs.password)
+    expect(await deleteOwnedProject(key, owner.userId)).toBe('deleted')
+    // Documents of creators who were still active stay theirs, as before.
+    expect(await row(active)).toMatchObject({ project_id: null, access_mode: 'private', created_by: admin.userId })
+    expect(await row(docs.private)).toMatchObject({ project_id: other })
+    expect(await deleteOwnedProject(key, owner.userId)).toBe('not_found')
+    await expect(deleteOwnedProject(other, owner.userId)).rejects.toThrow(/^project_has_documents:3$/)
+  })
+
+  const roleTo = (key: string, owner: Person, who: Person, role: string) => (db: postgres.ISql) =>
+    db`select change_project_member_role(${key},${owner.userId},${who.userId},${role})->>'status' as status`
+
+  it('orders a creator who becomes a member with their overlapping move', async () => {
+    const [owner, creator] = await Promise.all([person(), person()]), key = await project([[owner, 'owner'], [creator, 'admin']])
+    for (const moveFirst of [true, false]) {
+      await setRole(key, owner, creator, 'admin')
+      const [id] = await insertDocuments([{ creator, project: key, title: 'Move' }])
+      const move = command(creator, id, 'assign', { expectedVersion: 1, projectId: null }), change = roleTo(key, owner, creator, 'member')
+      if (moveFirst) expect(await overlap(move, change)).toMatchObject({ status: 'fulfilled', value: [{ status: 'updated' }] })
+      else expect(await overlap(change, move)).toMatchObject({ status: 'rejected', reason: { message: 'project_admin_required' } })
+      expect((await row(id)).project_id).toBe(moveFirst ? null : key)
+    }
+  })
+
+  it('orders an admin losing their role with their overlapping move', async () => {
+    const [owner, admin, creator] = await Promise.all([person(), person(), person()])
+    const key = await project([[owner, 'owner'], [admin, 'admin'], [creator, 'guest']]), target = await project([[owner, 'owner'], [admin, 'admin']])
+    for (const role of ['member', 'guest']) for (const mode of ['private', 'project']) for (const moveFirst of [true, false]) {
+      await setRole(key, owner, admin, 'admin')
+      const [id] = await insertDocuments([{ creator, project: key, title: 'Move', mode }])
+      const move = command(admin, id, 'assign', { expectedVersion: 1, projectId: target }), change = roleTo(key, owner, admin, role)
+      if (moveFirst) expect(await overlap(move, change)).toMatchObject({ status: 'fulfilled', value: [{ status: 'updated' }] })
+      else expect(await overlap(change, move)).toMatchObject(refusal)
+      expect((await row(id)).project_id).toBe(moveFirst ? target : key)
+    }
+  })
+
+  it.each([['removal', remove], ['demotion', demote]] as const)('orders deleting a project with the overlapping %s of a creator', async (_name, end) => {
+    const [owner, creator] = await Promise.all([person(), person()])
+    for (const endFirst of [true, false]) {
+      const key = await project([[owner, 'owner'], [creator, 'member']]), [id] = await insertDocuments([{ creator, project: key, title: 'Kept' }])
+      if (endFirst) expect(await overlap(end(key, owner, creator), deletion(key, owner))).toMatchObject({ status: 'rejected', reason: { message: 'project_has_documents:1' } })
+      else expect(await overlap(deletion(key, owner), end(key, owner, creator))).toMatchObject({ status: 'fulfilled', value: [{ status: 'forbidden' }] })
+      // Either admins keep it in the project, or it went back to a creator who was still active.
+      expect((await row(id)).project_id).toBe(endFirst ? key : null)
+      expect((await access(creator, id)).canManage).toBe(!endFirst)
+      expect((await access(owner, id)).canManage).toBe(endFirst)
+    }
+  })
+
+  it('orders deleting a project with an overlapping move into or out of it', async () => {
+    const [owner, creator] = await Promise.all([person(), person()])
+    for (const into of [true, false]) for (const moveFirst of [true, false]) {
+      const [from, to] = [await project([[owner, 'owner'], [creator, 'guest']]), await project([[owner, 'owner']])]
+      const [id] = await insertDocuments([{ creator, project: from, title: 'Move' }])
+      const move = command(owner, id, 'assign', { expectedVersion: 1, projectId: to }), remove = deletion(into ? to : from, owner)
+      if (into && moveFirst) expect(await overlap(move, remove)).toMatchObject({ status: 'rejected', reason: { message: 'project_has_documents:1' } })
+      else if (into) expect(await overlap(remove, move)).toMatchObject(refusal)
+      else if (moveFirst) expect(await overlap(move, remove)).toMatchObject({ status: 'fulfilled', value: [{ status: 'deleted' }] })
+      else await expect(overlap(remove, move)).rejects.toThrow(/^project_has_documents:1$/)
+      expect((await row(id)).project_id).toBe(moveFirst ? to : from)
+    }
   })
 
   it('limits the document functions to the service role', async () => {
     expect(await sql`
       select p.proname as name, r.role
       from pg_proc p cross join (values ('public'), ('anon'), ('authenticated'), ('service_role')) r(role)
-      where p.pronamespace = 'public'::regnamespace and p.proname in ('document_command', 'list_documents', 'remove_project_member_unfenced')
+      where p.pronamespace = 'public'::regnamespace and p.proname in ('delete_owned_project', 'document_command', 'list_documents', 'remove_project_member_unfenced')
         and has_function_privilege(r.role, p.oid, 'EXECUTE')
-      order by p.proname`).toEqual(['document_command', 'list_documents', 'remove_project_member_unfenced'].map((name) => ({ name, role: 'service_role' })))
+      order by p.proname`).toEqual(['delete_owned_project', 'document_command', 'list_documents', 'remove_project_member_unfenced'].map((name) => ({ name, role: 'service_role' })))
   })
 })

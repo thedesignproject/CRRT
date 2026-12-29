@@ -9,7 +9,7 @@ it('handles client authorization, public errors, missing errors, and friendly me
   fetcher.mockImplementationOnce(()=>response({id}));await documentRequest('/api','session',{action:'read',id});expect(fetcher.mock.calls[0][1].headers.Authorization).toBe('Bearer session')
   fetcher.mockImplementationOnce(()=>response({error:'forbidden'},false));await expect(documentRequest('/api',null,{})).rejects.toMatchObject({code:'forbidden'})
   fetcher.mockImplementationOnce(()=>response({},false));await expect(documentRequest('/api',null,{})).rejects.toMatchObject({code:'document_unavailable'})
-  expect(documentMessage(new DocumentRequestError('forbidden'))).toContain('permission');expect(documentMessage(new DocumentRequestError('unknown'))).toContain('try again');expect(documentMessage(new Error())).toContain('connection')
+  expect(documentMessage(new DocumentRequestError('forbidden'))).toContain('permission');expect(documentMessage(new DocumentRequestError('project_admin_required'))).toBe('Only an admin of the project this document is in can move it out.');expect(documentMessage(new DocumentRequestError('unknown'))).toContain('try again');expect(documentMessage(new Error())).toContain('connection')
 })
 it('merges feedback pages without losing loaded rows or duplicating refreshed replies',()=>{
   const old={id:'old',body:'Original'},reply={id:'reply',body:'Reply'}

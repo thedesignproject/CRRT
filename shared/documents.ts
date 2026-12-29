@@ -81,6 +81,11 @@ export const documentSchemas = {
     .strict(),
   progress: feedback.extend({ action: z.literal('progress'), operation: z.enum(['claim', 'start', 'block', 'complete']), agentId: z.string().regex(/^[\w-]{1,64}$/), summary: z.string().trim().min(1).max(2000) }).strict()
 }
+/** Plain words for refusals that a code alone does not explain. */
+export const documentRefusals: Record<string, string> = {
+  project_admin_required: 'Only an admin of the project this document is in can move it out.',
+  document_needs_project: 'The creator of this document is no longer an admin or member of its project, so it has to stay in a project. Move it to another project or delete it.'
+}
 export type DocumentAction = keyof typeof documentSchemas
 export type DocumentInput = { [K in DocumentAction]: z.infer<(typeof documentSchemas)[K]> }[DocumentAction]
 export interface DocumentView {
@@ -147,4 +152,6 @@ export interface DocumentResult {
   feedbackId?: string
   nextOffset?: number | null
   invites?: string[]
+  /** For whoever manages the document: its creator is no longer an admin or member of its project. */
+  creatorLeft?: boolean
 }

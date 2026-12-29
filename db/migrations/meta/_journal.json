@@ -463,6 +463,13 @@
       "when": 1798525185645,
       "tag": "0065_document_ownership",
       "breakpoints": true
+    },
+    {
+      "idx": 66,
+      "version": "7",
+      "when": 1798533977355,
+      "tag": "0066_documents_leaving_projects",
+      "breakpoints": true
     }
   ]
 }
