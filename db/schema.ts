@@ -5718,3 +5718,27 @@ GRANT EXECUTE ON FUNCTION public.mcp_reserve_window(text,integer,interval) TO se
 --> statement-breakpoint
 NOTIFY pgrst,'reload schema';
 `
+
+// At most 50 agents per share. Agents not seen for 90 seconds (AGENT_LIVE_MS) make room, longest silent first.
+export const agentPresenceLimitSql = [
+  projectPrivacyAgentSql.slice(projectPrivacyAgentSql.indexOf('CREATE FUNCTION public.write_agent_presence('), projectPrivacyAgentSql.indexOf('--> statement-breakpoint\nREVOKE ALL'))
+    .replace('CREATE FUNCTION', 'CREATE OR REPLACE FUNCTION')
+    .replace("  -- Serialize first insert as well as updates for this share/agent.\n", "  -- One writer per share, so agents arriving together cannot pass the cap.\n")
+    .replace(" || ':' || p_agent,0)", ',0)')
+    .replace('  INSERT INTO public.agent_presence', `  IF v_previous.agent_id IS NULL THEN
+    -- Nothing shows an agent this long silent, and its events stay.
+    DELETE FROM public.agent_presence a WHERE a.share_id=p_share AND a.last_seen_at < clock_timestamp()-interval '90 seconds'
+      AND a.agent_id IN (SELECT o.agent_id FROM public.agent_presence o WHERE o.share_id=p_share ORDER BY o.last_seen_at DESC,o.agent_id OFFSET 49);
+    IF (SELECT count(*) FROM public.agent_presence a WHERE a.share_id=p_share) >= 50 THEN RAISE EXCEPTION 'agent_limit_reached'; END IF;
+  END IF;
+  INSERT INTO public.agent_presence`).trim(),
+  studioAgentDispatchSql.slice(studioAgentDispatchSql.indexOf('CREATE OR REPLACE FUNCTION public.mcp_work_operation('))
+    .replace(/  (PERFORM public\.write_agent_presence\(item\.id,item\.access_token_hash,agent,CASE .*)\n/, `  -- The work stays recorded even when its presence cannot be stored.
+  BEGIN
+    $1
+  EXCEPTION WHEN raise_exception THEN NULL;
+  END;
+`).replace(/--> statement-breakpoint\s*$/, '').trim(),
+  'REVOKE ALL ON FUNCTION public.write_agent_presence(uuid,text,text,text,text), public.mcp_work_operation(uuid,uuid,uuid,text,uuid,text,text,text,text) FROM PUBLIC,anon,authenticated;',
+  'GRANT EXECUTE ON FUNCTION public.write_agent_presence(uuid,text,text,text,text), public.mcp_work_operation(uuid,uuid,uuid,text,uuid,text,text,text,text) TO service_role;',
+].join('\n--> statement-breakpoint\n')

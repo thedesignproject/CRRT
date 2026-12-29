@@ -201,7 +201,9 @@ Reauthorize to approve additional scopes. Tools are discovered only within the g
   raw share credentials never leave the server. Pass the entire prompt and work ID
   to every subagent before editing.
 - `report_agent_presence`: announce reading, idle, working, or blocked for a prepared
-  work ID and a stable unique agent ID.
+  work ID and a stable unique agent ID. A work session accepts 120 presence updates
+  a minute (`rate_limited`) and shows up to 50 agents active in the last 90 seconds
+  (`agent_limit_reached`). Neither limit affects `update_feedback_progress`.
 - `update_feedback_progress`: claim before editing, then start/note/block/complete.
   Complete means ready for human testing, never Done. Concurrent claims have one
   owner. Retry keys are bound to the identical operation, feedback and summary.

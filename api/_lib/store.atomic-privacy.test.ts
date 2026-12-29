@@ -81,6 +81,12 @@ it('binds event reads and atomic presence writes to the presented token hash',as
  await expect(listFeedbackEvents('s',0,100,'hash')).rejects.toThrow('share_unavailable')
  await expect(writeAgentPresence('s','hash','agent','active','summary')).rejects.toThrow('share_unavailable')
 })
+it('counts presence updates per share and surfaces limiter failures',async()=>{
+ const {reserveAgentPresence}=await import('./store.js')
+ result={data:12,error:null};expect(await reserveAgentPresence('s')).toBe(12)
+ expect(rpc).toHaveBeenCalledWith('mcp_reserve_window',{p_key:'agent-presence:s',p_limit:120,p_window:'1 minute'})
+ result={data:null,error:{message:'database down'}};await expect(reserveAgentPresence('s')).rejects.toThrow('database down')
+})
 
 it('atomically checks the actor and records a durable tracker dispatch fence',async()=>{
  const {beginTrackerDispatch}=await import('./store.js')

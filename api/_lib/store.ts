@@ -506,7 +506,7 @@ export async function listProjectsForUser(userId: string, options: { after?: str
   }))
 }
 
-// An agent counts as live when its presence was seen within this window.
+// An agent counts as live when its presence was seen within this window. write_agent_presence uses the same 90 seconds.
 export const AGENT_LIVE_MS = 90_000
 
 // Open count and live-agent flag for every project whose feedback the user may read.
@@ -2756,6 +2756,13 @@ export async function writeAgentPresence(shareId: string, tokenHash: string, age
     p_share: shareId, p_token_hash: tokenHash, p_agent: agentId, p_status: status, p_summary: summary,
   } as never)
   if (error) throw new Error(error.message)
+}
+
+/** Counts one presence update for the share. Returns 0, or the seconds to wait when it is at its limit. */
+export async function reserveAgentPresence(shareId: string): Promise<number> {
+  const { data, error } = await getSupabase().rpc('mcp_reserve_window', { p_key: `agent-presence:${shareId}`, p_limit: 120, p_window: '1 minute' })
+  if (error) throw new Error(error.message)
+  return data
 }
 
 export async function getLatestShareRevision(shareId: string) {

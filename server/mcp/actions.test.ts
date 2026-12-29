@@ -32,7 +32,9 @@ it('prepares an explicit selection with a full prompt and no share credentials',
   await expect(call('prepare_feedback_work', { projectId: 'project', feedbackIds: [feedback, feedback], promptVersion: '1', idempotencyKey: 'unique-request-key' })).rejects.toThrow()
 })
 it('binds presence and progress to this connection, agent and prepared work', async () => {
+  fake.rpc.mockResolvedValueOnce({ data: 0, error: null })
   await call('report_agent_presence', { ...session, status: 'reading', summary: 'Connecting' })
+  expect(fake.rpc).toHaveBeenCalledWith('mcp_reserve_window', { p_key: `agent-presence:${work}`, p_limit: 120, p_window: '1 minute' })
   expect(fake.rpc).toHaveBeenLastCalledWith('mcp_work_operation', expect.objectContaining({ p_work: work, p_agent: 'worker', p_comment: null, p_op: 'reading' }))
   for (const action of ['claim', 'start', 'note', 'block', 'complete']) await call('update_feedback_progress', { ...progress, action })
   expect(fake.rpc).toHaveBeenLastCalledWith('mcp_work_operation', expect.objectContaining({ p_comment: feedback, p_op: 'complete', p_key: progress.idempotencyKey }))
@@ -74,4 +76,15 @@ it('does not schedule external changes when the atomic status transaction fails'
   await expect(call('set_feedback_status', { ...status, status: 'rejected' })).rejects.toThrow('storage_unavailable')
   expect(fake.close).not.toHaveBeenCalled()
   expect(fake.wait).not.toHaveBeenCalled()
+})
+
+it('limits presence reports without touching the work session', async () => {
+  const report = (extra = {}) => call('report_agent_presence', { ...session, status: 'working', summary: 'Busy', ...extra })
+  for (const extra of [{ agentId: 'a'.repeat(65) }, { summary: 'x'.repeat(2001) }]) await expect(report(extra)).rejects.toThrow()
+  expect(fake.rpc).not.toHaveBeenCalled()
+  fake.rpc.mockResolvedValueOnce({ data: 30, error: null })
+  await expect(report()).rejects.toMatchObject({ status: 429, code: 'rate_limited' })
+  expect(fake.rpc).toHaveBeenCalledOnce()
+  fake.rpc.mockResolvedValueOnce({ data: 0, error: null }).mockResolvedValueOnce({ data: null, error: { message: 'agent_limit_reached' } })
+  await expect(report()).rejects.toThrow('agent_limit_reached')
 })
