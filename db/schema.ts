@@ -3516,6 +3516,42 @@ export const extensionImageCleanupJobs = pgTable('extension_image_cleanup_jobs',
   attemptsCheck: check('extension_image_cleanup_jobs_attempts_check', sql`${t.attempts} >= 0`),
 })).enableRLS()
 
+// Files in the public bucket. Kept apart from the private queue, whose earlier workers would take these
+// jobs for private paths. The worker decides which file, if any, an image URL stands for.
+export const publicImageCleanupJobs = pgTable('public_image_cleanup_jobs', {
+  id: uuid('id').primaryKey().default(sql`gen_random_uuid()`),
+  projectId: text('project_id').notNull(),
+  imageUrl: text('image_url').notNull(),
+  attempts: integer('attempts').notNull().default(0),
+  nextAttemptAt: timestamp('next_attempt_at', { withTimezone: true }).notNull().defaultNow(),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+}, (t) => ({
+  dueIdx: index('public_image_cleanup_jobs_due_idx').on(t.nextAttemptAt),
+  attemptsCheck: check('public_image_cleanup_jobs_attempts_check', sql`${t.attempts} >= 0`),
+})).enableRLS()
+
+export const publicImageCleanupSql = `
+GRANT ALL ON public.public_image_cleanup_jobs TO service_role;
+--> statement-breakpoint
+CREATE FUNCTION public.enqueue_public_image_cleanup()
+RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path = '' AS $$
+BEGIN
+  INSERT INTO public.public_image_cleanup_jobs (project_id, image_url) VALUES (OLD.project_id, OLD.image_url);
+  RETURN OLD;
+END;
+$$;
+--> statement-breakpoint
+REVOKE ALL ON FUNCTION public.enqueue_public_image_cleanup() FROM PUBLIC, anon, authenticated;
+--> statement-breakpoint
+GRANT EXECUTE ON FUNCTION public.enqueue_public_image_cleanup() TO service_role;
+--> statement-breakpoint
+CREATE TRIGGER comments_public_image_cleanup AFTER DELETE ON public.comments
+FOR EACH ROW WHEN (OLD.project_id IS NOT NULL AND OLD.image_url LIKE '%/storage/v1/object/public/feedback-images/%')
+EXECUTE FUNCTION public.enqueue_public_image_cleanup();
+--> statement-breakpoint
+NOTIFY pgrst, 'reload schema';
+`
+
 export const extensionImageCleanupSql = `
 CREATE FUNCTION public.enqueue_extension_image_cleanup()
 RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path = '' AS $$

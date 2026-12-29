@@ -1,6 +1,6 @@
 import type { VercelRequest, VercelResponse } from '@vercel/node'
 import {cleanupDeletedExtensionScreenshots} from '../../_lib/extension-screenshot-cleanup.js'
-import { processExtensionImageCleanup } from '../../_lib/extension-image-cleanup.js'
+import { processExtensionImageCleanup, processPublicImageCleanup } from '../../_lib/extension-image-cleanup.js'
 import { isBearerSecret } from '../../_lib/http.js'
 
 export default async function handler(req: VercelRequest, res: VercelResponse) {
@@ -12,6 +12,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
   try {
     await processExtensionImageCleanup()
     await cleanupDeletedExtensionScreenshots()
+    await processPublicImageCleanup()
     return res.status(204).end()
   } catch {
     return res.status(503).json({ error: 'Cleanup failed' })

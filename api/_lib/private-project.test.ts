@@ -6,7 +6,7 @@ const row = { id: 'c', image_url: 'https://local.test/storage/v1/object/public/f
 let db: any, storage: any, query: any
 beforeEach(() => {
   vi.stubEnv('SUPABASE_URL', 'https://local.test')
-  query = { not: vi.fn().mockReturnThis(), order: vi.fn().mockReturnThis(), range: vi.fn().mockReturnThis(), select: vi.fn().mockReturnThis(), eq: vi.fn().mockReturnThis(), update: vi.fn().mockReturnThis(), then: (yes: any) => Promise.resolve({ data: [row], error: null }).then(yes) }
+  query = { not: vi.fn().mockReturnThis(), order: vi.fn().mockReturnThis(), range: vi.fn().mockReturnThis(), select: vi.fn().mockReturnThis(), eq: vi.fn().mockReturnThis(), update: vi.fn().mockReturnThis(), upsert: vi.fn().mockReturnThis(), then: (yes: any) => Promise.resolve({ data: [row], error: null }).then(yes) }
   storage = { download: vi.fn().mockResolvedValue({ data: new Blob(['image'], { type: 'image/png' }), error: null }), upload: vi.fn().mockResolvedValue({ error: null }), remove: vi.fn().mockResolvedValue({ error: null }) }
   db = { from: vi.fn(() => query), storage: { from: vi.fn(() => storage) } }
   vi.mocked(getServiceSupabase).mockReturnValue(db)
@@ -82,5 +82,27 @@ it.each([
   }
   expect(storage.download).not.toHaveBeenCalled()
   expect(storage.upload).not.toHaveBeenCalled()
+  expect(storage.remove).not.toHaveBeenCalled()
+})
+it('leaves a file in a nested folder to the project it belongs to', async () => {
+  query.then = (yes: any) => Promise.resolve({ data: [{ ...row, image_url: row.image_url.replace('p/a.png', 'p/x/a.png') }], error: null }).then(yes)
+  await expect(protectProjectScreenshots('p')).rejects.toThrow('Screenshot is outside this project')
+  expect(storage.download).not.toHaveBeenCalled()
+})
+it('skips a comment whose file went away with it', async () => {
+  storage.download.mockResolvedValue({ data: null, error: new Error('gone') })
+  let call = 0
+  query.then = (yes: any) => Promise.resolve({ data: call++ ? [] : [row], error: null }).then(yes)
+  await protectProjectScreenshots('p')
+  expect(storage.upload).not.toHaveBeenCalled()
+  expect(query.update).not.toHaveBeenCalled()
+})
+it.each([null, new Error('failed')])('queues the copy of a comment deleted before it was linked (%s)', async (error) => {
+  const responses = [{ data: [row], error: null }, { data: [], error: null }, { data: null, error }]
+  query.then = (yes: any) => Promise.resolve(responses.shift()).then(yes)
+  const run = protectProjectScreenshots('p')
+  await (error ? expect(run).rejects.toThrow('Could not remove copied screenshot') : run)
+  expect(db.from).toHaveBeenLastCalledWith('extension_image_cleanup_jobs')
+  expect(query.upsert).toHaveBeenCalledWith({ storage_path: 'widget/c' }, { ignoreDuplicates: true })
   expect(storage.remove).not.toHaveBeenCalled()
 })
