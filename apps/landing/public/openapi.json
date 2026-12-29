@@ -38,7 +38,7 @@
       "post": {
         "operationId": "reportAgentPresence",
         "summary": "Announce or refresh agent presence",
-        "description": "Call before reading state and whenever status changes. State lists presence seen within the last 90 seconds.",
+        "description": "Call before reading state and whenever status changes. State lists presence seen within the last 90 seconds. The agent ID can have at most 64 characters here. Lengths are counted in UTF-16 code units, so most emoji count as two.",
         "tags": [
           "Agent shares"
         ],
@@ -103,6 +103,24 @@
           },
           "410": {
             "description": "Share expired or revoked",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "The share has had 120 presence updates within a minute, including those recorded with MCP progress, or already shows 50 active agents. Work is not affected: keep going and retry after the given number of seconds.",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait before the next presence update",
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -858,10 +876,12 @@
           "status": {
             "type": "string",
             "minLength": 1,
+            "maxLength": 64,
             "description": "Agent status, e.g. reading, working, blocked, or done."
           },
           "summary": {
             "type": "string",
+            "maxLength": 2000,
             "description": "Optional short activity summary."
           }
         },

@@ -75,3 +75,13 @@ it('does not schedule external changes when the atomic status transaction fails'
   expect(fake.close).not.toHaveBeenCalled()
   expect(fake.wait).not.toHaveBeenCalled()
 })
+
+it('reports the presence limits by name', async () => {
+  const report = (extra = {}) => call('report_agent_presence', { ...session, status: 'working', summary: 'Busy', ...extra })
+  for (const extra of [{ agentId: 'a'.repeat(65) }, { summary: 'x'.repeat(2001) }]) await expect(report(extra)).rejects.toThrow()
+  expect(fake.rpc).not.toHaveBeenCalled()
+  for (const [code, status] of [['rate_limited', 429], ['agent_limit_reached', 409]] as const) {
+    fake.rpc.mockResolvedValueOnce({ data: null, error: { message: code } })
+    await expect(report()).rejects.toMatchObject({ status, code })
+  }
+})

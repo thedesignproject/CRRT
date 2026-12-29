@@ -506,7 +506,7 @@ export async function listProjectsForUser(userId: string, options: { after?: str
   }))
 }
 
-// An agent counts as live when its presence was seen within this window.
+// An agent counts as live when its presence was seen within this window. write_agent_presence uses the same 90 seconds.
 export const AGENT_LIVE_MS = 90_000
 
 // Open count and live-agent flag for every project whose feedback the user may read.
@@ -2751,11 +2751,14 @@ export async function listFeedbackEvents(shareId: string, after: number, limit: 
   return ((data as EventRow[] | null) || []).map((row) => mapEvent(row))
 }
 
+/** Returns 0, or the seconds to wait when the share is at its update limit. */
 export async function writeAgentPresence(shareId: string, tokenHash: string, agentId: string, status: string, summary: string | null) {
   const { error } = await getSupabase().rpc('write_agent_presence', {
     p_share: shareId, p_token_hash: tokenHash, p_agent: agentId, p_status: status, p_summary: summary,
   } as never)
+  if (error?.message === 'rate_limited') return Number(error.details) || 60
   if (error) throw new Error(error.message)
+  return 0
 }
 
 export async function getLatestShareRevision(shareId: string) {
@@ -2835,6 +2838,8 @@ export async function listLivePresence(shareId: string, cutoffIso: string) {
     .eq('share_id', shareId)
     .gt('last_seen_at', cutoffIso)
     .order('last_seen_at', { ascending: false })
+    .order('agent_id')
+    .limit(50)
 
   if (error) throw new Error(error.message)
   return (data || []).map((row) => mapPresence(row as PresenceRow))
