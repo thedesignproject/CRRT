@@ -217,7 +217,7 @@ it('serializes reviews and keeps navigation locked until the operation finishes'
   await act(async()=>pending.resolve({id}));await waitFor(()=>expect(other).toBeEnabled());fireEvent.click(other);await screen.findByLabelText('Markdown');fireEvent.change(screen.getByLabelText('Markdown'),{target:{value:'New document draft'}});expect(screen.getByLabelText('Markdown')).toHaveValue('New document draft');expect(screen.getByRole('heading',{name:'Second'})).toBeInTheDocument()
 })
 it.each(['private','link','password','detach'])('clears management state after a completed %s access transition removes access',async mode=>{
-  memory([{...initial,accessMode:'project',sharing:true,publishedRevision:1}]);workspace();fireEvent.click(await screen.findByText('Proposal'));await screen.findByLabelText('Markdown');fireEvent.click(screen.getByText('Sharing'))
+  memory([{...initial,accessMode:'project',sharing:true,publishedRevision:1}]);render(<DocumentWorkspace userId={id} apiBase="/api" session="s" projectId="p" canCreate author="Member" projects={places}/>);fireEvent.click(await screen.findByText('Proposal'));await screen.findByLabelText('Markdown');fireEvent.click(screen.getByText('Sharing'))
   request.mockResolvedValueOnce({id}).mockResolvedValueOnce({documents:[],nextOffset:null}).mockRejectedValueOnce(new DocumentRequestError(mode==='link'||mode==='password'?'document_not_found':'forbidden'))
   if(mode==='detach'){fireEvent.change(screen.getByLabelText('Project (optional)'),{target:{value:''}});fireEvent.click(screen.getByText('Save project'))}else{fireEvent.change(screen.getByLabelText('Who can open this document?'),{target:{value:mode}});if(mode==='password')fireEvent.change(screen.getByLabelText('Password'),{target:{value:'new password'}});fireEvent.click(screen.getByText('Save access'))}
   await screen.findByText('Changes saved. This document is no longer available in this workspace.');expect(screen.queryByRole('alert')).not.toBeInTheDocument();expect(screen.queryByText('Save access')).not.toBeInTheDocument();expect(screen.queryByRole('button',{name:/^Proposal/})).not.toBeInTheDocument();expect(screen.getByLabelText('New document')).toBeEnabled()
@@ -379,16 +379,16 @@ it('offers only document assignment destinations allowed by project membership',
   }
 })
 const places=[{publicKey:'p',name:'Current',role:'admin' as const},{publicKey:'team',name:'Team',role:'member' as const},{publicKey:'mine',name:'Mine',role:'owner' as const}]
-const offered=()=>[...screen.getByLabelText('Project (optional)').querySelectorAll('option')].map(option=>option.textContent)
+const offered=(label='Project (optional)')=>[...screen.getByLabelText(label).querySelectorAll('option')].map(option=>option.textContent)
 it.each(['member','guest',undefined] as const)('offers no move out of a project to someone who is not its admin: %s',role=>{
   const action=vi.fn();render(<DocumentSharing document={initial} disabled={false} onAction={action} projects={[{...places[0],role},places[1],places[2]]}/>)
-  expect(offered()).toEqual(['Current']);expect(screen.getByLabelText('Project (optional)')).toBeDisabled();expect(screen.getByText(/Only an admin of that project can move it out\./)).toBeInTheDocument();expect(screen.queryByText(/makes it Private/)).not.toBeInTheDocument()
-  fireEvent.submit(screen.getByLabelText('Project (optional)').closest('form')!);expect(action).not.toHaveBeenCalled()
+  expect(offered('Project')).toEqual(['Current']);expect(screen.getByLabelText('Project')).toBeDisabled();expect(screen.getByText(/Only an admin of that project can move it out\./)).toBeInTheDocument();expect(screen.queryByText(/makes it Private/)).not.toBeInTheDocument()
+  fireEvent.submit(screen.getByLabelText('Project').closest('form')!);expect(action).not.toHaveBeenCalled()
 })
 it('keeps a document whose creator left in a project, and lets an admin move it to another',()=>{
   const action=vi.fn();render(<DocumentSharing document={initial} creatorLeft disabled={false} onAction={action} projects={places}/>)
-  expect(offered()).toEqual(['Current','Team','Mine']);expect(screen.getByText(/It has to stay in a project because its creator is no longer an admin or member of this one\./)).toBeInTheDocument()
-  fireEvent.change(screen.getByLabelText('Project (optional)'),{target:{value:'mine'}});fireEvent.click(screen.getByText('Save project'));expect(action).toHaveBeenCalledWith('assign',{projectId:'mine',userRequested:true})
+  expect(offered('Project')).toEqual(['Current','Team','Mine']);expect(screen.getByText(/It has to stay in a project because its creator is no longer an admin or member of this one\./)).toBeInTheDocument()
+  fireEvent.change(screen.getByLabelText('Project'),{target:{value:'mine'}});fireEvent.click(screen.getByText('Save project'));expect(action).toHaveBeenCalledWith('assign',{projectId:'mine',userRequested:true})
 })
 it.each([['with no project',null],['from another project','p']])('warns before a move into a project the person does not administer: %s',(_name,projectId)=>{
   render(<DocumentSharing document={{...initial,projectId}} disabled={false} onAction={vi.fn()} projects={places}/>);const picker=screen.getByLabelText('Project (optional)')

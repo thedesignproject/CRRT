@@ -112,6 +112,7 @@ export async function executeDocument(raw: unknown, actor: Actor): Promise<Docum
   const db = getServiceSupabase()
   const publication = async (d: Row) => await result<{ title: string; body: string }>(db.from('document_revisions').select('title,body').eq('document_id', d.id).eq('number', d.published_revision).single())
   // Same rule as document_command and list_documents: creators keep control only while they can write in the document's project.
+  let creatorLeft = false
   const permission = async (d: Row): Promise<string | null> => {
     if (!actor) return null
     const own = d.created_by === actor.userId
@@ -119,7 +120,8 @@ export async function executeDocument(raw: unknown, actor: Actor): Promise<Docum
     if (d.project_id) {
       const role = await membership(actor.userId, d.project_id)
       if (own && canWrite(role)) return 'admin'
-      if (role === 'admin' && !canWrite(await membership(d.created_by, d.project_id))) return 'admin'
+      creatorLeft = role === 'admin' && !canWrite(await membership(d.created_by, d.project_id))
+      if (creatorLeft) return 'admin'
       if (d.access_mode === 'project') return role
     }
     if (d.access_mode === 'private') {
@@ -192,8 +194,6 @@ export async function executeDocument(raw: unknown, actor: Actor): Promise<Docum
     // invited readers, guests, and link or password readers see the name before the @.
     const feedback = role === 'admin' || role === 'member' ? rows : rows.map((row) => ({ ...row, author: maskEmail(row.author) }))
     const invites = role === 'admin' && !byShare ? await result<{ email: string }[]>(db.from('document_invites').select('email').eq('document_id', d.id)) : []
-    // Admins also manage project-only documents of creators who are still active.
-    const creatorLeft = role === 'admin' && d.created_by !== actor!.userId && !canWrite(await membership(d.created_by, d.project_id!))
     return { document: view(shown, role), feedback: feedback as DocumentResult['feedback'], invites: invites.map((i) => i.email), creatorLeft, nextOffset: !input.feedbackId && feedback.length === 50 ? input.offset + 50 : null }
   }
   if (input.action === 'history') {

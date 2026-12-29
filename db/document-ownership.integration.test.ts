@@ -601,6 +601,39 @@ describe.skipIf(!local)('document ownership on local Supabase', () => {
     await expect(deleteOwnedProject(other, owner.userId)).rejects.toThrow(/^project_has_documents:3$/)
   })
 
+  // Plan rules are switched on inside a transaction that is rolled back, so other tests never see them.
+  it.each(['missing', 'expired'])('lets admins delete the documents that block deleting a project with a plan that is %s', async (plan) => {
+    const [owner, admin, member, left] = await Promise.all(Array.from({ length: 4 }, person))
+    const key = await project([[owner, 'owner'], [admin, 'admin'], [member, 'member'], [left, 'guest']]), other = await project([[owner, 'owner']])
+    const make = (creator: Person, title: string, fields: object = {}) => ({ creator, project: key, title, published: true, ...fields })
+    const [draft, archived, own, team, adminOwn, personal] = await insertDocuments([
+      make(left, 'Left'), make(left, 'Left and archived', { archived: true }), make(member, 'Own'), make(member, 'Team', { mode: 'project' }), make(admin, 'Admin'), make(owner, 'Personal', { project: null }),
+    ])
+    const undo = new Error('undo')
+    await sql.begin(async (tx) => {
+      await tx`update cloud_plan_settings set enabled=true where id=1`
+      if (plan === 'expired') await tx`insert into billing_accounts(user_id,plan,subscription_status,period_start,period_end) values(${owner.userId},'pro','active',now()-interval '40 days',now()-interval '10 days')
+        on conflict(user_id) do update set plan=excluded.plan,subscription_status=excluded.subscription_status,period_start=excluded.period_start,period_end=excluded.period_end`
+      const run = (who: Person, id: string, action: string, fields: object = {}) => tx.savepoint((save) => command(who, id, action, { expectedVersion: 1, ...fields })(save)).then(() => 'done', (error: Error) => error.message.split(':')[0])
+
+      // Everything else still needs a plan, including other changes to the documents that block the project.
+      for (const [who, id] of [[member, own], [admin, team], [admin, adminOwn], [owner, personal]] as const) expect(await run(who, id, 'delete')).toBe('cloud_plan_limit')
+      for (const [action, fields] of [['assign', { projectId: other }], ['save', { title: 'No', body: '' }], ['publish', { summary: 'No' }], ['archive', { archived: true }]] as const) expect(await run(owner, draft, action, fields)).toBe('cloud_plan_limit')
+      expect(await run(owner, archived, 'archive', { archived: false })).toBe('cloud_plan_limit')
+      // Control and version checks are unchanged.
+      for (const who of [left, member]) expect(await run(who, draft, 'delete')).toBe('forbidden')
+      expect(await run(admin, draft, 'delete', { expectedVersion: 2 })).toBe('version_conflict')
+
+      await expect(tx.savepoint((save) => deletion(key, owner)(save))).rejects.toThrow(/^project_has_documents:2$/)
+      expect(await run(owner, draft, 'delete')).toBe('done')
+      expect(await run(admin, archived, 'delete')).toBe('done')
+      expect(await deletion(key, owner)(tx)).toEqual([{ status: 'deleted' }])
+      expect(await tx`select 1 from projects where public_key=${key}`).toEqual([])
+      throw undo
+    }).catch((error) => { if (error !== undo) throw error })
+    expect(await sql`select enabled from cloud_plan_settings where id=1`).toEqual([{ enabled: false }])
+  })
+
   const roleTo = (key: string, owner: Person, who: Person, role: string) => (db: postgres.ISql) =>
     db`select change_project_member_role(${key},${owner.userId},${who.userId},${role})->>'status' as status`
 
@@ -639,6 +672,20 @@ describe.skipIf(!local)('document ownership on local Supabase', () => {
       expect((await row(id)).project_id).toBe(endFirst ? key : null)
       expect((await access(creator, id)).canManage).toBe(!endFirst)
       expect((await access(owner, id)).canManage).toBe(endFirst)
+    }
+  })
+
+  it('orders deleting a project with a document being created in it', async () => {
+    const [owner, creator] = await Promise.all([person(), person()])
+    for (const createFirst of [true, false]) {
+      const key = await project([[owner, 'owner'], [creator, 'member']]), id = randomUUID()
+      const create = command(creator, id, 'create', { projectId: key, title: 'New', body: '' }), remove = deletion(key, owner)
+      if (createFirst) expect(await overlap(create, remove)).toMatchObject({ status: 'fulfilled', value: [{ status: 'deleted' }] })
+      else expect(await overlap(remove, create)).toMatchObject(refusal)
+      // A document created in time stays with its creator, and a late one is never saved.
+      if (createFirst) expect(await row(id)).toMatchObject({ project_id: null, created_by: creator.userId })
+      else expect(await row(id)).toBeUndefined()
+      expect(await sql`select 1 from projects where public_key=${key}`).toEqual([])
     }
   })
 

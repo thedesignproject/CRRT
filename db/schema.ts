@@ -5637,7 +5637,9 @@ export const documentsLeavingProjectsSql = [
         IF m.role IS DISTINCT FROM 'admin' THEN RAISE EXCEPTION 'project_admin_required'; END IF;
         IF p_input->>'projectId' IS NULL AND NOT v_creator_active THEN RAISE EXCEPTION 'document_needs_project'; END IF;
       END IF;
-`).trim(),
+`)
+    .replace("    PERFORM public.cloud_require_write(coalesce(public.cloud_owner(d.project_id),d.created_by));", `    -- These documents block deleting the project, so removing them can't depend on an active plan.
+    IF p_action<>'delete' OR v_creator_active THEN PERFORM public.cloud_require_write(coalesce(public.cloud_owner(d.project_id),d.created_by)); END IF;`).trim(),
   storedScreenshotCleanupSql.slice(0, storedScreenshotCleanupSql.indexOf('--> statement-breakpoint'))
     .replace('\nBEGIN', '\nDECLARE v_documents integer;\nBEGIN')
     .replace('  -- Waits for any tracker export', `  -- Without a project these would go back to creators who no longer control them.

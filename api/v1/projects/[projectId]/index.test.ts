@@ -1,6 +1,6 @@
 vi.mock('../../../_lib/private-project.js', () => ({ protectProjectScreenshots: vi.fn() }))
 import { protectProjectScreenshots } from '../../../_lib/private-project.js'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { beforeEach, describe, expect, it, vi, onTestFinished } from 'vitest'
 
 vi.mock('../../../_lib/auth.js', () => ({ requireUser: vi.fn() }))
 vi.mock('../../../_lib/store.js', () => ({
@@ -286,7 +286,12 @@ describe('api/v1/projects/[projectId] DELETE', () => {
     vi.mocked(deleteOwnedProject).mockRejectedValueOnce(new Error(`project_has_documents:${count}`))
     const res = await remove()
     expect(res.statusCode).toBe(409)
-    expect(res.body).toEqual({ error: `This project has ${reason} Archived documents must be restored before moving.` })
+    const error = `This project has ${reason} Archived documents must be restored before moving.`
+    expect(res.body).toEqual({ error })
+    vi.stubEnv('CRRT_DEPLOYMENT_MODE', 'cloud')
+    onTestFinished(() => { vi.unstubAllEnvs() })
+    vi.mocked(deleteOwnedProject).mockRejectedValueOnce(new Error(`project_has_documents:${count}`))
+    expect((await remove()).body).toEqual({ error: `${error} Without an active plan you can still delete them, but not move or restore them.` })
   })
 
   it('answers 409 while a tracker export or delivery holds the project, and 500 otherwise', async () => {

@@ -30,6 +30,7 @@ export function DocumentSharing({
   const roleIn = (key: string | null) => projects.find((item) => item.publicKey === key)?.role ?? ''
   // The database refuses the same moves; this only avoids offering them.
   const canMoveOut = !document.projectId || ['owner', 'admin'].includes(roleIn(document.projectId))
+  const canDetach = canMoveOut && !creatorLeft
   const assignableProjects = projects.filter((item) => ['owner', 'admin', 'member'].includes(item.role ?? '') && (canMoveOut || item.publicKey === document.projectId))
   const projectAvailable = !project || assignableProjects.some((item) => item.publicKey === project)
   const projectChanged = project !== (document.projectId ?? '')
@@ -123,9 +124,9 @@ export function DocumentSharing({
           }}
         >
           <label className="block text-xs font-medium">
-            Project (optional)
+            {canDetach ? 'Project (optional)' : 'Project'}
             <select className="document-input mt-2" value={project} disabled={disabled || document.archived || !canMoveOut} onChange={(event) => setProject(event.target.value)}>
-              {canMoveOut && !creatorLeft && <option value="">No project</option>}
+              {canDetach && <option value="">No project</option>}
               {project && !projectAvailable && <option value={project} disabled>{projects.find((item) => item.publicKey === project)?.name ?? 'Project unavailable'}</option>}
               {assignableProjects.map((item) => (
                 <option key={item.publicKey} value={item.publicKey}>

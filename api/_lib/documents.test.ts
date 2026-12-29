@@ -176,7 +176,7 @@ it('says when the creator of a managed document left, and passes on why a move i
   const row={...doc,project_id:'p',created_by:'other'}
   for(const [creator,left] of [[null,true],[{role:'guest'},true],[{role:'member'},false]] as const){
     fake.member.mockImplementation(async(user:string)=>user==='other'?creator:{role:'admin'})
-    fake.queue.push(ok({...row,access_mode:'project'}),ok([]),ok([]));expect((await run('read')).creatorLeft).toBe(left)
+    fake.queue.push(ok({...row,access_mode:'project'}),ok([]),ok([]));fake.member.mockClear();expect((await run('read')).creatorLeft).toBe(left);expect(fake.member).toHaveBeenCalledTimes(2)
   }
   fake.member.mockResolvedValue({role:'admin'})
   for(const [message,status] of [['project_admin_required',403],['document_needs_project',409]] as const){

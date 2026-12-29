@@ -38,7 +38,8 @@ BEGIN
     INSERT INTO public.documents(id,project_id,title,body,created_by) VALUES(p_id,v_project,p_input->>'title',coalesce(p_input->>'body',''),p_actor) RETURNING * INTO d;
   ELSE
     IF d.id IS NULL THEN RAISE EXCEPTION 'document_not_found'; END IF;
-    PERFORM public.cloud_require_write(coalesce(public.cloud_owner(d.project_id),d.created_by));
+    -- These documents block deleting the project, so removing them can't depend on an active plan.
+    IF p_action<>'delete' OR v_creator_active THEN PERFORM public.cloud_require_write(coalesce(public.cloud_owner(d.project_id),d.created_by)); END IF;
     IF p_action NOT IN ('comment','review','progress') AND d.version IS DISTINCT FROM (p_input->>'expectedVersion')::integer THEN RAISE EXCEPTION 'version_conflict'; END IF;
     IF d.archived AND p_action NOT IN ('archive','delete') THEN RAISE EXCEPTION 'document_archived'; END IF;
     CASE p_action
