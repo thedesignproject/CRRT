@@ -54,7 +54,7 @@ describe('extension image cleanup endpoint', () => {
     const res = response()
     await call({ method: 'GET', headers: { authorization: 'Bearer cron-secret' } }, res)
     expect(processExtensionImageCleanup).toHaveBeenCalledOnce()
-    expect(processPublicImageCleanup).toHaveBeenCalledOnce()
+    expect(processPublicImageCleanup).toHaveBeenCalledExactlyOnceWith(expect.any(AbortSignal))
     expect(res.statusCode).toBe(204)
     expect(res.headers['Cache-Control']).toBe('no-store')
   })

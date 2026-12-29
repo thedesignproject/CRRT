@@ -6,9 +6,9 @@ type PublicCleanupJob = { id: string; project_id: string; image_url: string; att
 
 // Storage removal is idempotent, so overlapping cron/immediate workers may
 // safely retry the same durable job.
-async function runJobs<Job extends { attempts: number }>(table: string, key: string, jobs: Job[], remove: (job: Job) => Promise<void>) {
+async function runJobs<Job extends { attempts: number }>(table: string, key: string, jobs: Job[], remove: (job: Job) => Promise<void>, signal?: AbortSignal) {
   const client = getServiceSupabase()
-  for (let offset = 0; offset < jobs.length; offset += 20) {
+  for (let offset = 0; offset < jobs.length && !signal?.aborted; offset += 20) {
     await Promise.all(jobs.slice(offset, offset + 20).map(async (job) => {
       try {
         await remove(job)
@@ -51,22 +51,38 @@ function ownPublicPath(projectKey: string, imageUrl: string) {
   }
 }
 
-async function isStillUsed(job: PublicCleanupJob, path: string) {
-  // A URL may percent-encode any character, so match each one both ways, then compare the parsed paths.
-  // 60 characters keep the request short; a longer name only matches more rows.
-  const pattern = [...path.slice(job.project_id.length + 1)].slice(0, 60).map((char) =>
-    `(?:\\U${char.codePointAt(0)!.toString(16).padStart(8, '0')}|${Buffer.from(char).toString('hex').replace(/../g, '%$&')})`).join('')
-  const { data, error } = await getServiceSupabase().from('comments').select('image_url').filter('image_url', 'imatch', pattern)
-  if (error) throw new Error(error.message)
-  return data.some((row) => ownPublicPath(job.project_id, row.image_url) === path)
+/** Which of these files the project's remaining comments show. Throws rather than return a partial answer. */
+async function readUsedPaths(projectKey: string, paths: Set<string | null>, signal: AbortSignal) {
+  const used = new Set<string | null>()
+  for (let last = ''; ;) {
+    let query = getServiceSupabase().from('comments').select('id,image_url').eq('project_id', projectKey).not('image_url', 'is', null)
+    if (last) query = query.gt('id', last)
+    const { data, error } = await query.order('id').limit(1000).abortSignal(signal)
+    if (error) throw new Error(error.message)
+    // The server may return fewer rows than asked for, so only an empty page is the end.
+    if (!data.length) return used
+    for (const row of data) {
+      const path = ownPublicPath(projectKey, row.image_url)
+      if (paths.has(path)) used.add(path)
+    }
+    last = data[data.length - 1].id
+  }
 }
 
-export async function processPublicImageCleanup() {
+/** Handles up to 100 due jobs. Once the signal aborts, the rest wait for the next run. */
+export async function processPublicImageCleanup(signal: AbortSignal) {
   const { data, error } = await getServiceSupabase().from('public_image_cleanup_jobs').select('id,project_id,image_url,attempts')
-    .lte('next_attempt_at', new Date().toISOString()).order('next_attempt_at').limit(100)
+    .lte('next_attempt_at', new Date().toISOString()).order('next_attempt_at').limit(100).abortSignal(signal)
   if (error) throw new Error(error.message)
-  await runJobs('public_image_cleanup_jobs', 'id', data as PublicCleanupJob[], async (job) => {
+  const jobs = data as PublicCleanupJob[]
+  const paths = new Set(jobs.map((job) => ownPublicPath(job.project_id, job.image_url)))
+  const usedPaths = new Map<string, ReturnType<typeof readUsedPaths>>()
+  await runJobs('public_image_cleanup_jobs', 'id', jobs, async (job) => {
     const path = ownPublicPath(job.project_id, job.image_url)
-    if (path && !await isStillUsed(job, path)) await removeFile('feedback-images', path)
-  })
+    if (!path) return
+    // Read a project's comments once per run, however many of its files are due.
+    const used = usedPaths.get(job.project_id) ?? readUsedPaths(job.project_id, paths, signal)
+    usedPaths.set(job.project_id, used)
+    if (!(await used).has(path)) await removeFile('feedback-images', path)
+  }, signal)
 }

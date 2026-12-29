@@ -795,6 +795,8 @@ export const comments = pgTable(
   },
   (t) => ({
     projectCreatedIdx: index('comments_project_created_idx').on(t.projectId, t.createdAt.desc()),
+    // Lets image clean-up page through the comments of a project that still show a public file.
+    projectImageIdx: index('comments_project_image_idx').on(t.projectId, t.id).where(sql`${t.imageUrl} is not null`),
     projectUrlIdx: index('comments_project_url_idx').on(t.projectId, t.url, t.createdAt.desc()),
     projectStatusIdx: index('comments_project_status_idx').on(
       t.projectId,

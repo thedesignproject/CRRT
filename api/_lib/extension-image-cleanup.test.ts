@@ -8,7 +8,7 @@ function setup(responses: unknown[], remove = vi.fn().mockResolvedValue({ error:
   const from = vi.fn(() => {
     const result = responses.shift()
     const q: any = { then: (resolve: any, reject: any) => Promise.resolve(result).then(resolve, reject) }
-    for (const method of ['select', 'in', 'lte', 'order', 'limit', 'delete', 'eq', 'update', 'filter']) q[method] = vi.fn(() => q)
+    for (const method of ['select', 'in', 'lte', 'order', 'limit', 'delete', 'eq', 'update', 'not', 'gt', 'abortSignal']) q[method] = vi.fn(() => q)
     queries.push(q)
     return q
   })
@@ -56,35 +56,42 @@ it('reports queue read and retry persistence failures while retaining the job', 
 })
 
 const publicRoot = 'https://local.test/storage/v1/object/public/feedback-images/'
-const publicJob = { id: 'job', project_id: 'p', image_url: `${publicRoot}p/a.png`, attempts: 0 }
-it('removes a public file that no comment uses, from the public bucket only', async () => {
+const publicJob = (name: string, attempts = 0) => ({ id: name, project_id: 'p', image_url: `${publicRoot}p/${name}.png`, attempts })
+const signal = new AbortController().signal
+it('reads a project once, to the last page, and removes only files no remaining comment shows', async () => {
   vi.stubEnv('SUPABASE_URL', 'https://local.test')
-  const fake = setup([{ data: [publicJob] }, { data: [{ image_url: `${publicRoot}p/A.png` }, { image_url: 'https://other.test/a.png' }] }, {}])
-  await processPublicImageCleanup()
+  const fake = setup([
+    { data: [publicJob('a'), publicJob('b')] },
+    { data: [{ id: '1', image_url: 'https://other.test/a.png' }] }, { data: [{ id: '2', image_url: `${publicRoot}p/%62.png` }] }, { data: [] }, {}, {},
+  ])
+  await processPublicImageCleanup(signal)
   expect(fake.queries[0].lte).toHaveBeenCalledWith('next_attempt_at', expect.any(String))
   expect(fake.queries[0].limit).toHaveBeenCalledWith(100)
-  expect(fake.queries[1].filter).toHaveBeenCalledWith('image_url', 'imatch', '(?:\\U00000061|%61)(?:\\U0000002e|%2e)(?:\\U00000070|%70)(?:\\U0000006e|%6e)(?:\\U00000067|%67)')
+  const reads = fake.queries.filter((q) => q.not.mock.calls.length)
+  expect(reads.map((q) => [q.eq.mock.calls, q.gt.mock.calls])).toEqual([[], ['1'], ['2']].map((last) => [[['project_id', 'p']], last.map((id) => ['id', id])]))
+  expect(reads.every((q) => q.order.mock.calls[0][0] === 'id' && q.abortSignal.mock.calls[0][0] === signal)).toBe(true)
   expect(fake.bucket.mock.calls).toEqual([['feedback-images']])
   expect(fake.remove).toHaveBeenCalledExactlyOnceWith(['p/a.png'])
-  expect(fake.queries[2].delete).toHaveBeenCalledOnce()
-  expect(fake.queries[2].eq.mock.calls).toEqual([['id', 'job'], ['attempts', 0]])
+  expect(fake.queries.filter((q) => q.delete.mock.calls.length).map((q) => q.eq.mock.calls[0]).sort()).toEqual([['id', 'a'], ['id', 'b']])
 })
-it.each([
-  ['another comment still uses it', publicJob.image_url, [{ data: [{ image_url: `${publicRoot}p/%61.png` }] }]],
-  ['it is not one of our files', 'not a url', []],
-])('finishes a public job without removing anything when %s', async (_reason, image_url, usage) => {
-  vi.stubEnv('SUPABASE_URL', 'https://local.test')
-  const fake = setup([{ data: [{ ...publicJob, image_url }] }, ...usage, {}])
-  await processPublicImageCleanup()
+it('finishes a public job that names none of our files without reading comments', async () => {
+  const fake = setup([{ data: [{ ...publicJob('a'), image_url: 'not a url' }] }, {}])
+  await processPublicImageCleanup(signal)
   expect(fake.remove).not.toHaveBeenCalled()
-  expect(fake.queries[fake.queries.length - 1].delete).toHaveBeenCalledOnce()
+  expect(fake.queries[1].delete).toHaveBeenCalledOnce()
 })
-it('keeps a public job when its use cannot be checked, and reports a failed queue read', async () => {
+it('keeps the files and retries each job when the comments cannot all be read', async () => {
   vi.stubEnv('SUPABASE_URL', 'https://local.test')
-  const fake = setup([{ data: [publicJob] }, { error: { message: 'read down' } }, {}])
-  await processPublicImageCleanup()
+  const fake = setup([{ data: [publicJob('a'), publicJob('b', 3)] }, { data: [{ id: '1', image_url: 'https://other.test/a.png' }] }, { error: { message: 'read down' } }, {}, {}])
+  await processPublicImageCleanup(signal)
   expect(fake.remove).not.toHaveBeenCalled()
-  expect(fake.queries[2].update).toHaveBeenCalledWith({ attempts: 1, next_attempt_at: expect.any(String) })
+  expect(fake.queries.flatMap((q) => q.update.mock.calls.map(([change]: any) => change.attempts))).toEqual([1, 4])
+  expect(fake.queries.flatMap((q) => q.delete.mock.calls)).toEqual([])
+})
+it('starts no more public jobs once its time is up, and reports a failed queue read', async () => {
+  const fake = setup([{ data: [publicJob('a')] }])
+  await processPublicImageCleanup(AbortSignal.abort())
+  expect(fake.queries).toHaveLength(1)
   setup([{ error: { message: 'queue down' } }])
-  await expect(processPublicImageCleanup()).rejects.toThrow('queue down')
+  await expect(processPublicImageCleanup(signal)).rejects.toThrow('queue down')
 })

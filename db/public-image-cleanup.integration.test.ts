@@ -40,6 +40,8 @@ describe.skipIf(!local)('public image cleanup on local Supabase', () => {
   const root = `${process.env.SUPABASE_URL}/storage/v1/object/public/feedback-images/`
   const projects: string[] = []
   const users: string[] = []
+  const comments: string[] = []
+  const cleanPublic = () => processPublicImageCleanup(new AbortController().signal)
 
   async function fixture(project = `public-image-${randomUUID()}`) {
     const user = randomUUID()
@@ -53,9 +55,9 @@ describe.skipIf(!local)('public image cleanup on local Supabase', () => {
   type Fixture = Awaited<ReturnType<typeof fixture>>
 
   /** A comment showing the public file `path`, or any other image URL. */
-  async function comment(project: string | null, { path = `${project}/${randomUUID()}.png`, url = encodeURI(root + path), user = null, source = 'widget', privatePath = null }:
-    { path?: string; url?: string; user?: string | null; source?: string; privatePath?: string | null } = {}) {
-    const id = randomUUID()
+  async function comment(project: string | null, { path = `${project}/${randomUUID()}.png`, url = encodeURI(root + path), user = null, source = 'widget', privatePath = null, id = randomUUID() as string }:
+    { id?: string; path?: string; url?: string; user?: string | null; source?: string; privatePath?: string | null } = {}) {
+    comments.push(id)
     store.files.add(`feedback-images/${path}`)
     if (privatePath) store.files.add(`extension-feedback-images/${privatePath}`)
     await sql`insert into public.comments (id, project_id, source, created_by_user_id, url, page_hostname, comment, image_url, screenshot_storage_path)
@@ -99,7 +101,7 @@ describe.skipIf(!local)('public image cleanup on local Supabase', () => {
       await sql`delete from auth.users where id = any(${users})`
       await sql`delete from public.deleted_extension_feedback where actor_id = any(${users})`
       await sql`delete from public.public_image_cleanup_jobs where project_id = any(${projects})`
-      await sql`delete from public.extension_image_cleanup_jobs where storage_path like any(${projects.map((project) => `${project}/%`)})`
+      await sql`delete from public.extension_image_cleanup_jobs where storage_path like any(${projects.map((project) => `${project}/%`)}) or storage_path = any(${comments.map((id) => `widget/${id}`)})`
       await sql`update public.public_image_cleanup_jobs set next_attempt_at = next_attempt_at - interval '1000 years' where next_attempt_at > now() + interval '900 years'`
     } finally {
       await sql.end()
@@ -127,7 +129,7 @@ describe.skipIf(!local)('public image cleanup on local Supabase', () => {
     expect(await jobs()).toHaveLength(1)
     expect(store.files).toContain(file)
 
-    await processPublicImageCleanup()
+    await cleanPublic()
     expect([...store.files]).toEqual([other.file])
     expect(await jobs()).toHaveLength(0)
   })
@@ -151,7 +153,7 @@ describe.skipIf(!local)('public image cleanup on local Supabase', () => {
     // A good one among them is still handled.
     const good = await comment(project)
     await expect(remove(...ids, good.id)).resolves.toBeDefined()
-    await processPublicImageCleanup()
+    await cleanPublic()
     expect(store.removed).toEqual([good.file])
     expect(store.files).toContain(kept.file)
     expect(await jobs()).toHaveLength(0)
@@ -169,7 +171,7 @@ describe.skipIf(!local)('public image cleanup on local Supabase', () => {
     const query = await comment(project, { path: `${project}/q.png`, url: `${encodeURI(`${root}${project}/q.png`)}?download=1#x` })
     const odd = await comment(project, { path: `${project}/a (1)+[é]*$.png` })
     await remove(plain.id, query.id, odd.id)
-    await processPublicImageCleanup()
+    await cleanPublic()
     expect(store.removed.sort()).toEqual([plain.file, query.file, odd.file].sort())
     expect(await jobs()).toHaveLength(0)
   })
@@ -178,34 +180,69 @@ describe.skipIf(!local)('public image cleanup on local Supabase', () => {
     const { project } = await fixture()
     const names = ['a%00.png', `${'x'.repeat(100_000)}.png`, '.*', '%5B%5D%5E%7C', '%F0%9F%A5%95.png']
     await remove(...(await Promise.all(names.map((name) => comment(project, { url: `${root}${project}/${name}` })))).map(({ id }) => id))
-    await processPublicImageCleanup()
+    await cleanPublic()
     expect(await jobs()).toHaveLength(0)
   })
 
-  it('keeps a file until its last comment is deleted, however its URL is written', async () => {
+  const name = 'a (1)é.png'
+  it.each([
+    ['plainly', encodeURI(name)],
+    ['unencoded', name],
+    ['fully encoded', [...Buffer.from(name)].map((byte) => `%${byte.toString(16).toUpperCase()}`).join('')],
+    ['with a query', `${encodeURI(name)}?v=2#x`],
+    ['with a line break', encodeURI(name).replace('1', '1\n')],
+  ])('keeps a file until the last comment using it is deleted, when its URL is written %s', async (_spelling, spelled) => {
     const { project } = await fixture()
-    const other = (await fixture()).project
-    const path = `${project}/a (1)é.png`
-    const encoded = `${root}${project}/${[...Buffer.from('a (1)é.png')].map((byte) => `%${byte.toString(16).toUpperCase()}`).join('')}?v=2`
-    const all = [await comment(project, { path }), await comment(project, { path }), await comment(project, { path, url: encoded }), await comment(other, { path }), await comment(other, { path, url: root + path })]
+    const path = `${project}/${name}`
+    const [first, last] = [await comment(project, { path }), await comment(project, { path, url: `${root}${project}/${spelled}` })]
     // Only looks similar.
-    await comment(project, { path: `${project}/A (1)É.png` })
-    for (const { id } of all.slice(0, -1)) {
-      await remove(id)
-      await processPublicImageCleanup()
-      expect(store.removed).toEqual([])
-      expect(await jobs()).toHaveLength(0)
-    }
-    // The last user belongs to another project, which does not own the file.
-    await remove(all.at(-1)!.id)
-    await processPublicImageCleanup()
+    await comment(project, { path: path.toUpperCase().replace(project.toUpperCase(), project) })
+    await remove(first.id)
+    await cleanPublic()
     expect(store.removed).toEqual([])
-
-    const pair = [await comment(project, { path }), await comment(project, { path, url: encoded })]
-    await remove(...pair.map(({ id }) => id))
-    await processPublicImageCleanup()
-    expect(new Set(store.removed)).toEqual(new Set([`feedback-images/${path}`]))
     expect(await jobs()).toHaveLength(0)
+
+    await remove(last.id)
+    await cleanPublic()
+    expect(store.removed).toEqual([last.file])
+    expect(await jobs()).toHaveLength(0)
+  })
+
+  it('counts only comments of the same project as using a file', async () => {
+    const { project } = await fixture()
+    const { id, file } = await comment(project)
+    const elsewhere = await comment((await fixture()).project, { path: file.replace('feedback-images/', '') })
+    await remove(id)
+    await cleanPublic()
+    expect(store.removed).toEqual([file])
+    // The other project does not own the file, so deleting that comment removes nothing.
+    await remove(elsewhere.id)
+    await cleanPublic()
+    expect(store.removed).toEqual([file])
+  })
+
+  it('reads every remaining comment of a project, past the 1,000 rows the API returns at once', async () => {
+    const { project } = await fixture()
+    const shared = { path: `${project}/shared.png` }
+    const deleted = await comment(project, shared)
+    const unused = await comment(project)
+    await sql`insert into public.comments (project_id, url, comment, image_url)
+      select ${project}, 'https://widget.test', 'Test', 'https://other.test/shared.png?' || n from generate_series(1, 2100) n`
+    const last = await comment(project, { ...shared, id: randomUUID().replace(/^.{8}/, 'ffffffff') })
+    await remove(deleted.id, unused.id)
+    await cleanPublic()
+    expect(store.removed).toEqual([unused.file])
+    await remove(last.id)
+    await cleanPublic()
+    expect(store.removed).toEqual([unused.file, last.file])
+  })
+
+  it('leaves the remaining jobs untouched once its time is up', async () => {
+    const { project } = await fixture()
+    await remove((await comment(project)).id)
+    await processPublicImageCleanup(AbortSignal.abort()).catch(() => {})
+    expect(store.removed).toEqual([])
+    expect([...await jobs()]).toMatchObject([{ attempts: 0, later: false }])
   })
 
   it('removes both files of a comment, each from its own bucket, and retries a failed removal', async () => {
@@ -221,15 +258,15 @@ describe.skipIf(!local)('public image cleanup on local Supabase', () => {
     expect(store.removed).toEqual([`extension-feedback-images/${privatePath}`])
     expect(await jobs()).toHaveLength(2)
 
-    await processPublicImageCleanup()
+    await cleanPublic()
     expect(store.removed).toEqual([`extension-feedback-images/${privatePath}`, fine.file])
     expect([...await jobs()]).toMatchObject([{ attempts: 1, later: true }])
-    await processPublicImageCleanup()
+    await cleanPublic()
     expect([...await jobs()]).toMatchObject([{ attempts: 1 }])
 
     store.before = async () => null
     await sql`update public.public_image_cleanup_jobs set next_attempt_at = now() where project_id = ${project}`
-    await processPublicImageCleanup()
+    await cleanPublic()
     expect(store.files.size).toBe(0)
     expect(await jobs()).toHaveLength(0)
   })
@@ -242,7 +279,7 @@ describe.skipIf(!local)('public image cleanup on local Supabase', () => {
     const deleteNow = async () => {
       store.before = async () => null
       await remove(id)
-      await processPublicImageCleanup()
+      await cleanPublic()
     }
     if (point === 'before') await deleteNow()
     store.before = async (action, path) => {
@@ -255,7 +292,7 @@ describe.skipIf(!local)('public image cleanup on local Supabase', () => {
     expect(await sql`select id from public.comments where id = ${id}`).toHaveLength(0)
 
     await processExtensionImageCleanup([`widget/${id}`])
-    await processPublicImageCleanup()
+    await cleanPublic()
     expect([...store.files]).toEqual([`extension-feedback-images/widget/${kept.id}`])
     expect(await jobs()).toHaveLength(0)
     expect([...await sql`select image_url, screenshot_storage_path as path from public.comments where project_id = ${project}`]).toEqual([{ image_url: null, path: `widget/${kept.id}` }])
@@ -281,7 +318,7 @@ describe.skipIf(!local)('public image cleanup on local Supabase', () => {
       holder.release()
     }
     await processExtensionImageCleanup([`widget/${id}`])
-    await processPublicImageCleanup()
+    await cleanPublic()
     expect([...store.files]).toEqual([])
   })
 

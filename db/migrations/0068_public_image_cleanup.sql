@@ -9,7 +9,8 @@ CREATE TABLE "public_image_cleanup_jobs" (
 );
 --> statement-breakpoint
 ALTER TABLE "public_image_cleanup_jobs" ENABLE ROW LEVEL SECURITY;--> statement-breakpoint
-CREATE INDEX "public_image_cleanup_jobs_due_idx" ON "public_image_cleanup_jobs" USING btree ("next_attempt_at");
+CREATE INDEX "public_image_cleanup_jobs_due_idx" ON "public_image_cleanup_jobs" USING btree ("next_attempt_at");--> statement-breakpoint
+CREATE INDEX "comments_project_image_idx" ON "comments" USING btree ("project_id","id") WHERE "comments"."image_url" is not null;
 --> statement-breakpoint
 GRANT ALL ON public.public_image_cleanup_jobs TO service_role;
 --> statement-breakpoint

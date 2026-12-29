@@ -1,5 +1,5 @@
 {
-  "id": "e03169c8-085a-485c-a52a-f7eaf36e787b",
+  "id": "9dceda7c-f685-48a5-8bdf-e7bcd4ac490e",
   "prevId": "2ceab282-e172-4eb0-9577-ce89526d6594",
   "version": "7",
   "dialect": "postgresql",
@@ -2796,6 +2796,28 @@
             }
           ],
           "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "comments_project_image_idx": {
+          "name": "comments_project_image_idx",
+          "columns": [
+            {
+              "expression": "project_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "where": "\"comments\".\"image_url\" is not null",
           "concurrently": false,
           "method": "btree",
           "with": {}
