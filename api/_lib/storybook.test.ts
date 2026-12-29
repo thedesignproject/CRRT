@@ -182,7 +182,7 @@ describe('scoped authentication and eligibility', () => {
     db(); vi.mocked(createWidgetHandoff).mockResolvedValue({ code: proof, state: proof })
     expect((await call(handoff, { body: { connectionId, origin, state: proof, codeChallenge: proof } })).status).toBe(201)
     expect(createWidgetHandoff).toHaveBeenCalledWith({ projectKey: 'project', origin, state: proof, codeChallenge: proof }, { userId: 'owner', email: 'ada@test.dev' }, connectionId)
-    db(); vi.mocked(exchangeWidgetHandoff).mockResolvedValue({ accessToken: 'scoped', displayName: 'ada', expiresAt: '2099' })
+    db(); vi.mocked(exchangeWidgetHandoff).mockResolvedValue({ accessToken: 'scoped', displayName: 'ada', expiresAt: '2099', personId: 'person' })
     expect((await call(exchange, { body: { connectionId, code: proof, state: proof, verifier: proof } })).status).toBe(200)
     expect(exchangeWidgetHandoff).toHaveBeenCalledWith(expect.objectContaining({ projectKey: 'project' }), origin, connectionId)
   })

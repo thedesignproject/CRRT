@@ -25,7 +25,7 @@ it('returns a handoff and passes request fields to the service', async () => {
   }
 })
 it('exchanges codes and revokes sessions', async () => {
-  vi.mocked(exchangeWidgetHandoff).mockResolvedValue({ accessToken: 'limited', displayName: 'a', expiresAt: 'date' })
+  vi.mocked(exchangeWidgetHandoff).mockResolvedValue({ accessToken: 'limited', displayName: 'a', expiresAt: 'date', personId: 'person' })
   for (const body of [undefined, { code: 'code' }]) {
     const response = res(); await exchange({ method: 'POST', headers: { origin: 'https://site.test' }, body } as never, response as never)
     expect(response.status).toHaveBeenCalledWith(200)

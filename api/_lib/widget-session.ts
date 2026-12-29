@@ -59,7 +59,8 @@ export async function exchangeWidgetHandoff(input: Record<string, unknown>, orig
   }).maybeSingle<WidgetSession>()
   if (error) throw new Error('Widget exchange failed')
   if (!data) throw new WidgetSessionError(400, 'Invalid or expired widget sign-in')
-  return { accessToken: token, displayName: data.display_name, expiresAt: data.expires_at }
+  // Lets the widget recognise the same person after a new sign-in, without giving the website their account ID.
+  return { accessToken: token, displayName: data.display_name, expiresAt: data.expires_at, personId: hashProof(`${data.project_key}:${data.user_id}`) }
 }
 
 function requestOrigin(req: VercelRequest): string | null {
