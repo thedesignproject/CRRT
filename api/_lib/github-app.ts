@@ -25,7 +25,7 @@ type GitHubAppSignedPayload = {
 }
 
 export type GitHubAppInstallState = GitHubAppSignedPayload & {
-  origin: string
+  returnUrl: string
 }
 
 export type GitHubAppInstallationToken = GitHubAppSignedPayload & {
@@ -35,12 +35,12 @@ export type GitHubAppInstallationToken = GitHubAppSignedPayload & {
 
 export type GitHubAppSetupAuthState = GitHubAppSignedPayload & {
   installationId: string
-  origin: string
+  returnUrl: string
 }
 
 export type GitHubAppReuseAuthState = GitHubAppSignedPayload & {
   installationRef: string
-  origin: string
+  returnUrl: string
 }
 
 export type InstalledGitHubRepo = {
@@ -131,7 +131,7 @@ function validateSignedPayload<T extends GitHubAppSignedPayload>(
 }
 
 export function createGitHubAppInstallState(
-  input: Pick<GitHubAppInstallState, 'projectKey' | 'userId' | 'origin'> & Pick<GitHubAppSignedPayload, 'mcpFlow'>,
+  input: Pick<GitHubAppInstallState, 'projectKey' | 'userId' | 'returnUrl'> & Pick<GitHubAppSignedPayload, 'mcpFlow'>,
   nowSeconds = Math.floor(Date.now() / 1000),
 ) {
   const payload: GitHubAppInstallState = {
@@ -184,7 +184,7 @@ export function verifyGitHubAppInstallState(
   nowSeconds = Math.floor(Date.now() / 1000),
 ) {
   const payload = decodeSignedInstallPayload<GitHubAppInstallState>(state, INSTALL_STATE_TYPE, nowSeconds)
-  if (!payload || typeof payload.origin !== 'string') return null
+  if (!payload || typeof payload.returnUrl !== 'string') return null
   return payload
 }
 
@@ -208,13 +208,12 @@ export function createGitHubAppInstallationToken(
 }
 
 export function createGitHubAppSetupAuthState(
-  input: Pick<GitHubAppSetupAuthState, 'projectKey' | 'userId' | 'origin' | 'installationId'> & Pick<GitHubAppSignedPayload, 'mcpFlow'>,
+  input: Pick<GitHubAppSetupAuthState, 'projectKey' | 'userId' | 'returnUrl' | 'installationId' | 'nonce'> & Pick<GitHubAppSignedPayload, 'mcpFlow'>,
   nowSeconds = Math.floor(Date.now() / 1000),
 ) {
   const payload: GitHubAppSetupAuthState = {
     ...input,
     type: SETUP_AUTH_STATE_TYPE,
-    nonce: randomBytes(16).toString('base64url'),
     iat: nowSeconds,
     exp: nowSeconds + INSTALL_STATE_TTL_SECONDS,
   }
@@ -223,7 +222,7 @@ export function createGitHubAppSetupAuthState(
 }
 
 export function createGitHubAppReuseAuthState(
-  input: Pick<GitHubAppReuseAuthState, 'projectKey' | 'userId' | 'origin' | 'installationRef'> & Pick<GitHubAppSignedPayload, 'mcpFlow'>,
+  input: Pick<GitHubAppReuseAuthState, 'projectKey' | 'userId' | 'returnUrl' | 'installationRef'> & Pick<GitHubAppSignedPayload, 'mcpFlow'>,
   nowSeconds = Math.floor(Date.now() / 1000),
 ) {
   const payload: GitHubAppReuseAuthState = {
@@ -256,7 +255,7 @@ export function verifyGitHubAppSetupAuthState(
   nowSeconds = Math.floor(Date.now() / 1000),
 ) {
   const payload = decodeSignedInstallPayload<GitHubAppSetupAuthState>(state, SETUP_AUTH_STATE_TYPE, nowSeconds)
-  if (!payload || typeof payload.installationId !== 'string' || typeof payload.origin !== 'string') return null
+  if (!payload || typeof payload.installationId !== 'string' || typeof payload.returnUrl !== 'string') return null
   return payload
 }
 
@@ -265,8 +264,20 @@ export function verifyGitHubAppReuseAuthState(
   nowSeconds = Math.floor(Date.now() / 1000),
 ) {
   const payload = decodeSignedInstallPayload<GitHubAppReuseAuthState>(state, REUSE_AUTH_STATE_TYPE, nowSeconds)
-  if (!payload || typeof payload.installationRef !== 'string' || typeof payload.origin !== 'string') return null
+  if (!payload || typeof payload.installationRef !== 'string' || typeof payload.returnUrl !== 'string') return null
   return payload
+}
+
+/** True for any connection state this app signed, including expired ones and older formats. */
+export function isGitHubAppState(state: string) {
+  const body = verifiedSignedBody(state)
+  if (!body) return false
+  try {
+    const { type } = JSON.parse(Buffer.from(body, 'base64url').toString('utf8')) as { type?: unknown }
+    return type === INSTALL_STATE_TYPE || type === SETUP_AUTH_STATE_TYPE || type === REUSE_AUTH_STATE_TYPE
+  } catch {
+    return false
+  }
 }
 
 export function buildGitHubAppInstallUrl(state?: string) {

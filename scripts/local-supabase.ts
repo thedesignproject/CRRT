@@ -83,16 +83,24 @@ async function removeLegacyLocalEnv() {
   else await unlink(path)
 }
 
+function psql(sql: string) {
+  run(['docker', 'exec', 'supabase_db_crrt', 'psql', '-U', 'postgres', '-d', 'postgres', '-v', 'ON_ERROR_STOP=1', '-c', sql])
+}
+
+// Supabase projects can grant new functions to the client roles directly, so test with that on.
+function applyDefaultFunctionGrants() {
+  psql('alter default privileges in schema public grant execute on functions to anon, authenticated')
+}
+
 function applyLocalGrants() {
-  const sql = [
+  psql([
     'grant usage on schema public to anon, authenticated, service_role',
     'grant all privileges on all tables in schema public to service_role',
     'grant all privileges on all sequences in schema public to service_role',
     'grant execute on all functions in schema public to service_role',
     'grant select on table public.notifications to authenticated',
     "notify pgrst, 'reload schema'",
-  ].join('; ')
-  run(['docker', 'exec', 'supabase_db_crrt', 'psql', '-U', 'postgres', '-d', 'postgres', '-v', 'ON_ERROR_STOP=1', '-c', sql])
+  ].join('; '))
 }
 
 async function smoke(status: Record<string, string>) {
@@ -122,6 +130,7 @@ async function up() {
   const status = captureJson([process.execPath, 'x', 'supabase', 'status', '-o', 'json'])
   await writeLocalEnv(status)
   const env = { ...process.env, DATABASE_URL: status.DB_URL }
+  applyDefaultFunctionGrants()
   run(['bun', 'run', 'db:migrate'], env)
   applyLocalGrants()
   run(['bun', 'run', 'db:seed'], env)

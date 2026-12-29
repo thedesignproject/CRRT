@@ -89,6 +89,8 @@ export interface ExternalWorkDraft {
   /** Set when GitHub says the app installation is gone; connected is then false. */
   reason?: 'installation_revoked'
   destination: string | null
+  /** Linear and Jira only. Sent back with the issue, so it cannot go to a destination that was not shown. */
+  connection?: string
   existing: (GitHubIssueRecord & { externalUrl?: string }) | { externalId: string; externalKey: string; externalUrl: string; createdAt: string } | null
   draft: { title: string; body: string }
 }
@@ -714,6 +716,43 @@ export function getGitHubInstallOptions(apiBase: string, accessToken: string, pr
   )
 }
 
+/** What a provider sent back. Only the CRRT user who started the connection can use it. */
+export interface ConnectionGrant {
+  provider: ExternalWorkProvider
+  code: string
+  state: string
+}
+
+export interface ConnectionReview {
+  account: string
+  repositoryCount?: number
+  projectKey: string
+  projectName: string
+  confirmation: string
+}
+
+export interface FinishedConnection {
+  installationToken?: string
+  repositories?: unknown[]
+  githubAccountLogin?: string
+}
+
+function postConnection<T>(apiBase: string, accessToken: string, body: object) {
+  return requestJson<T>(`${apiBase}/v1/integrations/complete`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...authHeaders(accessToken) },
+    body: JSON.stringify(body),
+  })
+}
+
+export function reviewConnection(apiBase: string, accessToken: string, grant: ConnectionGrant) {
+  return postConnection<ConnectionReview>(apiBase, accessToken, grant)
+}
+
+export function finishConnection(apiBase: string, accessToken: string, input: ConnectionGrant | { confirmation: string }) {
+  return postConnection<FinishedConnection>(apiBase, accessToken, { ...input, confirmed: true })
+}
+
 export function connectProjectGitHubRepo(
   apiBase: string,
   accessToken: string,
@@ -979,13 +1018,14 @@ export function sendExternalWork(
   commentId: string,
   provider: ExternalWorkProvider,
   draft: { title: string; body: string },
+  connection?: string,
 ) {
   return requestJson<{ issueNumber?: number; issueUrl?: string; externalId?: string; externalKey?: string; externalUrl?: string; createdAt: string; created: boolean }>(
     `${apiBase}/v1/comments/${encodeURIComponent(commentId)}/external-work`,
     {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', ...authHeaders(accessToken) },
-      body: JSON.stringify({ provider, draft }),
+      body: JSON.stringify({ provider, draft, connection }),
     },
   )
 }

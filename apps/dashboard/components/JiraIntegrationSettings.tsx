@@ -1,5 +1,6 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
-import { disconnectJira, getJiraIntegration, selectJiraProject, type ProjectTrackerIntegration } from '../api'
+import { useCallback, useEffect, useState } from 'react'
+import { disconnectJira, finishConnection, getJiraIntegration, selectJiraProject, type ProjectTrackerIntegration } from '../api'
+import { useConnectionPopup } from '../hooks/useConnectionPopup'
 import { cn } from '../lib/utils'
 import { Spinner } from './primitives'
 import { useMounted } from '../hooks/useMounted'
@@ -12,7 +13,6 @@ export function JiraIntegrationSettings({ apiBase, accessToken, projectKey }: { 
   const [loading, setLoading] = useState(true)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
-  const popup = useRef<Window | null>(null)
   const load = useCallback(async () => {
     if (!mounted.current) return
     setLoading(true); setError(null)
@@ -21,38 +21,21 @@ export function JiraIntegrationSettings({ apiBase, accessToken, projectKey }: { 
     finally { setLoading(false) }
   }, [accessToken, apiBase, projectKey])
   useEffect(() => { void load() }, [load])
-  useEffect(() => {
-    const callbackOrigin = new URL(apiBase, window.location.href).origin
-    const onMessage = (event: MessageEvent) => {
-      if (event.origin !== callbackOrigin || event.source !== popup.current) return
-      const message = event.data as { type?: string; ok?: boolean; projectKey?: string }
-      if (message.type !== 'crrt:jira-connect' || message.projectKey !== projectKey) return
-      popup.current = null; setBusy(false)
-      if (message.ok) void load()
-      else setError('Jira authorization could not be completed.')
-    }
-    window.addEventListener('message', onMessage)
-    return () => window.removeEventListener('message', onMessage)
-  }, [apiBase, load, projectKey])
-  useEffect(() => {
-    if (!busy) return
-    const timer = window.setInterval(() => {
-      if (!popup.current || !popup.current.closed) return
-      popup.current = null
-      setBusy(false)
-    }, 500)
-    return () => window.clearInterval(timer)
-  }, [busy])
+  const openPopup = useConnectionPopup('jira', async (grant) => {
+    try {
+      await finishConnection(apiBase, accessToken, grant)
+      await load()
+    } catch (cause) { setError((cause as Error).message) }
+    finally { setBusy(false) }
+  }, () => setBusy(false))
 
   async function connect() {
     setBusy(true); setError(null)
     try {
       const response = await getJiraIntegration(apiBase, accessToken, projectKey, true)
       if (!mounted.current) return
-      if (!response.authorizeUrl || new URL(response.authorizeUrl).origin !== 'https://auth.atlassian.com') throw new Error('invalid_authorize_url')
-      popup.current = window.open(response.authorizeUrl, 'crrt-jira-connect')
-      if (!popup.current) throw new Error('popup_blocked')
-    } catch { popup.current = null; setBusy(false); setError('Allow pop-ups for CRRT, then try again.') }
+      if (!openPopup(response.authorizeUrl, 'https://auth.atlassian.com')) throw new Error('popup_blocked')
+    } catch { setBusy(false); setError('Allow pop-ups for CRRT, then try again.') }
   }
 
   async function select(containerId: string) {

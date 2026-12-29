@@ -30,6 +30,8 @@ vi.mock('@vercel/functions', () => ({ waitUntil: vi.fn() }))
 import { waitUntil } from '@vercel/functions'
 import { canSendCommentActivityEmail, getCommentActivityCooldownSeconds, getCommentActivityDashboardUrl, hasCommentActivityEmailConfig, sendCommentActivityEmail } from '../../_lib/comment-activity-email.js'
 import { deleteCommentById, getProject, createPublicComment, deleteCommentsForProject, ensurePublicProject, getComment, listPublicComments, listProjectMembers, notifyProjectMembersOfCommentActivity, releaseCommentActivityEmailReservation, removeGuestCommentActivityNotifications, reserveCommentActivityEmail, updatePublicReviewStatus } from '../../_lib/store.js'
+import { processExtensionImageCleanup } from '../../_lib/extension-image-cleanup.js'
+import { signScreenshot } from '../../_lib/screenshot-storage.js'
 import { getServiceSupabase } from '../../_lib/supabase.js'
 import handler from './comments.js'
 
@@ -237,7 +239,46 @@ describe('api/v1/public/comments', () => {
 
     expect(upload).toHaveBeenCalledOnce()
     expect(res.statusCode).toBe(201)
-    expect(vi.mocked(createPublicComment).mock.calls[0]?.[0].screenshotStoragePath).toMatch(/^demo-project\//)
+    expect(vi.mocked(createPublicComment).mock.calls[0]?.[0].screenshotStoragePath).toBe(upload.mock.calls[0][0])
+  })
+
+  it.each([
+    'demo-project', 'MyApp', 'acme.com', 'my app', 'acme/', 'a//b', '..', '../feedback-images',
+    '../../../../a/b/c', 'q?x', 'h#x', '%2e%2e/x', 'widget',
+  ])('keeps the storage path independent of the project key', async (projectKey) => {
+    const { getServiceSupabase: realClient } = await vi.importActual<typeof import('../../_lib/supabase.js')>('../../_lib/supabase.js')
+    vi.stubEnv('SUPABASE_URL', 'https://storage.test')
+    vi.stubEnv('SUPABASE_SECRET_KEY', 'test-key')
+    const requests: { method: string; url: string; body: unknown }[] = []
+    let storedPath = ''
+    vi.stubGlobal('fetch', vi.fn(async (url: string, init: RequestInit) => {
+      requests.push({ method: init.method!, url: new URL(url).href, body: init.body })
+      return Response.json(url.includes('extension_image_cleanup_jobs') ? [{ storage_path: storedPath, attempts: 0 }] : { signedURL: '/signed' })
+    }))
+    try {
+      vi.mocked(getServiceSupabase).mockImplementation(realClient)
+      vi.mocked(ensurePublicProject).mockResolvedValue({ publicKey: projectKey, slug: projectKey, name: projectKey, allowedOrigins: [], createdAt: '', updatedAt: '' })
+      vi.mocked(createPublicComment).mockResolvedValue({ id: 'comment-1', authorName: null } as never)
+      const bucket = 'https://storage.test/storage/v1/object/extension-feedback-images'
+      for (const [mime, ext] of [['image/png', 'png'], ['image/jpeg', 'jpg'], ['image/webp', 'webp'], ['image/gif', 'gif']]) {
+        requests.length = 0
+        const res = mockRes()
+        await call(mockReq({ body: { projectKey, pageUrl: 'https://example.com', selector: 'body', x: 1, y: 2, body: 'Hi', imageBase64: 'cG5n', imageMimeType: mime } }), res)
+        expect(res.statusCode).toBe(201)
+        storedPath = vi.mocked(createPublicComment).mock.lastCall![0].screenshotStoragePath!
+        expect(storedPath).toMatch(new RegExp(`^widget/[0-9a-f-]{36}\\.${ext}$`))
+        expect(requests.map(({ method, url }) => [method, url])).toEqual([['POST', `${bucket}/${storedPath}`]])
+      }
+
+      requests.length = 0
+      await signScreenshot(realClient(), storedPath)
+      await processExtensionImageCleanup([storedPath])
+      expect(requests[0].url).toBe(`https://storage.test/storage/v1/object/sign/extension-feedback-images/${storedPath}`)
+      expect(requests.find(({ method, url }) => method === 'DELETE' && url === bucket)?.body).toBe(JSON.stringify({ prefixes: [storedPath] }))
+    } finally {
+      vi.unstubAllGlobals()
+      vi.unstubAllEnvs()
+    }
   })
 
   it('creates a public comment', async () => {

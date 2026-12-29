@@ -3,6 +3,8 @@ export type ExternalWorkFailure =
   | 'not_connected'
   /** The tracker app was uninstalled or lost access since it was connected. */
   | 'revoked'
+  /** The connection or destination is no longer the one the dialog showed. */
+  | 'changed'
   /** The person can see the feedback but may not send it to trackers. */
   | 'forbidden'
   /** The feedback no longer exists (deleted, or moved to another project). */
@@ -15,7 +17,8 @@ export function classifyExternalWorkFailure(error: unknown): ExternalWorkFailure
   if (!(error instanceof Error)) return 'unavailable'
   if (error.message.endsWith('_not_connected')) return 'not_connected'
   if (error.message.endsWith('_installation_revoked')) return 'revoked'
-  const status = (error as Error & { status?: unknown }).status
+  const { status, code } = error as Error & { status?: unknown; code?: unknown }
+  if (code === 'integration_changed') return 'changed'
   if (status === 403) return 'forbidden'
   if (status === 404) return 'missing'
   return 'unavailable'
@@ -31,6 +34,8 @@ export function externalWorkFailureMessage(failure: ExternalWorkFailure, provide
       return canConnect
         ? `${provider} lost access to this project. The app was uninstalled or its access was removed, so connect it again.`
         : `${provider} lost access to this project. Ask a project manager to connect it again in Project settings.`
+    case 'changed':
+      return `The ${provider} connection or destination changed, so no issue was created. Copy any edits, then close this dialog and open it again to see the current destination.`
     case 'forbidden':
       return `Your project role can't send feedback to ${provider}. Ask a project manager for access.`
     case 'missing':

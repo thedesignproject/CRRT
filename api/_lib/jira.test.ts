@@ -32,7 +32,7 @@ afterEach(() => {
 describe('Jira integration client', () => {
   it('signs expiring OAuth state and builds the Atlassian 3LO URL', () => {
     const state = createJiraOAuthState({
-      projectKey: 'p', userId: 'u', origin: 'https://crrt.ai',
+      projectKey: 'p', userId: 'u', returnUrl: 'https://crrt.ai/dashboard/connect',
       redirectUri: 'https://crrt.ai/v1/integrations/jira/callback',
     }, 100)
     expect(verifyJiraOAuthState(state, 101)).toMatchObject({ projectKey: 'p', userId: 'u' })
@@ -66,18 +66,18 @@ describe('Jira integration client', () => {
     expect(verifyJiraOAuthState('a.b.extra')).toBeNull()
     expect(verifyJiraOAuthState('a.b')).toBeNull()
     expect(verifyJiraOAuthState(signedState('{'))).toBeNull()
-    const validToken = signedState({ type: 'jira-oauth', projectKey: 'p', userId: 'u', origin: 'https://crrt.ai', redirectUri: 'https://crrt.ai/callback', nonce: 'n', exp: 200 })
+    const validToken = signedState({ type: 'jira-oauth', projectKey: 'p', userId: 'u', returnUrl: 'https://crrt.ai/dashboard/connect', redirectUri: 'https://crrt.ai/callback', nonce: 'n', exp: 200 })
     const [validBody, validSignature] = validToken.split('.') as [string, string]
     const changedSignature = `${validSignature[0] === 'a' ? 'b' : 'a'}${validSignature.slice(1)}`
     expect(verifyJiraOAuthState(`${validBody}.${changedSignature}`, 100)).toBeNull()
-    const valid = { type: 'jira-oauth', projectKey: 'p', userId: 'u', origin: 'https://crrt.ai', redirectUri: 'https://crrt.ai/callback', nonce: 'n', exp: 200 }
-    for (const key of ['type', 'projectKey', 'userId', 'origin', 'redirectUri', 'nonce', 'exp'] as const) {
+    const valid = { type: 'jira-oauth', projectKey: 'p', userId: 'u', returnUrl: 'https://crrt.ai/dashboard/connect', redirectUri: 'https://crrt.ai/callback', nonce: 'n', exp: 200 }
+    for (const key of ['type', 'projectKey', 'userId', 'returnUrl', 'redirectUri', 'nonce', 'exp'] as const) {
       const malformed: Record<string, unknown> = { ...valid }
       malformed[key] = key === 'type' ? 'wrong' : null
       expect(verifyJiraOAuthState(signedState(malformed), 100)).toBeNull()
     }
     delete process.env.WIDGET_AUTH_SECRET
-    expect(() => createJiraOAuthState({ projectKey: 'p', userId: 'u', origin: 'https://crrt.ai', redirectUri: 'https://crrt.ai/callback' }))
+    expect(() => createJiraOAuthState({ projectKey: 'p', userId: 'u', returnUrl: 'https://crrt.ai/dashboard/connect', redirectUri: 'https://crrt.ai/callback' }))
       .toThrow('missing_widget_auth_secret')
   })
 

@@ -1,5 +1,6 @@
 import type { VercelRequest, VercelResponse } from '@vercel/node'
 import { requireUser } from '../../../../_lib/auth.js'
+import { connectPageUrl } from '../../../../_lib/connect-page.js'
 import { getJiraAccessToken } from '../../../../_lib/jira-connection.js'
 import { buildJiraAuthorizeUrl, createJiraOAuthState, getJiraDestinations } from '../../../../_lib/jira.js'
 import {
@@ -8,14 +9,10 @@ import {
   getProjectMember,
   updateProjectIntegrationWorkspaceDestination,
 } from '../../../../_lib/store.js'
-import { firstHeaderValue, getAppUrl, getStringQuery, handleOptions, jsonError, methodNotAllowed, setCors } from '../../../../_lib/http.js'
+import { trustedUser } from '../../../../_lib/trusted-user.js'
+import { getAppUrl, getStringQuery, handleOptions, jsonError, methodNotAllowed, setCors } from '../../../../_lib/http.js'
 
 const METHODS = ['GET', 'PATCH', 'DELETE', 'OPTIONS']
-
-function browserOrigin(req: VercelRequest) {
-  const raw = firstHeaderValue(req.headers.origin)
-  try { return raw ? new URL(raw).origin : getAppUrl(req) } catch { return getAppUrl(req) }
-}
 
 function redirectUri(req: VercelRequest) {
   const configured = process.env.JIRA_REDIRECT_URI?.trim()
@@ -42,7 +39,8 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     if (req.method === 'GET' && getStringQuery(req.query.action) === 'authorize') {
       const callback = redirectUri(req)
       const state = createJiraOAuthState({
-        projectKey, userId: user.userId, origin: browserOrigin(req), redirectUri: callback,
+        projectKey, userId: user.userId, returnUrl: connectPageUrl(), redirectUri: callback,
+        agentStarted: Boolean(trustedUser(req)?.mcpConnectionId),
       })
       setCors(req, res, METHODS)
       res.setHeader('Cache-Control', 'no-store')
@@ -62,8 +60,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       const destination = destinations.find((candidate) => candidate.id === destinationId)
       if (!destination) return jsonError(req, res, 400, 'invalid_jira_project')
       await updateProjectIntegrationWorkspaceDestination({
-        projectKey,
-        provider: 'jira',
+        id: integration.id,
         workspaceId: destination.cloudId,
         workspaceName: destination.siteName,
         containerId: destination.projectId,
@@ -72,6 +69,11 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     }
 
     const current = await getProjectIntegration(projectKey, 'jira')
+    if (req.method === 'PATCH' && current?.id !== integration.id) {
+      if (current) throw new Error('integration_changed')
+      setCors(req, res, METHODS)
+      return res.status(200).json({ connected: false, provider: 'jira', destinations: [] })
+    }
     setCors(req, res, METHODS)
     res.setHeader('Cache-Control', 'no-store')
     return res.status(200).json({
@@ -87,6 +89,9 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       })),
     })
   } catch (error) {
+    if (error instanceof Error && error.message === 'integration_changed') {
+      return jsonError(req, res, 409, 'The connection changed. Reload settings and check the destination, then try again.')
+    }
     const known = error instanceof Error && ['missing_jira_oauth_credentials', 'jira_reauthorization_required'].includes(error.message)
     if (!known) console.error('Jira project integration failed')
     return jsonError(req, res, known ? 409 : 502, known && error instanceof Error ? error.message : 'Jira integration request failed', error)
