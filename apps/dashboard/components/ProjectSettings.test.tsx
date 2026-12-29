@@ -298,6 +298,32 @@ describe('ProjectSettings role controls', () => {
     expect(state.invite).not.toHaveBeenCalled()
   })
 
+  it('says which invites have expired and lets the admin cancel either kind', async () => {
+    const invite = (email: string, days: number) => ({
+      projectKey: 'demo', email, role: 'guest', invitedBy: 'owner', createdAt: '2026-01-01T00:00:00Z',
+      expiresAt: new Date(Date.now() + days * 86_400_000).toISOString(),
+    })
+    const old = invite('old@example.com', -1)
+    let finish = () => {}
+    const cancelInvite = vi.fn(() => new Promise<void>((resolve) => { finish = resolve }))
+    vi.mocked(useProjectSettings).mockReturnValue(settings({ invites: [invite('new@example.com', 1), old], cancelInvite }) as never)
+    view()
+
+    expect(screen.getByRole('heading', { name: 'Invites (2)' })).toBeInTheDocument()
+    expect(screen.getByText('new@example.com').parentElement).toHaveTextContent(/^new@example\.cominvited as guest$/)
+    expect(screen.getByText(`invited as guest · expired on ${new Date(old.expiresAt).toLocaleDateString()}`)).toBeInTheDocument()
+
+    for (const email of ['new@example.com', 'old@example.com']) {
+      const cancel = screen.getByRole('button', { name: `Cancel invite for ${email}` })
+      cancel.focus()
+      expect(cancel).toHaveFocus()
+      fireEvent.click(cancel)
+      expect(cancelInvite).toHaveBeenLastCalledWith(email)
+      expect(cancel).toHaveAccessibleName(`Canceling… invite for ${email}`)
+      await act(async () => finish())
+    }
+  })
+
   it('saves updated agent instructions', async () => {
     const state = settings({
       repoConfig: { agentInstructions: 'old' },

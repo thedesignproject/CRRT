@@ -802,6 +802,7 @@ type InviteRow = {
   role: 'admin' | 'member' | 'guest'
   invited_by: string
   created_at: string
+  expires_at: string
 }
 
 type InviteMocks = {
@@ -833,6 +834,7 @@ function inviteSupabase(m: InviteMocks = {}) {
   const inviteDelete = vi.fn(() => {
     const chain = {
       eq: vi.fn(() => chain),
+      lte: vi.fn(() => chain),
       select: vi.fn(() => chain),
       maybeSingle: vi.fn(() => Promise.resolve({
         ...(m.inviteSingle ?? { data: null, error: null }),
@@ -853,6 +855,7 @@ function inviteSupabase(m: InviteMocks = {}) {
           select: vi.fn(() => {
             const chain = {
               eq: vi.fn(() => chain),
+              gt: vi.fn(() => chain),
               order: vi.fn(() => chain),
               maybeSingle: vi.fn(() => Promise.resolve(m.inviteSingle ?? { data: null, error: null })),
               then: (r: (v: unknown) => unknown) =>
@@ -875,7 +878,7 @@ function inviteSupabase(m: InviteMocks = {}) {
 }
 
 describe('invite helpers', () => {
-  const INVITE: InviteRow = { project_key: 'p', email: 'x@y.z', role: 'member', invited_by: 'inviter-1', created_at: 't' }
+  const INVITE: InviteRow = { project_key: 'p', email: 'x@y.z', role: 'member', invited_by: 'inviter-1', created_at: 't', expires_at: 'e' }
 
   it('reserveInvite: counts the sender, then the project, and stops at the first limit', async () => {
     const rpc = vi.fn().mockResolvedValue({ data: 0, error: null })
@@ -921,6 +924,11 @@ describe('invite helpers', () => {
       inviteInsertResult: { data: null, error: { code: 'P0001', message: 'agent_seat_limit_reached' } },
     }) as never)
     await expect(createInvite({ projectKey: 'p', email: 'x@y.z', role: 'member', invitedBy: 'i' })).rejects.toThrow('agent_seat_limit_reached')
+
+    const client = inviteSupabase({ inviteDeleteError: { message: 'delete boom' } })
+    vi.mocked(getServiceSupabase).mockReturnValue(client as never)
+    await expect(createInvite({ projectKey: 'p', email: 'x@y.z', role: 'member', invitedBy: 'i' })).rejects.toThrow('delete boom')
+    expect(client.inviteInsert).not.toHaveBeenCalled()
   })
 
   it('listInvitesForEmail: success / null fallback / error', async () => {

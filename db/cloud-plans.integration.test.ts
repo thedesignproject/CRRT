@@ -63,6 +63,19 @@ integration('Cloud plan database admission', () => {
     await sql!`insert into project_invites(project_key,email,invited_by) values (${project},'extra@example.com',${owner})`
     expect((await sql!`select count(*)::int as count from cloud_internal_identities(${owner})`)[0].count).toBe(10)
   })
+  it('needs a free seat again to replace an expired invitation', async () => {
+    for (let i=0;i<9;i++) await sql!`insert into project_invites(project_key,email,invited_by) values (${project},${'invite'+i+'@example.com'},${owner})`
+    await sql!`update project_invites set expires_at=now()-interval '1 day' where email='invite0@example.com'`
+    const replace = async (email: string) => {
+      await sql!`delete from project_invites where project_key=${project} and email=${email} and expires_at<=now()`
+      await sql!`insert into project_invites(project_key,email,invited_by) values (${project},${email},${owner})`
+    }
+    await replace('invite0@example.com')
+    await sql!`update project_invites set expires_at=now()-interval '1 day' where email='invite0@example.com'`
+    await sql!`insert into project_invites(project_key,email,invited_by) values (${project},'extra@example.com',${owner})`
+    await expect(replace('invite0@example.com')).rejects.toThrow('cloud_plan_limit')
+    expect((await sql!`select count(*)::int as count from project_invites where expires_at>now()`)[0].count).toBe(9)
+  })
   it('counts an invited person once when they join and across projects', async () => {
     const member=await user()
     await sql!`insert into project_invites(project_key,email,invited_by) values (${project},${member+'@example.com'},${owner})`

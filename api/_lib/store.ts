@@ -3028,7 +3028,10 @@ type InviteRow = {
   role: StoredProjectRole
   invited_by: string
   created_at: string
+  expires_at: string
 }
+
+const INVITE_COLUMNS = 'project_key, email, role, invited_by, created_at, expires_at'
 
 function mapInvite(row: InviteRow) {
   return {
@@ -3037,6 +3040,7 @@ function mapInvite(row: InviteRow) {
     role: row.role,
     invitedBy: row.invited_by,
     createdAt: row.created_at,
+    expiresAt: row.expires_at,
   }
 }
 
@@ -3062,6 +3066,7 @@ export async function reserveRoleChangeEmail(projectKey: string, userId: string)
   return reserveWindow(`role-email:${projectKey}:${userId}`, 10, '1 hour')
 }
 
+/** Creates an invite, replacing one that has expired. A valid one fails with `already_invited`. */
 export async function createInvite(input: {
   projectKey: string
   email: string
@@ -3070,6 +3075,14 @@ export async function createInvite(input: {
 }) {
   const supabase = getSupabase()
   const email = input.email.toLowerCase().trim()
+  // Postgres reads 'now' with its own clock, and checks the row again if it had to wait for another change.
+  const { error: expiredError } = await supabase
+    .from('project_invites')
+    .delete()
+    .eq('project_key', input.projectKey)
+    .eq('email', email)
+    .lte('expires_at', 'now')
+  if (expiredError) throw new Error(expiredError.message)
   const { data, error } = await supabase
     .from('project_invites')
     .insert([{
@@ -3078,7 +3091,7 @@ export async function createInvite(input: {
       role: input.role,
       invited_by: input.invitedBy,
     }] as never)
-    .select('project_key, email, role, invited_by, created_at')
+    .select(INVITE_COLUMNS)
     .single()
   if (error) {
     if (error.code === '23505') throw new Error('already_invited')
@@ -3092,8 +3105,9 @@ export async function listInvitesForEmail(email: string) {
   const supabase = getSupabase()
   const { data, error } = await supabase
     .from('project_invites')
-    .select('project_key, email, role, invited_by, created_at')
+    .select(INVITE_COLUMNS)
     .eq('email', email.toLowerCase().trim())
+    .gt('expires_at', 'now')
     .order('created_at', { ascending: false })
   if (error) throw new Error(error.message)
   return (data || []).map((row) => mapInvite(row as InviteRow))
@@ -3103,7 +3117,7 @@ export async function listProjectInvites(projectKey: string) {
   const supabase = getSupabase()
   const { data, error } = await supabase
     .from('project_invites')
-    .select('project_key, email, role, invited_by, created_at')
+    .select(INVITE_COLUMNS)
     .eq('project_key', projectKey)
     .order('created_at', { ascending: false })
   if (error) throw new Error(error.message)
@@ -3133,7 +3147,7 @@ async function claimInvite(email: string, projectKey: string) {
     .delete()
     .eq('email', email.toLowerCase().trim())
     .eq('project_key', projectKey)
-    .select('project_key, email, role, invited_by, created_at')
+    .select(INVITE_COLUMNS)
     .maybeSingle()
   if (error) throw new Error(error.message)
   return data ? mapInvite(data as InviteRow) : null
