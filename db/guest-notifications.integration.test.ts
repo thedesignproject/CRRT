@@ -172,9 +172,6 @@ describe.skipIf(!local)('guest comment notifications on local Supabase', () => {
     expect(await bell(guest)).toEqual([group(2, 'Third')])
     await setVisibility(third, 'internal')
     expect(await bell(guest)).toEqual([group(1, 'Second')])
-    const [{ same }] = await sql`select n.created_at = c.created_at as same from public.notifications n
-      join public.comments c on c.id::text = n.payload->>'latestCommentId' where n.user_id = ${guest}`
-    expect(same).toBe(true)
     expect(await others()).toEqual(before)
   })
 
@@ -221,6 +218,37 @@ describe.skipIf(!local)('guest comment notifications on local Supabase', () => {
     expect(await bell(guest)).toEqual([group(2, 'Newest'), group(2, 'Old too')])
     await setVisibility(old, 'internal')
     expect(await bell(guest)).toEqual([group(2, 'Newest'), group(1, 'Old too')])
+  })
+
+  it('drops an Internal comment from a group that was marked read as another comment arrived', async () => {
+    const { project, guest, setVisibility } = await fixture()
+    const older = await post(project, 'Older')
+    await sql`update public.comments set created_at = now() - interval '20 minutes' where id = ${older}`
+    await post(project, 'New')
+    // The API picks read_at before its update runs, so it can be earlier than the comment it covers.
+    await sql`update public.notifications set read_at = created_at - interval '1 millisecond' where user_id = ${guest}`
+    await post(project, 'Next')
+    await sql`update public.notifications set read_at = created_at - interval '1 minute' where user_id = ${guest} and read_at is null`
+
+    await setVisibility(older, 'internal')
+    expect(await bell(guest)).toEqual([group(1, 'Next'), group(1, 'New')])
+  })
+
+  it.each([[['Newer', 'Delayed']], [['Delayed', 'Newer']]])('drops Internal comments from a group whose notifications were saved out of order: %j', async (order) => {
+    const { project, guest, setVisibility } = await fixture()
+    const older = await post(project, 'Older')
+    await sql`update public.comments set created_at = now() - interval '20 minutes' where id = ${older}`
+    const ids: Record<string, string> = { Delayed: await comment(project, 'Delayed') }
+    // This transaction starts first but saves last, so the group's time moves back before the newer comment.
+    await sql.begin(async (tx) => {
+      await tx`select now()`
+      ids.Newer = await post(project, 'Newer')
+      await addNotification(tx, guest, project, ids.Delayed, 'Delayed')
+    })
+    expect(await bell(guest)).toEqual([group(3, 'Delayed')])
+
+    for (const name of order) await setVisibility(ids[name], 'internal')
+    expect(await bell(guest)).toEqual([group(1, 'Older')])
   })
 
   it('keeps a private project\'s guests at nothing while only admins see feedback', async () => {

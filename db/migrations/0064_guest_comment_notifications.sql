@@ -27,18 +27,20 @@ DECLARE
   v_latest public.comments%ROWTYPE;
 BEGIN
   -- shortcut: a group stores a count, not which comments it counted, so every group that may include this one loses 1.
-  -- That can count too few Shared comments, never an Internal one. Store the comment ids if exact counts matter.
+  -- That can count too few Shared comments, and an Internal one only if its notification took longer than v_delay.
+  -- Store the comment ids if exact counts matter.
   FOR v_group IN
     SELECT n.id, n.payload, n.created_at
     FROM public.notifications n
     JOIN public.project_members m ON m.project_key = NEW.project_id AND m.user_id = n.user_id AND m.role = 'guest'
     WHERE n.kind = 'comment.activity' AND n.payload->>'projectKey' = NEW.project_id
       AND (n.payload->>'latestCommentId' = NEW.id::text OR (
-        n.created_at >= NEW.created_at AND m.created_at <= NEW.created_at + v_delay
-        -- A group starts after the previous one is read.
+        -- A delayed notification can set the group's time to before a comment it already counts.
+        n.created_at + v_delay >= NEW.created_at AND m.created_at <= NEW.created_at + v_delay
+        -- A group starts after the previous one is read. Its own read_at can be earlier than its last comment.
         AND NOT EXISTS (SELECT 1 FROM public.notifications r
           WHERE r.user_id = n.user_id AND r.kind = 'comment.activity' AND r.payload->>'projectKey' = NEW.project_id
-            AND r.read_at > NEW.created_at + v_delay AND r.read_at < n.created_at)
+            AND r.created_at < n.created_at AND r.read_at > NEW.created_at + v_delay AND r.read_at < n.created_at)
       ))
     ORDER BY n.id
     FOR UPDATE OF n
@@ -56,7 +58,8 @@ BEGIN
     IF v_count < 1 OR v_latest.id IS NULL THEN
       DELETE FROM public.notifications n WHERE n.id = v_group.id;
     ELSE
-      UPDATE public.notifications n SET created_at = v_latest.created_at, payload = v_group.payload || jsonb_build_object(
+      -- created_at stays, because the check above needs it for the next comment made Internal.
+      UPDATE public.notifications n SET payload = v_group.payload || jsonb_build_object(
           'count', v_count, 'latestCommentId', v_latest.id, 'latestAuthorName', v_latest.author_name, 'pageUrl', v_latest.url)
         WHERE n.id = v_group.id;
     END IF;
