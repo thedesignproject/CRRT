@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs'
 import postgres from 'postgres'
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { assertLocalMcpTargets } from '../server/mcp/local-test-targets'
-import { publicImageCleanupSql } from './schema'
+import { publicImageCleanupSql, publicImageCleanupTriggerSql } from './schema'
 
 // Real database client, storage kept in memory.
 const store = vi.hoisted(() => ({ files: new Set<string>(), removed: [] as string[], before: async (_action: string, _path: string): Promise<unknown> => null }))
@@ -29,7 +29,10 @@ import widgetComments from '../api/v1/widget/comments.js'
 import { dashboardOperations } from '../server/mcp/dashboard-operations.js'
 
 it('ships the public image cleanup from the schema source', () => {
-  expect(readFileSync('db/migrations/0068_public_image_cleanup.sql', 'utf8').trim().endsWith(publicImageCleanupSql.trim())).toBe(true)
+  for (const [file, source] of [
+    ['0068_public_image_cleanup', publicImageCleanupSql],
+    ['0069_public_image_cleanup_trigger', publicImageCleanupTriggerSql],
+  ]) expect(readFileSync(`db/migrations/${file}.sql`, 'utf8').trim().endsWith(source.trim())).toBe(true)
 })
 
 const local = process.env.MCP_TEST_LOCAL === '1'

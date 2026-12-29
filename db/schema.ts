@@ -3548,10 +3548,17 @@ REVOKE ALL ON FUNCTION public.enqueue_public_image_cleanup() FROM PUBLIC, anon, 
 GRANT EXECUTE ON FUNCTION public.enqueue_public_image_cleanup() TO service_role;
 --> statement-breakpoint
 CREATE TRIGGER comments_public_image_cleanup AFTER DELETE ON public.comments
-FOR EACH ROW WHEN (OLD.project_id IS NOT NULL AND OLD.image_url IS NOT NULL)
+FOR EACH ROW WHEN (OLD.project_id IS NOT NULL AND OLD.image_url LIKE '%/storage/v1/object/public/feedback-images/%')
 EXECUTE FUNCTION public.enqueue_public_image_cleanup();
 --> statement-breakpoint
 NOTIFY pgrst, 'reload schema';
+`
+
+// The worker alone decides which image URLs are ours, so queue them all.
+export const publicImageCleanupTriggerSql = `
+CREATE OR REPLACE TRIGGER comments_public_image_cleanup AFTER DELETE ON public.comments
+FOR EACH ROW WHEN (OLD.project_id IS NOT NULL AND OLD.image_url IS NOT NULL)
+EXECUTE FUNCTION public.enqueue_public_image_cleanup();
 `
 
 export const extensionImageCleanupSql = `
