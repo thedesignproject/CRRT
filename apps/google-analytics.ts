@@ -1,32 +1,16 @@
+import { cleanUrl, URL_PART } from './clean-url'
+
 const MEASUREMENT_ID = 'G-JQN2RFQPL3'
 // Where gtag.js sends addresses: event hits, and for a sample of visits its own diagnostics.
 const COLLECT = /^https:\/\/(?:(?:(?:[\w-]+\.)?(?:google-analytics|analytics\.google)\.com|www\.google\.com|stats\.g\.doubleclick\.net)\/g\/(?:s\/)?collect|www\.googletagmanager\.com\/(?:a|td|gtag\/js))(?:\?|$)/
 // Campaign tags and Google's ad click details: the only query values Google may read.
 const ATTRIBUTION = /^(?:utm_(?:source|medium|campaign|term|content|id|source_platform|creative_format|marketing_tactic)|gclid|gclsrc|gbraid|wbraid|dclid|gad_source|gad_campaignid)$/
-// A campaign value with any of these could be, or contain, a URL and its token.
-const URL_PART = /[/\\?#=@]|%[\da-f]{2}/i
 // Values copied from the query, page text, file paths or form input instead of a URL field.
 const PRIVATE_FIELD = /^(?:em|ep\.(?:search_term|q_.*|link_text|form_submit_text|file_name))$/
 // Fields that always hold an address, so any scheme (tel:, data:) counts as one.
 const URL_FIELD = /^(?:d[lr]|ep\.(?:link_url|form_destination|video_url))$/
 
-function cleanUrl(value: string) {
-  // Android apps name themselves as the referrer; browsers disagree on this scheme's host.
-  const app = /^android-app:\/\/[\w.]+(?=[/?#]|$)/i.exec(value)
-  if (app) return app[0]
-  const url = new URL(value, location.origin)
-  // Other sites can carry secrets in the path too, so report only which site it was.
-  // Addresses without a site have the origin "null"; blob: has its site's origin but no host.
-  if (url.origin !== location.origin || !url.host) return url.origin === 'null' ? '' : url.origin
-  const query = new URLSearchParams([...url.searchParams].filter(([key, item]) => ATTRIBUTION.test(key) && !URL_PART.test(item))).toString()
-  // Document and share keys open their page without signing in, so hide whatever follows
-  // a doc or d segment, however the path is written. The same keys mistyped after
-  // documents or recording are hidden too; those pages themselves stay as they are.
-  const path = decodeURIComponent(url.pathname.replace(/%(?:25)+/g, '%')).replace(/([\\/](?:doc|d|(?:documents|recording)(?![\\/]*(?:[?#]|$))))[^\w-].*/is, '$1/:key')
-    // An encoded ? or # only shows up after decoding.
-    .split(/[?#]/, 1)[0]
-  return url.origin + path + (query && `?${query}`)
-}
+const isAttribution = (key: string, item: string) => ATTRIBUTION.test(key) && !URL_PART.test(item)
 
 // Hits are query strings; batched events add one more per line in the body.
 function cleanHit(hit: string) {
@@ -37,7 +21,7 @@ function cleanHit(hit: string) {
       const text = decodeURIComponent(raw)
       const decoded = text.startsWith(`${location.hostname}/`) ? `https://${text}` : text
       const address = URL_FIELD.test(name) ? /^(?:[a-z][a-z\d+.-]*:|\/)/i : /^(?:[a-z][a-z\d+.-]*:\/\/|mailto:|\/)/i
-      if (!PRIVATE_FIELD.test(name)) value = address.test(decoded) ? encodeURIComponent(cleanUrl(decoded)) : raw
+      if (!PRIVATE_FIELD.test(name)) value = address.test(decoded) ? encodeURIComponent(cleanUrl(decoded, isAttribution)) : raw
     } catch { /* Drop a value that cannot be checked. */ }
     return `${start}${name}=${value}`
   })

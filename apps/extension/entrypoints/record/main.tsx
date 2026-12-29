@@ -261,6 +261,7 @@ function AccountRecorder({ account: { ownerId, signal } }: { account: RecordingA
     stateRef.current = countdownState
     dispatch({ type: 'countdown.started' })
     try {
+      await send({ type: 'record:require-disclosure' })
       signal.throwIfAborted()
       const tabStreamId = state.source === 'tab'
         ? await send({ type: 'record:tab-stream', tabId }) as string

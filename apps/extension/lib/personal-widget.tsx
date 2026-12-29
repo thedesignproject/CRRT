@@ -18,6 +18,10 @@ function widgetComment(comment: ExtensionComment): WireComment {
   }
 }
 
+// The latest draft asked for, which is the one an open dialog shows. Kept here because the adapter is
+// rebuilt while a dialog is open, for example when the session refreshes.
+let latestDraft: { key: string; connection?: string } | null = null
+
 export function extensionComments(
   project: ExtensionProjectSelection | null = null,
   visibility: 'shared' | 'internal' = 'shared',
@@ -31,6 +35,7 @@ export function extensionComments(
       ?? (project.role !== undefined && project.role !== 'guest')
     : false
   const canSendExternalWork = Boolean(project?.capabilities?.includes('integrations:send'))
+  const draftKey = (provider: string, commentId: string) => `${userId}:${provider}:${commentId}`
   return {
     label: project?.name ?? 'My extension comments',
     audience: project ? {
@@ -43,15 +48,24 @@ export function extensionComments(
     externalWork: canSendExternalWork ? {
       providers: ['github', 'linear', 'jira'],
       async prepare(provider, commentId) {
+        // Each request writes only to its own record, so a late older response changes nothing.
+        const requested: NonNullable<typeof latestDraft> = { key: draftKey(provider, commentId) }
+        latestDraft = requested
         const prepared = await getExternalWorkDraft(commentId, provider, userId)
         if (!prepared.connected) throw new Error(`Connect ${provider === 'github' ? 'GitHub' : provider === 'linear' ? 'Linear' : 'Jira'} from Project Settings first.`)
         if (prepared.existing) return {
           destination: prepared.destination ?? provider, title: '', body: '', existingUrl: prepared.existing.externalUrl ?? prepared.existing.issueUrl,
         }
+        requested.connection = prepared.connection
         return { destination: prepared.destination ?? provider, ...prepared.draft }
       },
       async send(provider, commentId, draft) {
-        const result = await sendExternalWork(commentId, provider, draft, userId)
+        const shown = latestDraft
+        if (shown?.key !== draftKey(provider, commentId) || (provider !== 'github' && !shown.connection)) {
+          throw new Error('This draft is out of date, so nothing was sent. Copy any edits, then close this and open it again.')
+        }
+        const result = await sendExternalWork(commentId, provider, draft, userId, shown.connection)
+        if (latestDraft === shown) latestDraft = null
         const issueUrl = result.externalUrl ?? result.issueUrl
         if (!issueUrl) throw new Error('Tracker did not return an issue URL.')
         return { issueUrl }

@@ -92,7 +92,7 @@ beforeEach(() => {
   vi.mocked(getProject).mockResolvedValue(null)
   vi.mocked(ensurePublicProject).mockReset()
   vi.mocked(createPublicComment).mockReset()
-  vi.mocked(getComment).mockReset()
+  vi.mocked(getComment).mockReset().mockResolvedValue(null)
   vi.mocked(listPublicComments).mockReset()
   vi.mocked(listProjectMembers).mockReset()
   vi.mocked(notifyProjectMembersOfCommentActivity).mockReset()
@@ -454,12 +454,14 @@ describe('api/v1/public/comments', () => {
       updatedAt: '',
     })
     vi.mocked(hasCommentActivityEmailConfig).mockReturnValue(true)
+    vi.mocked(getComment).mockResolvedValue({ id: 'comment-1', projectId: 'demo-project', visibility: 'shared' } as never)
     vi.mocked(reserveCommentActivityEmail).mockResolvedValue({ shouldSend: true, activityCount: 2 })
     vi.mocked(canSendCommentActivityEmail).mockReturnValue(true)
     vi.mocked(listProjectMembers).mockResolvedValue([
       { userId: 'u1', email: 'a@example.com', role: 'admin', createdAt: '' },
       { userId: 'u2', email: null, role: 'member', createdAt: '' },
       { userId: 'u3', email: 'b@example.com', role: 'member', createdAt: '' },
+      { userId: 'u4', email: 'guest@example.com', role: 'guest', createdAt: '' },
     ])
 
     const res = mockRes()
@@ -482,9 +484,10 @@ describe('api/v1/public/comments', () => {
     expect(vi.mocked(reserveCommentActivityEmail).mock.invocationCallOrder[0]).toBeLessThan(
       vi.mocked(listProjectMembers).mock.invocationCallOrder[0],
     )
-    expect(canSendCommentActivityEmail).toHaveBeenCalledWith(['a@example.com', 'b@example.com'])
+    expect(canSendCommentActivityEmail).toHaveBeenCalledWith(['a@example.com', 'b@example.com', 'guest@example.com'])
     expect(sendCommentActivityEmail).toHaveBeenCalledWith({
       recipients: ['a@example.com', 'b@example.com'],
+      guestRecipients: ['guest@example.com'],
       projectName: 'Demo',
       pageUrl: 'https://example.com',
       authorName: 'Mira',
@@ -690,6 +693,8 @@ describe('api/v1/public/comments', () => {
         body: 'Hello',
       },
     }), res)
+
+    await flushMicrotasks()
 
     expect(res.statusCode).toBe(201)
     expect(releaseCommentActivityEmailReservation).toHaveBeenCalledWith('demo-project', 3)

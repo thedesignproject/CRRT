@@ -1,3 +1,4 @@
+import { connectRecoveryDestination } from '../lib/connection-link'
 import { widgetAuthRecoveryDestination } from '../lib/widget-auth'
 import { dashboardAuthSearch } from '../lib/access-review-link'
 import { useEffect, useState } from 'react'
@@ -27,6 +28,7 @@ export function ResetPasswordPage() {
 
   const recoveryDestination = extensionAuthRecoveryDestination(window.location.search, window.location.origin)
     ?? widgetAuthRecoveryDestination(window.location.search, window.location.origin)
+    ?? connectRecoveryDestination(window.location.search)
   const recoverySearch = new URLSearchParams(dashboardAuthSearch(window.location.search))
   if (recoveryDestination) recoverySearch.set('continue', recoveryDestination)
   const forgotUrl = route('/forgot-password') + (recoverySearch.size ? `?${recoverySearch}` : '')
@@ -102,7 +104,7 @@ export function ResetPasswordPage() {
       // password active.
       await supabase.auth.signOut()
       window.setTimeout(() => {
-        window.location.href = extensionAuthRecoveryDestination(window.location.search, window.location.origin) ?? widgetAuthRecoveryDestination(window.location.search, window.location.origin) ?? (route('/login') + dashboardAuthSearch(window.location.search))
+        window.location.href = signInUrl
       }, 1400)
     } catch (err) {
       if (isAuthSessionMissingError(err)) {

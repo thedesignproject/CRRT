@@ -1,7 +1,9 @@
 import { beforeEach, expect, it, vi } from 'vitest'
 vi.mock('../supabase.js', () => ({ getServiceSupabase: vi.fn() }))
+vi.mock('./store.js', () => ({ withAccount: vi.fn() }))
 import { getServiceSupabase } from '../supabase.js'
 import { normalizeAppsumoCode, redeemAppsumoCode } from './appsumo.js'
+import { withAccount } from './store.js'
 
 // In-memory stand-in for redeem_appsumo_code with the same claim semantics:
 // a code is claimed only while unredeemed, and one user holds one code.
@@ -21,6 +23,7 @@ beforeEach(() => {
     return { data: 'redeemed', error: null }
   })
   vi.mocked(getServiceSupabase).mockReturnValue({ rpc } as never)
+  vi.mocked(withAccount).mockImplementation(async (_user, operation) => operation({} as never, vi.fn()))
 })
 
 it('trims whitespace but keeps the code case exactly as issued', () => {

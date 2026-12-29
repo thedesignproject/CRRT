@@ -2,7 +2,7 @@ import type { VercelRequest, VercelResponse } from '@vercel/node'
 import { getBearerToken, getReviewerToken, jsonError } from './http.js'
 import { getProjectMember } from './store.js'
 import { getServiceSupabase, getSupabase } from './supabase.js'
-import { canProject, effectiveProjectRole, type ProjectCapability, type ProjectRole } from './project-capabilities.js'
+import { canProject, canSeeComment, effectiveProjectRole, type ProjectCapability, type ProjectRole } from './project-capabilities.js'
 import { trustedUser } from './trusted-user.js'
 
 export type AuthenticatedUser = { userId: string; email: string }
@@ -57,7 +57,7 @@ export async function requireProjectCommentCapability(
       return null
     }
     const role = effectiveProjectRole(membership.role, membership.isOwner)
-    if (role === 'guest' && comment.visibility === 'internal') {
+    if (!canSeeComment(role, comment.visibility)) {
       jsonError(req, res, 404, 'Comment not found')
       return null
     }
