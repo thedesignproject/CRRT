@@ -1,10 +1,11 @@
 vi.mock('../../_lib/extension-screenshot-cleanup.js',()=>({cleanupDeletedExtensionScreenshots:vi.fn().mockResolvedValue(undefined)}))
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-vi.mock('../../_lib/extension-image-cleanup.js', () => ({ processExtensionImageCleanup: vi.fn() }))
+vi.mock('../../_lib/extension-image-cleanup.js', () => ({ processExtensionImageCleanup: vi.fn(), processPublicImageCleanup: vi.fn() }))
 
+import { cleanupDeletedExtensionScreenshots } from '../../_lib/extension-screenshot-cleanup.js'
 import handler from './extension-image-cleanup.js'
-import { processExtensionImageCleanup } from '../../_lib/extension-image-cleanup.js'
+import { processExtensionImageCleanup, processPublicImageCleanup } from '../../_lib/extension-image-cleanup.js'
 
 const originalSecret = process.env.CRON_SECRET
 
@@ -24,6 +25,7 @@ const call = (request: unknown, res: unknown) => (handler as unknown as (a: unkn
 beforeEach(() => {
   process.env.CRON_SECRET = 'cron-secret'
   vi.mocked(processExtensionImageCleanup).mockReset().mockResolvedValue()
+  vi.mocked(processPublicImageCleanup).mockReset().mockResolvedValue()
 })
 afterEach(() => {
   if (originalSecret === undefined) delete process.env.CRON_SECRET
@@ -52,6 +54,7 @@ describe('extension image cleanup endpoint', () => {
     const res = response()
     await call({ method: 'GET', headers: { authorization: 'Bearer cron-secret' } }, res)
     expect(processExtensionImageCleanup).toHaveBeenCalledOnce()
+    expect(processPublicImageCleanup).toHaveBeenCalledExactlyOnceWith(expect.any(AbortSignal))
     expect(res.statusCode).toBe(204)
     expect(res.headers['Cache-Control']).toBe('no-store')
   })
@@ -62,5 +65,14 @@ describe('extension image cleanup endpoint', () => {
     await call({ method: 'GET', headers: { authorization: 'Bearer cron-secret' } }, res)
     expect(res).toMatchObject({ statusCode: 503, body: { error: 'Cleanup failed' } })
     expect(JSON.stringify(res.body)).not.toContain('private database detail')
+  })
+
+  it('finishes the private clean-up even when the public one fails', async () => {
+    vi.mocked(processPublicImageCleanup).mockRejectedValueOnce(new Error('down'))
+    const res = response()
+    await call({ method: 'GET', headers: { authorization: 'Bearer cron-secret' } }, res)
+    expect(processExtensionImageCleanup).toHaveBeenCalledOnce()
+    expect(cleanupDeletedExtensionScreenshots).toHaveBeenCalled()
+    expect(res.statusCode).toBe(503)
   })
 })

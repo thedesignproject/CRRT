@@ -477,6 +477,20 @@
       "when": 1798536344873,
       "tag": "0067_invite_limit",
       "breakpoints": true
+    },
+    {
+      "idx": 68,
+      "version": "7",
+      "when": 1798543505742,
+      "tag": "0068_public_image_cleanup",
+      "breakpoints": true
+    },
+    {
+      "idx": 69,
+      "version": "7",
+      "when": 1798547061884,
+      "tag": "0069_public_image_cleanup_trigger",
+      "breakpoints": true
     }
   ]
 }
