@@ -1,0 +1,134 @@
+{
+  "$schema": "https://tdpxl.designproject.io/schema/usage.json",
+  "schemaVersion": 2,
+  "component": "popover",
+  "purpose": "Show a small, non-modal piece of interactive content anchored to the control that opened it, without taking the user out of the page.",
+  "whenToUse": [
+    "Adjust one or two values in place, such as a size, a filter or a date, where the result is visible right next to the trigger.",
+    "Show a short share link, a set of quick options or a compact form that the user opens on purpose with a click or Enter.",
+    "Anchor the content to a larger area than the button with PopoverAnchor, for example a whole field whose help icon opens it.",
+    "Own the open state with open and onOpenChange when an action inside (Apply, Save) should close the popover after it succeeds."
+  ],
+  "whenNotToUse": [
+    "A label or one-line explanation of a control; that is a tooltip and should not require a click.",
+    "A decision the user must make before continuing, such as a destructive confirmation; use an alert dialog.",
+    "A multi-step task, long form or anything that needs scrolling inside the overlay; use a dialog, or a sheet or drawer on small screens.",
+    "A list of commands; menus give the expected arrow-key navigation and roles."
+  ],
+  "alternatives": [
+    {
+      "component": "tooltip",
+      "reason": "A short, non-interactive description shown on hover and focus."
+    },
+    {
+      "component": "hover-card",
+      "reason": "An optional preview behind a link that opens on hover or focus, with no controls inside."
+    },
+    {
+      "component": "dropdown-menu",
+      "reason": "A set of actions or menu choices behind one button, with menu keyboard navigation."
+    },
+    {
+      "component": "dialog",
+      "reason": "A focused modal task that needs a title, a description and containment of focus."
+    },
+    {
+      "component": "drawer",
+      "reason": "The same small task on touch screens, where an anchored overlay is cramped."
+    }
+  ],
+  "antiPatterns": [
+    "Leaving the content unnamed: PopoverContent has the dialog role and needs aria-label or aria-labelledby; a visible heading alone does not name it.",
+    "Opening a popover on hover; it holds interactive content and must open on an explicit click or key press.",
+    "Assuming it traps focus like a modal: it is non-modal by default, so Tab can leave it and the page behind stays operable.",
+    "Putting the only copy of required information or the only route to a primary action inside a popover.",
+    "Nesting popovers or opening a dialog from inside one without a deliberate focus-return plan.",
+    "Growing the content until it needs its own scrollbar; a popover that big wants to be a dialog or sheet."
+  ],
+  "anatomy": [
+    {
+      "part": "Popover",
+      "role": "Root. Holds open state, uncontrolled (defaultOpen) or controlled (open plus onOpenChange); non-modal by default."
+    },
+    {
+      "part": "PopoverTrigger",
+      "role": "The control that toggles the content; usually a Button through asChild. Exposes aria-expanded and aria-controls."
+    },
+    {
+      "part": "PopoverAnchor",
+      "role": "Optional element the content is positioned against instead of the trigger, such as a whole field row."
+    },
+    {
+      "part": "PopoverContent",
+      "role": "Portaled panel with the dialog role. Positioned by side, align (default center) and sideOffset (default 6); flips and shifts to stay in the viewport. Needs an accessible name."
+    }
+  ],
+  "interaction": [
+    "Click, Enter or Space on the trigger opens the content and moves focus into it, normally to the first focusable control.",
+    "Escape closes it and returns focus to the trigger; a pointer press or focus outside also closes it.",
+    "Because it is non-modal, Tab from the last control leaves the popover and continues in page order; the page behind stays readable and operable.",
+    "In controlled mode, close it from the parent after an inner action completes, and make sure focus lands back on the trigger or a sensible next control (WCAG 2.4.3).",
+    "The panel flips to the opposite side or shifts along its edge when there is not enough room (collision handling is on by default)."
+  ],
+  "responsive": [
+    "The default width (w-72, 288px) fits a 320px viewport with the default offset; wider content must use max-width and wrap rather than overflow (WCAG 1.4.10).",
+    "On touch screens a popover opened near the bottom can be covered by the on-screen keyboard; for inputs on mobile prefer a drawer or a dialog.",
+    "Keep the trigger at least 24x24 CSS pixels (WCAG 2.5.8); icon-only triggers in dense toolbars need extra spacing.",
+    "Do not rely on a specific side; collision handling may move it, so the content must make sense on any side of the trigger."
+  ],
+  "content": [
+    "Give the panel a short title that matches the trigger label ('Share link', 'Filter by owner') and use it as the accessible name.",
+    "Keep the content to one task and a few controls; if it needs a scroll or more than one primary action, use a dialog.",
+    "When an inner action applies a change, name the outcome ('Apply filter') and reflect the applied value on the trigger label.",
+    "Closing by Escape or outside click discards unapplied input; say so if values are only saved by an explicit action."
+  ],
+  "customization": {
+    "safe": [
+      "Panel surface, border, radius, shadow and padding through semantic roles.",
+      "Width and sideOffset, keeping the content within a 320px viewport.",
+      "Default side and align for a given placement, as long as collision handling stays enabled.",
+      "Open and close animation, while keeping the motion-reduce fallback."
+    ],
+    "verify": [
+      {
+        "change": "Panel surface or text colors",
+        "check": "tdpxl check contrast (text 4.5:1 and panel boundary 3:1 against the page in both themes)"
+      },
+      {
+        "change": "Width, padding or content density",
+        "check": "Reflow at 320px: the open panel fits horizontally and every control stays reachable"
+      },
+      {
+        "change": "Adding modal behavior, removing the Escape handler or changing focus on open",
+        "check": "Escape closes, focus enters on open and returns to the trigger on close; no keyboard trap (WCAG 2.1.2)"
+      },
+      {
+        "change": "Animation timing or keyframes",
+        "check": "Reduced motion respected: with prefers-reduced-motion the panel appears without animation"
+      },
+      {
+        "change": "Content composition or labelling",
+        "check": "tdpxl check rules (overlay-names: open content has an accessible name)"
+      }
+    ]
+  },
+  "ruleRefs": {
+    "component": [
+      "overlay-keyboard",
+      "overlay-names",
+      "overlay-state",
+      "real-api"
+    ],
+    "visual": [
+      "theme-parity",
+      "reflow",
+      "content-stress",
+      "text-contrast",
+      "state-meaning",
+      "keyboard-focus",
+      "target-size",
+      "overlay-visibility",
+      "reduced-motion"
+    ]
+  }
+}

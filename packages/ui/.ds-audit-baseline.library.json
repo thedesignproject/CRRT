@@ -1,0 +1,155 @@
+{
+  "version": 1,
+  "note": "ds-audit baseline: existing findings that are allowed for now. It may only shrink (--prune-baseline); never add to it to make a check pass.",
+  "entries": {
+    "src/components/button.tsx": {
+      "raw-value": {
+        "gap-[inherit]": 1,
+        "text-[0.8rem]": 1
+      }
+    },
+    "src/components/dialog.tsx": {
+      "raw-value": {
+        "backdrop-blur-[2px]": 1,
+        "bg-black/60": 1,
+        "max-w-[calc(100%-2rem)]": 1
+      }
+    },
+    "src/components/input.tsx": {
+      "hand-rolled": {
+        "input": 1
+      }
+    },
+    "src/components/primitives.test.tsx": {
+      "raw-value": {
+        "bg-black/60": 1
+      }
+    },
+    "src/components/sheet.tsx": {
+      "raw-value": {
+        "backdrop-blur-[2px]": 1,
+        "bg-black/60": 1
+      }
+    },
+    "src/components/tooltip.tsx": {
+      "raw-value": {
+        "rounded-[2px]": 1,
+        "translate-y-[calc(-50%_-_1px)]": 1
+      }
+    },
+    "src/crrt/app-shell.tsx": {
+      "hand-rolled": {
+        "button": 1
+      },
+      "raw-value": {
+        "flex-[999_1_560px]": 1,
+        "shadow-[0_0_8px_var(--carrot)]": 1
+      }
+    },
+    "src/crrt/command-block.tsx": {
+      "hand-rolled": {
+        "button": 1
+      },
+      "raw-value": {
+        "text-[0.92em]": 1,
+        "text-[13px]": 1
+      }
+    },
+    "src/crrt/comment-row.tsx": {
+      "hand-rolled": {
+        "button": 1
+      },
+      "raw-value": {
+        "shadow-[inset_2px_0_0_var(--carrot)]": 1,
+        "text-[10px]": 1
+      }
+    },
+    "src/crrt/connection-status.tsx": {
+      "raw-value": {
+        "text-[13px]": 1
+      }
+    },
+    "src/crrt/empty-state.tsx": {
+      "raw-value": {
+        "text-[13px]": 1
+      }
+    },
+    "src/crrt/filter-tabs.tsx": {
+      "hand-rolled": {
+        "button": 1
+      },
+      "raw-value": {
+        "text-[13px]": 1
+      }
+    },
+    "src/crrt/initials.tsx": {
+      "raw-value": {
+        "text-[10px]": 1
+      }
+    },
+    "src/crrt/next-step-row.tsx": {
+      "hand-rolled": {
+        "button": 2
+      },
+      "raw-value": {
+        "ring-[1.5px]": 1,
+        "rounded-[4px]": 1,
+        "shadow-[inset_2px_0_0_var(--carrot)]": 1
+      }
+    },
+    "src/crrt/pin.tsx": {
+      "raw-value": {
+        "text-[11px]": 1
+      }
+    },
+    "src/crrt/pinned-preview.tsx": {
+      "raw-value": {
+        "text-[11px]": 1
+      }
+    },
+    "src/crrt/prompt-block.tsx": {
+      "hand-rolled": {
+        "button": 1
+      }
+    },
+    "src/crrt/quota-meter.tsx": {
+      "raw-value": {
+        "text-[13px]": 1
+      }
+    },
+    "src/crrt/segmented-tabs.tsx": {
+      "hand-rolled": {
+        "button": 1
+      },
+      "raw-value": {
+        "rounded-[9px]": 1,
+        "text-[13px]": 1
+      }
+    },
+    "src/crrt/setup-checklist.tsx": {
+      "hand-rolled": {
+        "button": 1
+      },
+      "raw-value": {
+        "border-[1.5px]": 2,
+        "rounded-[10px]": 1,
+        "rounded-[4px]": 1,
+        "text-[13px]": 2
+      }
+    },
+    "src/crrt/thread.tsx": {
+      "hand-rolled": {
+        "button": 1
+      }
+    },
+    "src/crrt/upload-dropzone.tsx": {
+      "hand-rolled": {
+        "input": 1
+      },
+      "raw-value": {
+        "border-[1.5px]": 1,
+        "text-[13px]": 2
+      }
+    }
+  }
+}

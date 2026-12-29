@@ -20,7 +20,11 @@ type CommentRowProps = {
   onSelect?: (id: string) => void;
 };
 
-/** Inbox row: who, what they said, where (mono), status. The label is the comment, never the selector. */
+/**
+ * Inbox row: who, what they said, where (mono), status. The label is the comment, never the selector.
+ *
+ * @summary Selectable inbox row for one comment: author, text, page and status.
+ */
 export function CommentRow({ comment, selected, onSelect }: CommentRowProps) {
   return (
     <button

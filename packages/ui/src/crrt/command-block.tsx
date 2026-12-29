@@ -13,7 +13,11 @@ type CommandBlockProps = {
   className?: string;
 };
 
-/** A copyable shell command with optional follow-up steps. Used in Connect and docs. */
+/**
+ * A copyable shell command with optional follow-up steps. Used in Connect and docs.
+ *
+ * @summary Copyable shell command with follow-up steps; for agent prompts use PromptBlock.
+ */
 export function CommandBlock({ command, steps, onCopy, className }: CommandBlockProps) {
   const { state, copy } = useCopy();
   const copied = state === "copied";

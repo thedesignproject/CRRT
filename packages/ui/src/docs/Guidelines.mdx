@@ -1,0 +1,18 @@
+import { Meta } from "@storybook/addon-docs/blocks";
+
+<Meta title="Guidelines" />
+
+# Guidelines
+
+Rules for building CRRT dashboard screens with `@crrt/ui`. Read `brain/design/DIRECTION.md` for the why.
+
+- Build screens only from `@crrt/ui`: primitives from `@crrt/ui/components/<name>`, CRRT patterns from `@crrt/ui/crrt`. Never hand-build a menu, dialog, select, tabs, tooltip or button the library has.
+- Primitives: `Button`, `Input`, `Kbd`, `DropdownMenu`, `Dialog`, `Sheet`, `Select`, `Tooltip`, `Tabs`, `Popover`, `Command`, `Spinner`. Patterns: `AppShell`, `TopBar`, `CommentRow`, `FilterTabs`, `StatusChip`, `Thread`, `PinnedPreview`, `EmptyState`, `ShortcutBar` and the rest of `src/crrt`.
+- Buttons: `intent` is meaning (primary, neutral, error), `emphasis` is loudness. One filled primary per area; Cancel is `intent="neutral" emphasis="stroke"`. Icon-only buttons need `aria-label`.
+- Sizes: controls use Studio's 24/28/32/36px scale (`size="xs" | "sm" | "md" | "lg"`). Add a variant to the component instead of overriding a height on one screen.
+- Row and item actions go in a `DropdownMenu` behind a "More actions" trigger; destructive items use `intent="error"`.
+- Status filters over a list are `FilterTabs`; panels within one view are `Tabs`. Comment status is `StatusChip`, never a hand-coloured pill.
+- Keyboard: list screens keep J/K/E/R shortcuts and show them in a `ShortcutBar`; shortcut hints use `Kbd`.
+- Every field has a visible label (a placeholder isn't one). Invalid fields set `aria-invalid`.
+- Realistic content only: no lorem ipsum, "comment 1", "test" or TODO in visible text.
+- Colours, spacing and type come from tokens (see Tokens). No raw hex, `rgb()`, arbitrary Tailwind values or palette classes.

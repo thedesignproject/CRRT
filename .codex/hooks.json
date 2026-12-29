@@ -1,0 +1,11 @@
+{
+  "hooks": {
+    "Stop": [
+      {
+        "hooks": [
+          { "type": "command", "command": "node \"$(git rev-parse --show-toplevel)/packages/ui/.storybook/ds-lens/gate.mjs\"", "timeout": 300 }
+        ]
+      }
+    ]
+  }
+}

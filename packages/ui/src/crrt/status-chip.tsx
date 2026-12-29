@@ -20,6 +20,8 @@ const STYLES: Record<CommentStatus, string> = {
  * Where a comment is in its lifecycle. Uses --status-* only. The one exception is the live
  * dot: an "agent" comment pulses only while an agent is actually working on it (`working`),
  * so queued work doesn't look like work in progress.
+ *
+ * @summary Comment status chip (open, agent, testing, done); never a hand-coloured pill.
  */
 export function StatusChip({ status, working = false, className }: { status: CommentStatus; working?: boolean; className?: string }) {
   const live = status === "agent" && working;

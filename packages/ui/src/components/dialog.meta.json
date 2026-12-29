@@ -1,0 +1,155 @@
+{
+  "$schema": "https://tdpxl.designproject.io/schema/usage.json",
+  "schemaVersion": 2,
+  "component": "dialog",
+  "purpose": "Interrupt the page with a short, self-contained modal task the person can always dismiss, such as editing a record, inviting someone or reading terms before accepting them.",
+  "whenToUse": [
+    "A focused task that needs the person's full attention and fits in one short screen: a small form, a review step, a choice with context.",
+    "Content that must be acknowledged or completed before returning to the page, while still being safe to cancel.",
+    "Opening from a DialogTrigger, or from any other control with controlled open/onOpenChange when the opener is not a trigger (for example a menu item or a keyboard shortcut).",
+    "Translate the built-in close action with closeLabel, or hide it with showCloseButton={false} when the footer already offers a visible Cancel or Close."
+  ],
+  "whenNotToUse": [
+    "A decision about a destructive or irreversible action that must not be dismissed by an outside click; use an alert dialog.",
+    "A long or multi-step workflow, or content people need to compare with the page behind; use a page, a sheet or inline disclosure.",
+    "A short hint, a preview or a small set of options anchored to a control; use a tooltip, hover card or popover.",
+    "Feedback that does not need a response, such as 'Saved'; use a toast or an inline alert."
+  ],
+  "alternatives": [
+    {
+      "component": "alert-dialog",
+      "reason": "A required decision: focus starts on Cancel and outside presses do not dismiss."
+    },
+    {
+      "component": "sheet",
+      "reason": "A larger or secondary task that benefits from a full edge of the screen and keeps more context visible."
+    },
+    {
+      "component": "drawer",
+      "reason": "A touch-first task on small screens where dragging down to dismiss is expected."
+    },
+    {
+      "component": "popover",
+      "reason": "A small non-modal interaction anchored to its trigger, such as a few settings."
+    },
+    {
+      "component": "sonner",
+      "reason": "Passive confirmation of something that already happened."
+    }
+  ],
+  "antiPatterns": [
+    "A DialogContent without DialogTitle and DialogDescription; the dialog loses its accessible name and description.",
+    "Treating dismissal as saving: Escape, the close button and outside presses only close; persisting data is the action's job.",
+    "Opening a dialog from another dialog without a deliberate focus and dismissal plan; stacked modals confuse focus return and Escape.",
+    "Opening a dialog on page load or on a timer without a user action.",
+    "An externally controlled dialog (no DialogTrigger) that does not return focus to its opener on close.",
+    "Long content that pushes the footer actions off screen with no scrolling region."
+  ],
+  "anatomy": [
+    {
+      "part": "Dialog",
+      "role": "Root that owns the open state: uncontrolled with defaultOpen, or controlled with open and onOpenChange."
+    },
+    {
+      "part": "DialogTrigger",
+      "role": "The control that opens the dialog; focus returns to it on close. Use asChild to render a Button."
+    },
+    {
+      "part": "DialogContent",
+      "role": "The modal surface. Renders DialogPortal and DialogOverlay itself, traps focus, and adds a close button unless showCloseButton is false; closeLabel names that button."
+    },
+    {
+      "part": "DialogHeader",
+      "role": "Layout for the title and description; reserves room for the built-in close button."
+    },
+    {
+      "part": "DialogTitle",
+      "role": "Required. Becomes the dialog's accessible name."
+    },
+    {
+      "part": "DialogDescription",
+      "role": "Required. Becomes the dialog's accessible description: what happens and what is expected."
+    },
+    {
+      "part": "DialogFooter",
+      "role": "Action row; stacks vertically on narrow screens with the primary action on top, and aligns to the end from the sm breakpoint."
+    },
+    {
+      "part": "DialogClose",
+      "role": "Any control that closes the dialog, typically a Cancel button rendered with asChild."
+    },
+    {
+      "part": "DialogPortal and DialogOverlay",
+      "role": "Exported for custom compositions; DialogContent already includes both."
+    }
+  ],
+  "interaction": [
+    "Opening moves focus into the dialog (the first focusable element by default); Tab and Shift+Tab stay inside until it closes (WAI-ARIA APG dialog pattern; WCAG 2.1.2 is respected because Escape always exits).",
+    "Escape, the built-in close button, any DialogClose and a press on the overlay close the dialog.",
+    "On close, focus returns to the DialogTrigger. When the dialog is opened from elsewhere, return focus explicitly with onCloseAutoFocus (preventDefault, then focus the opener) so focus order is preserved (WCAG 2.4.3).",
+    "The page behind is hidden from assistive technology and its scrolling is locked while the dialog is open.",
+    "Move initial focus to a safer or more useful element with onOpenAutoFocus when the first focusable element is a destructive action or a long text.",
+    "Entrance and exit animations are disabled under prefers-reduced-motion."
+  ],
+  "responsive": [
+    "The content is centered with a 1rem margin on each side on small screens and caps at a comfortable reading width from the sm breakpoint; it never needs horizontal scrolling at 320px (WCAG 1.4.10).",
+    "When content can exceed the viewport height, constrain DialogContent (for example max-h with dvh units) and make the body the scrolling region so the title and footer actions stay visible.",
+    "A focusable scrolling region needs a name and a visible focus style so keyboard users can scroll it.",
+    "Footer actions stack on narrow screens; keep them full-width touch targets of at least 24x24 CSS pixels, 44x44 preferred (WCAG 2.5.8).",
+    "On phones, prefer a drawer or a bottom sheet for tasks people do one-handed, and a full page for long forms."
+  ],
+  "content": [
+    "Title: name the task or the question in a few words ('Edit profile', 'Invite a member', 'Publish this version?').",
+    "Description: one or two sentences on what happens and anything the person must know, such as when changes take effect.",
+    "Actions: label buttons with the outcome ('Send invite', 'Save changes'), not 'OK' or 'Yes'; pair them with a neutral 'Cancel'.",
+    "Keep the trigger label and the title consistent so people recognize where they are.",
+    "Translate closeLabel together with the rest of the interface; it is the only name of the icon-only close button."
+  ],
+  "customization": {
+    "safe": [
+      "Surface, overlay and border colors through semantic roles, radius, shadow and padding.",
+      "Maximum width through className on DialogContent, as long as it still fits at 320px.",
+      "Entrance and exit animation curves and duration, keeping the reduced-motion override.",
+      "Footer layout (order and alignment) as long as the primary action stays visually distinct and reachable."
+    ],
+    "verify": [
+      {
+        "change": "Surface, overlay, text or close-button colors",
+        "check": "tdpxl check contrast (text 4.5:1, close icon and focus outline 3:1 against the surface)"
+      },
+      {
+        "change": "Width, padding or max height of DialogContent",
+        "check": "Reflow at 320px without horizontal scroll; title and footer actions stay visible with long content"
+      },
+      {
+        "change": "Hiding the close button or replacing Close and Cancel controls",
+        "check": "Escape closes, a visible dismiss action remains, and focus returns to the opener on close"
+      },
+      {
+        "change": "Animations or transitions",
+        "check": "Reduced motion respected; no motion when prefers-reduced-motion is reduce"
+      },
+      {
+        "change": "Composing DialogPortal, DialogOverlay and DialogPrimitive parts manually",
+        "check": "tdpxl check rules; focus trapped inside and returned to the trigger on close"
+      }
+    ]
+  },
+  "ruleRefs": {
+    "component": [
+      "dialog-keyboard",
+      "real-api"
+    ],
+    "visual": [
+      "theme-parity",
+      "reflow",
+      "content-stress",
+      "text-contrast",
+      "state-meaning",
+      "keyboard-focus",
+      "target-size",
+      "overlay-visibility",
+      "reduced-motion"
+    ]
+  }
+}

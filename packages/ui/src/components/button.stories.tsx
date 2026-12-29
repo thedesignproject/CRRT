@@ -7,20 +7,31 @@ const meta = {
   component: Button,
   args: { children: "Button", onClick: fn() },
   argTypes: {
-    variant: {
-      control: "select",
-      options: ["default", "secondary", "outline", "ghost", "destructive", "link"],
-    },
-    size: { control: "select", options: ["default", "xs", "sm", "lg", "icon", "icon-xs", "icon-sm", "icon-lg"] },
+    intent: { control: "select", options: ["primary", "neutral", "error"] },
+    emphasis: { control: "select", options: ["filled", "stroke", "lighter", "ghost", "link"] },
+    size: { control: "select", options: ["xs", "sm", "md", "lg"] },
   },
 } satisfies Meta<typeof Button>;
 
 export default meta;
 type Story = StoryObj<typeof meta>;
 
-export const Default: Story = { args: { variant: "default" } };
-export const Secondary: Story = { args: { variant: "secondary" } };
-export const Outline: Story = { args: { variant: "outline" } };
-export const Ghost: Story = { args: { variant: "ghost" } };
-export const Destructive: Story = { args: { variant: "destructive" } };
-export const Link: Story = { args: { variant: "link" } };
+// Named after Studio's former variants, so each maps onto its earlier snapshot.
+export const Default: Story = { args: { intent: "primary", emphasis: "filled" } };
+export const Secondary: Story = { args: { intent: "neutral", emphasis: "lighter" } };
+export const Outline: Story = { args: { intent: "neutral", emphasis: "stroke" } };
+export const Ghost: Story = { args: { intent: "neutral", emphasis: "ghost" } };
+export const Destructive: Story = { args: { intent: "error", emphasis: "lighter" } };
+export const Link: Story = { args: { intent: "primary", emphasis: "link" } };
+export const Loading: Story = { args: { loading: true, children: "Saving" } };
+export const Sizes: Story = {
+  render: (args) => (
+    <div className="flex items-center gap-2">
+      {(["xs", "sm", "md", "lg"] as const).map((size) => (
+        <Button key={size} {...args} size={size}>
+          {size}
+        </Button>
+      ))}
+    </div>
+  ),
+};

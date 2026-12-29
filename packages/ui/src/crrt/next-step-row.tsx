@@ -31,7 +31,11 @@ type NextStepRowProps = {
   children?: ReactNode;
 };
 
-/** One next step: what to change, who asked and the rules it follows. */
+/**
+ * One next step: what to change, who asked and the rules it follows.
+ *
+ * @summary Checklist row for one next step with requesters and rules.
+ */
 export function NextStepRow({ step, checked = false, onToggle, onOpen, children }: NextStepRowProps) {
   const done = Boolean(step.doneBy);
   const title = <span className={cn("font-medium", done ? "text-text-subtle line-through" : "text-text-strong")}>{step.title}</span>;

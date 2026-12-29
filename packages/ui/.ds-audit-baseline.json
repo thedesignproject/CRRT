@@ -1,0 +1,544 @@
+{
+  "version": 1,
+  "note": "ds-audit baseline: existing findings that are allowed for now. It may only shrink (--prune-baseline); never add to it to make a check pass.",
+  "entries": {
+    "../../apps/dashboard/App.github-issue.test.tsx": {
+      "hand-rolled": {
+        "button": 40
+      }
+    },
+    "../../apps/dashboard/App.project-gate.test.tsx": {
+      "hand-rolled": {
+        "button": 1
+      }
+    },
+    "../../apps/dashboard/App.recording-route.test.tsx": {
+      "hand-rolled": {
+        "button": 4
+      }
+    },
+    "../../apps/dashboard/App.tsx": {
+      "hand-rolled": {
+        "button": 3
+      }
+    },
+    "../../apps/dashboard/components/AddToCodeButton.tsx": {
+      "hand-rolled": {
+        "button": 2
+      },
+      "raw-value": {
+        "text-[10px]": 1,
+        "text-[11px]": 2,
+        "w-[60px]": 2
+      }
+    },
+    "../../apps/dashboard/components/AgentHandoff.test.tsx": {
+      "raw-value": {
+        "#6366F1": 1
+      }
+    },
+    "../../apps/dashboard/components/AgentHandoff.tsx": {
+      "hand-rolled": {
+        "button": 7
+      },
+      "raw-value": {
+        "shadow-black/30": 1,
+        "text-[10px]": 1,
+        "text-[11px]": 3,
+        "text-[12px]": 1,
+        "text-[13px]": 2
+      }
+    },
+    "../../apps/dashboard/components/AgentLauncher.tsx": {
+      "hand-rolled": {
+        "button": 1
+      },
+      "raw-value": {
+        "text-[10px]": 1
+      }
+    },
+    "../../apps/dashboard/components/AgentRunsPage.test.tsx": {
+      "raw-value": {
+        "#000": 1
+      }
+    },
+    "../../apps/dashboard/components/AgentRunsPage.tsx": {
+      "hand-rolled": {
+        "button": 1
+      },
+      "raw-value": {
+        "text-[15px]": 2,
+        "text-[28px]": 1,
+        "tracking-[-0.025em]": 1
+      }
+    },
+    "../../apps/dashboard/components/BillingPage.tsx": {
+      "raw-value": {
+        "max-w-[55vw]": 1
+      }
+    },
+    "../../apps/dashboard/components/BillingSettings.tsx": {
+      "hand-rolled": {
+        "button": 8,
+        "input": 1
+      },
+      "raw-value": {
+        "grid-cols-[minmax(0,0.8fr)_minmax(0,1.6fr)]": 1,
+        "text-[11px]": 5,
+        "transition-[width]": 1
+      }
+    },
+    "../../apps/dashboard/components/BrainPage.tsx": {
+      "hand-rolled": {
+        "button": 7,
+        "input": 1,
+        "select": 1
+      },
+      "raw-value": {
+        "text-[28px]": 1,
+        "tracking-[-0.025em]": 1
+      }
+    },
+    "../../apps/dashboard/components/BulkActionBar.test.tsx": {
+      "hand-rolled": {
+        "button": 4
+      }
+    },
+    "../../apps/dashboard/components/BulkActionBar.tsx": {
+      "hand-rolled": {
+        "button": 3
+      },
+      "raw-value": {
+        "bg-black/35": 1,
+        "text-white": 1
+      }
+    },
+    "../../apps/dashboard/components/CommandPalette.tsx": {
+      "hand-rolled": {
+        "button": 2,
+        "input": 1
+      },
+      "raw-value": {
+        "h-[36px]": 1,
+        "h-[52px]": 1,
+        "max-h-[360px]": 1,
+        "max-w-[540px]": 1,
+        "pt-[20vh]": 1,
+        "shadow-black/40": 1,
+        "text-[10px]": 4,
+        "text-[11px]": 1,
+        "text-[13px]": 1
+      }
+    },
+    "../../apps/dashboard/components/CommentDetail.test.tsx": {
+      "raw-value": {
+        "#6366F1": 1
+      }
+    },
+    "../../apps/dashboard/components/CommentDetail.tsx": {
+      "hand-rolled": {
+        "button": 3
+      },
+      "raw-value": {
+        "flex-[1_1_16rem]": 1,
+        "max-h-[520px]": 1,
+        "text-[11px]": 2,
+        "text-[13px]": 1,
+        "text-[15px]": 1,
+        "tracking-[-0.02em]": 1
+      }
+    },
+    "../../apps/dashboard/components/CommentList.personal.test.tsx": {
+      "raw-value": {
+        "#000": 1
+      }
+    },
+    "../../apps/dashboard/components/CommentList.tsx": {
+      "hand-rolled": {
+        "button": 6,
+        "input": 1
+      },
+      "raw-value": {
+        "h-[38vh]": 1,
+        "shadow-[inset_2px_0_0_var(--carrot)]": 1,
+        "text-[10px]": 1,
+        "text-[13px]": 1,
+        "text-[15px]": 1
+      }
+    },
+    "../../apps/dashboard/components/CommentList.visual.test.tsx": {
+      "raw-value": {
+        "shadow-[inset_2px_0_0_var(--carrot)]": 1
+      }
+    },
+    "../../apps/dashboard/components/DashboardShell.test.tsx": {
+      "hand-rolled": {
+        "button": 1
+      }
+    },
+    "../../apps/dashboard/components/DashboardShell.tsx": {
+      "hand-rolled": {
+        "button": 1
+      }
+    },
+    "../../apps/dashboard/components/DirectSendPanel.tsx": {
+      "hand-rolled": {
+        "button": 1,
+        "select": 1
+      },
+      "raw-value": {
+        "text-[13px]": 2
+      }
+    },
+    "../../apps/dashboard/components/ExportProjectFeedback.test.tsx": {
+      "unknown-component": {
+        "ExportProjectFeedback": 3
+      }
+    },
+    "../../apps/dashboard/components/ExportProjectFeedback.tsx": {
+      "hand-rolled": {
+        "button": 1
+      }
+    },
+    "../../apps/dashboard/components/ExtensionCommentsPage.bulk-limits.test.tsx": {
+      "hand-rolled": {
+        "button": 5
+      }
+    },
+    "../../apps/dashboard/components/ExtensionCommentsPage.test.tsx": {
+      "placeholder": {
+        "Item 0": 2
+      }
+    },
+    "../../apps/dashboard/components/ExtensionCommentsPage.tsx": {
+      "hand-rolled": {
+        "button": 2,
+        "select": 1
+      }
+    },
+    "../../apps/dashboard/components/ExternalWorkDialog.tsx": {
+      "hand-rolled": {
+        "button": 3,
+        "input": 2
+      },
+      "raw-value": {
+        "bg-black/60": 1
+      }
+    },
+    "../../apps/dashboard/components/ExternalWorkProviderDialog.tsx": {
+      "hand-rolled": {
+        "button": 2
+      },
+      "raw-value": {
+        "bg-black/60": 1
+      }
+    },
+    "../../apps/dashboard/components/GitHubRepositorySettings.tsx": {
+      "hand-rolled": {
+        "button": 11,
+        "select": 1
+      },
+      "raw-value": {
+        "text-[10px]": 1,
+        "text-[11px]": 10,
+        "text-[13px]": 3
+      }
+    },
+    "../../apps/dashboard/components/InboxMoveUndo.tsx": {
+      "hand-rolled": {
+        "button": 2
+      }
+    },
+    "../../apps/dashboard/components/JiraIntegrationSettings.tsx": {
+      "hand-rolled": {
+        "button": 2
+      },
+      "raw-value": {
+        "text-[10px]": 1,
+        "text-[11px]": 6,
+        "text-[13px]": 3
+      }
+    },
+    "../../apps/dashboard/components/LinearIntegrationSettings.tsx": {
+      "hand-rolled": {
+        "button": 3
+      },
+      "raw-value": {
+        "text-[10px]": 1,
+        "text-[11px]": 7,
+        "text-[13px]": 3
+      }
+    },
+    "../../apps/dashboard/components/LoginPage.tsx": {
+      "hand-rolled": {
+        "button": 3,
+        "input": 1
+      },
+      "raw-value": {
+        "rgba(": 1
+      }
+    },
+    "../../apps/dashboard/components/McpAuthPage.tsx": {
+      "hand-rolled": {
+        "button": 3
+      }
+    },
+    "../../apps/dashboard/components/McpDashboardUpgrade.tsx": {
+      "hand-rolled": {
+        "button": 2
+      }
+    },
+    "../../apps/dashboard/components/McpSetup.tsx": {
+      "hand-rolled": {
+        "button": 2
+      },
+      "raw-value": {
+        "bg-white": 1
+      }
+    },
+    "../../apps/dashboard/components/NewProjectPage.tsx": {
+      "hand-rolled": {
+        "button": 3,
+        "input": 1
+      }
+    },
+    "../../apps/dashboard/components/NextStepsPage.test.tsx": {
+      "raw-value": {
+        "#000": 1
+      }
+    },
+    "../../apps/dashboard/components/NextStepsPage.tsx": {
+      "hand-rolled": {
+        "button": 3
+      },
+      "raw-value": {
+        "text-[28px]": 1,
+        "tracking-[-0.025em]": 1
+      }
+    },
+    "../../apps/dashboard/components/NotificationBell.tsx": {
+      "hand-rolled": {
+        "button": 5
+      },
+      "raw-value": {
+        "h-[15px]": 1,
+        "max-h-[60vh]": 1,
+        "min-w-[15px]": 1,
+        "shadow-black/50": 1,
+        "text-[10px]": 1,
+        "text-[11px]": 3,
+        "text-[12px]": 3,
+        "text-[9px]": 1
+      }
+    },
+    "../../apps/dashboard/components/ProductAuditPage.tsx": {
+      "hand-rolled": {
+        "button": 2,
+        "input": 1,
+        "select": 1
+      },
+      "raw-value": {
+        "grid-cols-[260px_minmax(0,1fr)]": 1,
+        "h-[60px]": 1,
+        "text-[11px]": 6
+      }
+    },
+    "../../apps/dashboard/components/ProjectDomainAccess.tsx": {
+      "hand-rolled": {
+        "button": 5,
+        "input": 1,
+        "select": 1
+      },
+      "raw-value": {
+        "text-[11px]": 1
+      }
+    },
+    "../../apps/dashboard/components/ProjectPrivacy.tsx": {
+      "hand-rolled": {
+        "button": 1,
+        "input": 1,
+        "select": 1
+      }
+    },
+    "../../apps/dashboard/components/ProjectSettings.tsx": {
+      "hand-rolled": {
+        "button": 12,
+        "input": 4,
+        "select": 2
+      },
+      "raw-value": {
+        "max-w-[640px]": 1,
+        "min-h-[96px]": 1,
+        "text-[10px]": 1,
+        "text-[11px]": 13,
+        "text-[12px]": 7,
+        "text-[13px]": 4
+      }
+    },
+    "../../apps/dashboard/components/RecordingShareButton.tsx": {
+      "hand-rolled": {
+        "button": 6,
+        "dialog": 1
+      },
+      "raw-value": {
+        "bg-black/60": 1
+      }
+    },
+    "../../apps/dashboard/components/RecordingSharePage.tsx": {
+      "hand-rolled": {
+        "button": 6,
+        "input": 2,
+        "select": 1
+      }
+    },
+    "../../apps/dashboard/components/RecordingTitle.tsx": {
+      "hand-rolled": {
+        "button": 3,
+        "input": 1
+      }
+    },
+    "../../apps/dashboard/components/RecordingTranscript.tsx": {
+      "hand-rolled": {
+        "button": 2,
+        "input": 1
+      }
+    },
+    "../../apps/dashboard/components/RecordingsPage.tsx": {
+      "hand-rolled": {
+        "button": 4
+      }
+    },
+    "../../apps/dashboard/components/ResetPasswordPage.tsx": {
+      "hand-rolled": {
+        "button": 1,
+        "input": 1
+      },
+      "raw-value": {
+        "rgba(": 1
+      }
+    },
+    "../../apps/dashboard/components/StatusBar.test.tsx": {
+      "hand-rolled": {
+        "input": 1
+      }
+    },
+    "../../apps/dashboard/components/StorybookIntegrationSettings.tsx": {
+      "hand-rolled": {
+        "button": 6
+      },
+      "raw-value": {
+        "text-[10px]": 2,
+        "text-[11px]": 11,
+        "text-[12px]": 1,
+        "text-[13px]": 5,
+        "transition-[color,background-color,border-color,opacity]": 1
+      }
+    },
+    "../../apps/dashboard/components/SuggestedProjects.tsx": {
+      "hand-rolled": {
+        "button": 3
+      }
+    },
+    "../../apps/dashboard/components/SuperAdminPanel.tsx": {
+      "hand-rolled": {
+        "button": 6,
+        "input": 1
+      },
+      "raw-value": {
+        "bg-white": 4,
+        "border-l-[3px]": 1,
+        "grid-cols-[1fr_360px]": 1,
+        "grid-cols-[36px_1fr_auto]": 1,
+        "max-w-[160px]": 1,
+        "max-w-[440px]": 1,
+        "min-w-[1040px]": 1,
+        "text-[10px]": 9,
+        "text-[11px]": 12,
+        "text-[12px]": 12,
+        "text-[13px]": 4,
+        "tracking-[0.08em]": 4
+      }
+    },
+    "../../apps/dashboard/components/TrialOffer.tsx": {
+      "hand-rolled": {
+        "button": 2
+      },
+      "raw-value": {
+        "w-[calc(100%-2rem)]": 1
+      }
+    },
+    "../../apps/dashboard/components/UserMenu.tsx": {
+      "hand-rolled": {
+        "button": 8,
+        "input": 1
+      },
+      "raw-value": {
+        "text-[11px]": 2
+      }
+    },
+    "../../apps/dashboard/components/primitives.tsx": {
+      "hand-rolled": {
+        "button": 1
+      },
+      "raw-value": {
+        "min-w-[18px]": 1,
+        "text-[9px]": 1
+      }
+    },
+    "../../apps/dashboard/documents/DocumentEditor.tsx": {
+      "hand-rolled": {
+        "button": 2,
+        "input": 2
+      }
+    },
+    "../../apps/dashboard/documents/DocumentHistory.tsx": {
+      "hand-rolled": {
+        "button": 3
+      }
+    },
+    "../../apps/dashboard/documents/DocumentReader.tsx": {
+      "hand-rolled": {
+        "button": 5,
+        "input": 2
+      }
+    },
+    "../../apps/dashboard/documents/DocumentRecovery.tsx": {
+      "hand-rolled": {
+        "button": 1
+      }
+    },
+    "../../apps/dashboard/documents/DocumentSharing.tsx": {
+      "hand-rolled": {
+        "button": 8,
+        "input": 4,
+        "select": 2
+      }
+    },
+    "../../apps/dashboard/documents/DocumentUnlockPage.tsx": {
+      "hand-rolled": {
+        "button": 2
+      }
+    },
+    "../../apps/dashboard/documents/DocumentWorkspace.tsx": {
+      "hand-rolled": {
+        "button": 9,
+        "input": 3
+      }
+    },
+    "../../apps/dashboard/documents/DocumentsPage.tsx": {
+      "hand-rolled": {
+        "select": 1
+      }
+    },
+    "../../apps/dashboard/lib/types.ts": {
+      "raw-value": {
+        "#0EA5E9": 1,
+        "#10B981": 1,
+        "#6366F1": 1,
+        "#8B5CF6": 1,
+        "#EC4899": 1,
+        "#F59E0B": 1
+      }
+    }
+  }
+}

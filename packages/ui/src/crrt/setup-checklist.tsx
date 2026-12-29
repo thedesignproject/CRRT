@@ -18,7 +18,11 @@ type SetupChecklistProps = {
   className?: string;
 };
 
-/** Persistent "Get started" checklist pinned at the bottom of the sidebar. */
+/**
+ * Persistent "Get started" checklist pinned at the bottom of the sidebar.
+ *
+ * @summary Sidebar "Get started" checklist of setup steps.
+ */
 export function SetupChecklist({ steps, currentId, className }: SetupChecklistProps) {
   const current = currentId ?? steps.find((s) => !s.done && !s.optional)?.id;
   const required = steps.filter((s) => !s.optional);

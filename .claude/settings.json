@@ -1,0 +1,11 @@
+{
+  "hooks": {
+    "Stop": [
+      {
+        "hooks": [
+          { "type": "command", "command": "node \"$CLAUDE_PROJECT_DIR/packages/ui/.storybook/ds-lens/gate.mjs\"", "timeout": 300 }
+        ]
+      }
+    ]
+  }
+}

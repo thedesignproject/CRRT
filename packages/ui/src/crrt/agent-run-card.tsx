@@ -36,7 +36,11 @@ type AgentRunCardProps = {
   className?: string;
 };
 
-/** What the agent is doing now, with its mono step log. Violet = agent; amber = a human must look. */
+/**
+ * What the agent is doing now, with its mono step log. Violet = agent; amber = a human must look.
+ *
+ * @summary Agent run card with state and step log; for one comment's status use StatusChip.
+ */
 export function AgentRunCard({ agent, state, title, steps, children, className }: AgentRunCardProps) {
   return (
     <section

@@ -1,5 +1,5 @@
 import { ConnectionStatus, InlineCode, PromptBlock, SetupChecklist, type SetupStep } from '@crrt/ui/crrt'
-import { buttonVariants } from '@crrt/ui/components/button'
+import { Button } from '@crrt/ui/components/button'
 import { ExternalLink } from 'lucide-react'
 import { CHROME_WEB_STORE_URL } from '../lib/chrome-extension'
 import { landingRoute } from '../lib/routes'
@@ -65,13 +65,16 @@ export function ProjectEmptyState({ projectId, onConnectStorybook, storybookConn
               : 'Ask a project manager to add your site’s domain so its feedback lands here.'}
           </p>
           <div className="flex flex-wrap items-center gap-2">
-            <a href={CHROME_WEB_STORE_URL} target="_blank" rel="noopener noreferrer" className={buttonVariants({ variant: 'outline', size: 'sm' })}>
-              Add to Chrome <ExternalLink aria-hidden="true" />
-            </a>
+            {/* Keeps trunk's look for these two (strong label, 10px radius, input border and fill, 16px icon), which neutral stroke and ghost don't. */}
+            <Button asChild intent="neutral" emphasis="stroke" size="sm" className="rounded-10 border-transparent bg-background bg-clip-padding text-foreground shadow-none hover:bg-muted hover:text-foreground dark:border-input dark:bg-input/30 dark:hover:bg-input/50">
+              <a href={CHROME_WEB_STORE_URL} target="_blank" rel="noopener noreferrer">
+                Add to Chrome <ExternalLink aria-hidden="true" className="size-4" />
+              </a>
+            </Button>
             {onOpenSettings && (
-              <button type="button" onClick={onOpenSettings} className={buttonVariants({ variant: 'ghost', size: 'sm' })}>
+              <Button type="button" intent="neutral" emphasis="ghost" size="sm" onClick={onOpenSettings} className="rounded-10 bg-clip-padding text-foreground hover:bg-muted hover:text-foreground dark:hover:bg-muted/50">
                 Add your domain
-              </button>
+              </Button>
             )}
           </div>
         </section>

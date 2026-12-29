@@ -1,0 +1,157 @@
+{
+  "$schema": "https://tdpxl.designproject.io/schema/usage.json",
+  "schemaVersion": 2,
+  "component": "command",
+  "purpose": "Let people type to find and run a command or jump to a place, from a filtered list that stays operable entirely from the keyboard.",
+  "whenToUse": [
+    "A command palette over the whole app: CommandDialog opened from a visible button and, optionally, a Ctrl/Cmd+K shortcut that the application registers.",
+    "Too many actions or destinations to browse in a menu, where typing a few letters is faster than scanning.",
+    "The searchable list inside a picker you compose yourself (for example inside a popover), when a form field is not needed.",
+    "Grouping results (CommandGroup with heading) and showing shortcut hints (CommandShortcut) for frequent commands."
+  ],
+  "whenNotToUse": [
+    "Choosing a value for a form field; use the combobox, which brings the field label, popover and selected value.",
+    "A short list of actions (fewer than about seven) for one object; a dropdown menu is faster to scan than to search.",
+    "The only way to reach important features; palettes are an accelerator for experienced users, so keep visible navigation and buttons.",
+    "Server-side search over large data sets by itself: cmdk filters the items that are rendered; remote results, debouncing and loading are the consumer's job."
+  ],
+  "alternatives": [
+    {
+      "component": "combobox",
+      "reason": "A labelled form field that selects one searchable value."
+    },
+    {
+      "component": "dropdown-menu",
+      "reason": "A small action list without search behind one trigger."
+    },
+    {
+      "component": "menubar",
+      "reason": "Persistent, browsable command groups in a desktop-style editor."
+    },
+    {
+      "component": "dialog",
+      "reason": "A task that needs a form or explanation rather than a list to pick from."
+    }
+  ],
+  "antiPatterns": [
+    "Showing a shortcut in CommandShortcut, or advertising Ctrl/Cmd+K, without registering the key handler; the component binds nothing.",
+    "Opening CommandDialog from a controlled button with no plan for focus return; without a DialogTrigger, the opener must restore focus itself.",
+    "A palette with no CommandEmpty, so an unmatched search shows a blank box with no explanation.",
+    "Relying on CommandDialog's default title ('Command palette') when the dialog does something more specific; the title is the accessible name of both the dialog and the list.",
+    "Adding a second visible label or aria-label on CommandInput that contradicts the dialog title.",
+    "Putting navigation links, forms or other interactive widgets inside items; an item is one option activated with Enter."
+  ],
+  "anatomy": [
+    {
+      "part": "Command",
+      "role": "cmdk root. Owns filtering and the active item; accepts cmdk props such as label, value/onValueChange, shouldFilter, filter and loop."
+    },
+    {
+      "part": "CommandDialog",
+      "role": "Modal wrapper built on Dialog. title and description (with defaults) render a visually hidden DialogTitle/DialogDescription, and title also labels the inner Command. Accepts Dialog root props (open, onOpenChange, defaultOpen); it has no close button."
+    },
+    {
+      "part": "CommandInput",
+      "role": "Search field with role combobox. Keeps real DOM focus while aria-activedescendant points at the active option; placeholder and controlled value/onValueChange come from cmdk."
+    },
+    {
+      "part": "CommandList",
+      "role": "Scrollable listbox of results, bounded in height."
+    },
+    {
+      "part": "CommandEmpty",
+      "role": "Shown only when nothing matches. Exposed as a disabled option so it is announced but cannot be activated."
+    },
+    {
+      "part": "CommandGroup",
+      "role": "Groups items under an optional heading that is announced with them."
+    },
+    {
+      "part": "CommandItem",
+      "role": "One option (role option). Supports value, keywords, disabled and onSelect(value)."
+    },
+    {
+      "part": "CommandSeparator",
+      "role": "Decorative divider between groups, hidden from assistive technology."
+    },
+    {
+      "part": "CommandShortcut",
+      "role": "Plain text span at the end of an item for a shortcut hint. Displays keys only."
+    }
+  ],
+  "interaction": [
+    "Follows the WAI-ARIA APG combobox-with-listbox model: focus stays in the input while Arrow Up/Down move the active option, Home/End jump to the ends, and Enter runs the active item's onSelect.",
+    "Typing filters items by value and keywords and re-ranks them; groups with no matches hide, and the first match becomes active.",
+    "Disabled items are skipped by the arrow keys and cannot be selected; the empty state cannot be activated either.",
+    "In CommandDialog, focus moves into the search input on open and stays inside the dialog (WCAG 2.1.2 is satisfied by Escape); Escape or an outside click closes it.",
+    "A DialogTrigger is not composed by CommandDialog, so when you open it from your own button or a global shortcut, record the opener and return focus to it on close (WCAG 2.4.3).",
+    "Closing the dialog does not clear selection state you own; decide whether the search text resets between openings."
+  ],
+  "responsive": [
+    "The dialog is centered and narrows with the viewport; at 320px the input and results must remain fully visible without horizontal scrolling (WCAG 1.4.10).",
+    "The list scrolls inside a bounded height so the input stays visible; keep the active option scrolled into view and not hidden behind sticky headers (WCAG 2.4.11).",
+    "On touch screens, open the palette from a visible button; a keyboard shortcut alone is unreachable without a hardware keyboard.",
+    "Shortcut hints are noise on touch-only devices; consider hiding CommandShortcut there while keeping the command itself.",
+    "Keep option rows at least 24 CSS pixels tall (WCAG 2.5.8); larger rows help on touch."
+  ],
+  "content": [
+    "Give CommandDialog a title that names the job ('Command palette', 'Change issue status') and a description that says how to use it.",
+    "Write the placeholder as a prompt of what can be found ('Search pages and actions...'), not as the only label.",
+    "Start action items with a verb ('Create project', 'Invite teammate'); name destinations with the page name ('Account settings').",
+    "Write a helpful empty state that suggests what to try next instead of only 'No results'.",
+    "Add keywords for synonyms and common misspellings so people find commands in their own words.",
+    "Keep group headings short nouns ('Go to', 'Actions') and avoid repeating them inside item labels."
+  ],
+  "customization": {
+    "safe": [
+      "Surface, border, radius and shadow of the list and dialog.",
+      "Row height, padding, icon size and group heading style.",
+      "Highlight treatment of the active item, as long as it differs from rest by more than color alone.",
+      "The search icon, placeholder text and empty-state copy.",
+      "Filtering behavior through cmdk's filter or shouldFilter on Command (inline usage)."
+    ],
+    "verify": [
+      {
+        "change": "Text, highlight, heading or placeholder colors",
+        "check": "tdpxl check contrast (item and heading text 4.5:1, active-item indicator 3:1 against the surface)"
+      },
+      {
+        "change": "The input wrapper focus outline",
+        "check": "Keyboard focus stays visible on the input while it holds focus (WCAG 2.4.7)"
+      },
+      {
+        "change": "Opening CommandDialog from a custom control or shortcut",
+        "check": "Focus trapped in the dialog, Escape closes, focus restored to the opener"
+      },
+      {
+        "change": "Dialog width or list max height",
+        "check": "Reflow at 320px and active option not obscured while scrolling (WCAG 1.4.10, 2.4.11)"
+      },
+      {
+        "change": "Row padding or density",
+        "check": "Target size: at least 24x24 CSS pixels per option (WCAG 2.5.8)"
+      },
+      {
+        "change": "Custom filter or remote results",
+        "check": "tdpxl check rules (active descendant stays valid while filtering; empty and disabled results never run actions)"
+      }
+    ]
+  },
+  "ruleRefs": {
+    "component": [
+      "menu-search-keyboard",
+      "real-api"
+    ],
+    "visual": [
+      "theme-parity",
+      "reflow",
+      "content-stress",
+      "text-contrast",
+      "state-meaning",
+      "keyboard-focus",
+      "target-size",
+      "overlay-visibility",
+      "reduced-motion"
+    ]
+  }
+}

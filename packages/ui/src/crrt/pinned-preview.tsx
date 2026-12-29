@@ -12,7 +12,11 @@ type PinnedPreviewProps = {
   className?: string;
 };
 
-/** Browser frame around the reviewed page. The product is the brightest thing on screen. */
+/**
+ * Browser frame around the reviewed page. The product is the brightest thing on screen.
+ *
+ * @summary Browser frame showing the reviewed page with its pin.
+ */
 export function PinnedPreview({ url, href, pin, children, className }: PinnedPreviewProps) {
   return (
     <figure className={cn("overflow-hidden rounded-xl bg-surface-0 ring-1 ring-border", className)}>

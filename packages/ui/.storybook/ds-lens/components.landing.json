@@ -1,0 +1,108 @@
+{
+  "storybookUrl": "http://localhost:6008",
+  "components": {
+    "landing-badge": {
+      "id": "landing-badge",
+      "name": "Badge",
+      "file": "src/design-system/components/badge.tsx",
+      "stories": [
+        {
+          "id": "landing-badge--default"
+        }
+      ]
+    },
+    "landing-button": {
+      "id": "landing-button",
+      "name": "Button",
+      "file": "src/design-system/components/button.tsx",
+      "stories": [
+        {
+          "id": "landing-button--default"
+        }
+      ],
+      "subcomponents": {
+        "IconButton": {}
+      }
+    },
+    "landing-ctagroup": {
+      "id": "landing-ctagroup",
+      "name": "CTAGroup",
+      "file": "src/design-system/components/cta-group.tsx",
+      "stories": [
+        {
+          "id": "landing-ctagroup--default"
+        }
+      ]
+    },
+    "landing-demoframe": {
+      "id": "landing-demoframe",
+      "name": "DemoFrame",
+      "file": "src/design-system/components/demo-frame.tsx",
+      "stories": [
+        {
+          "id": "landing-demoframe--default"
+        }
+      ]
+    },
+    "landing-navlink": {
+      "id": "landing-navlink",
+      "name": "NavLink",
+      "file": "src/design-system/components/nav-link.tsx",
+      "stories": [
+        {
+          "id": "landing-navlink--default"
+        }
+      ]
+    },
+    "landing-pricingcard": {
+      "id": "landing-pricingcard",
+      "name": "PricingCard",
+      "file": "src/design-system/components/pricing-card.tsx",
+      "stories": [
+        {
+          "id": "landing-pricingcard--default"
+        }
+      ]
+    },
+    "landing-sectionintro": {
+      "id": "landing-sectionintro",
+      "name": "SectionIntro",
+      "file": "src/design-system/components/section-intro.tsx",
+      "stories": [
+        {
+          "id": "landing-sectionintro--default"
+        }
+      ]
+    },
+    "landing-segmentedcontrol": {
+      "id": "landing-segmentedcontrol",
+      "name": "SegmentedControl",
+      "file": "src/design-system/components/segmented-control.tsx",
+      "stories": [
+        {
+          "id": "landing-segmentedcontrol--default"
+        }
+      ]
+    },
+    "landing-surface": {
+      "id": "landing-surface",
+      "name": "Surface",
+      "file": "src/design-system/components/surface.tsx",
+      "stories": [
+        {
+          "id": "landing-surface--default"
+        }
+      ]
+    },
+    "landing-themetoggle": {
+      "id": "landing-themetoggle",
+      "name": "ThemeToggle",
+      "file": "src/design-system/components/theme-toggle.tsx",
+      "stories": [
+        {
+          "id": "landing-themetoggle--default"
+        }
+      ]
+    }
+  }
+}

@@ -1,0 +1,4 @@
+interface:
+  display_name: "Create PR"
+  short_description: "Open a draft PR with a plain-language walkthrough"
+  default_prompt: "Use $create-pr to open a draft pull request for my changes."

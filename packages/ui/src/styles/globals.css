@@ -1,6 +1,10 @@
 @import "tailwindcss";
 @import "tw-animate-css";
 
+/* TDPXL's theme mapped onto Studio (TDPXL's CLI owns this file's managed section). Before
+   tokens.css, so Studio's own values win where both define one (charts). */
+@import "./tdpxl.css";
+
 /* Raw design tokens live in the theming seam (white-label). */
 @import "../tokens/tokens.css";
 

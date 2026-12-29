@@ -1,0 +1,132 @@
+{
+  "$schema": "https://tdpxl.designproject.io/schema/usage.json",
+  "schemaVersion": 2,
+  "component": "tooltip",
+  "purpose": "Show a short text description of a control when it is hovered or receives keyboard focus, such as the name of an icon button or its keyboard shortcut.",
+  "whenToUse": [
+    "Reveal the visible name of an icon-only button whose accessible name already comes from aria-label.",
+    "Add a brief clarification or the keyboard shortcut for a control that is already labelled.",
+    "Explain a truncated or abbreviated label in a dense toolbar."
+  ],
+  "whenNotToUse": [
+    "Anything the user must read to succeed, such as form instructions, errors or warnings; keep those visible on the page.",
+    "Interactive content (links, buttons, inputs); a tooltip cannot be focused or operated.",
+    "Rich or long content such as a profile or formatted text; use a hover card or a popover.",
+    "Touch-first interfaces, where tooltips do not appear; the control must be understandable without it."
+  ],
+  "alternatives": [
+    {
+      "component": "hover-card",
+      "reason": "A richer, read-only preview of a link's destination."
+    },
+    {
+      "component": "popover",
+      "reason": "Interactive or longer content the user opens on purpose."
+    },
+    {
+      "component": "field",
+      "reason": "Persistent hint and error text for form controls."
+    }
+  ],
+  "antiPatterns": [
+    "Using the tooltip as the only accessible name of an icon button; the content is exposed as a description (aria-describedby), so the button still needs aria-label.",
+    "Putting links, buttons or any interactive element inside the content.",
+    "Attaching a tooltip to a disabled native button: it receives no pointer or focus events, so the tooltip never appears. Explain the unavailable state in visible text instead.",
+    "Repeating the visible label word for word on a labelled text button; it only adds noise for screen-reader users.",
+    "Long sentences or multiple lines of instructions; keep it to a phrase.",
+    "Wrapping every tooltip in its own TooltipProvider when several sit together; share one provider so moving between them skips the delay."
+  ],
+  "anatomy": [
+    {
+      "part": "TooltipProvider",
+      "role": "Optional shared timing (delayDuration, default 200 ms here; skipDelayDuration). A Tooltip without an explicit provider creates its own with the same default."
+    },
+    {
+      "part": "Tooltip",
+      "role": "Root. Holds open state, uncontrolled or controlled with open and onOpenChange."
+    },
+    {
+      "part": "TooltipTrigger",
+      "role": "The described control, normally a Button through asChild; it keeps its own accessible name."
+    },
+    {
+      "part": "TooltipContent",
+      "role": "Portaled text bubble with the tooltip role and an optional arrow (arrow, default true). Positioned by side and align, offset by sideOffset (default 6). May hold a short title and supporting text."
+    }
+  ],
+  "interaction": [
+    "Opens after the provider delay when a mouse pointer rests on the trigger, and when the trigger receives keyboard focus.",
+    "While open, the content describes the trigger through aria-describedby, so screen readers announce it after the control's name.",
+    "Escape closes it without moving focus (WCAG 1.4.13 dismissible); pressing the trigger, blurring it or moving the pointer away also closes it.",
+    "The pointer can move from the trigger onto the tooltip without it closing, so magnified users can read it (WCAG 1.4.13 hoverable and persistent).",
+    "Within one provider, moving between neighboring triggers opens the next tooltip without waiting for the delay again."
+  ],
+  "responsive": [
+    "Touch input does not open tooltips; on phones and tablets the control must make sense from its icon, label and context alone.",
+    "Keep content to a single short line; long text wraps but must still fit a 320px viewport (WCAG 1.4.10).",
+    "Collision handling flips the tooltip to the opposite side near viewport edges; never rely on one side for meaning.",
+    "Keep icon-only triggers at least 24x24 CSS pixels (WCAG 2.5.8) and the tooltip from covering the next control a user is likely to hover or focus (WCAG 2.4.11)."
+  ],
+  "content": [
+    "One short phrase in sentence case without a trailing period: 'Workspace settings', 'Copy link'.",
+    "For icon buttons, use the same words as the aria-label so what users see and hear matches.",
+    "Show keyboard shortcuts with Kbd after the label ('Bold Ctrl B'); the shortcut must also be bound by the application.",
+    "Add information, not decoration: describe what happens ('Reverts the last change only') rather than restating the label."
+  ],
+  "customization": {
+    "safe": [
+      "Bubble surface, text color, radius, padding and arrow through semantic roles.",
+      "Provider delayDuration and skipDelayDuration for the whole product, kept long enough to avoid flicker while the pointer passes over.",
+      "Default side and sideOffset, keeping collision handling enabled.",
+      "Entry animation, keeping the motion-reduce fallback.",
+      "Hiding the arrow in dense layouts.",
+      "A title and one or two short supporting lines, with a max width that wraps."
+    ],
+    "verify": [
+      {
+        "change": "Bubble background or text color",
+        "check": "tdpxl check contrast (tooltip text 4.5:1 against its own bubble in both themes)"
+      },
+      {
+        "change": "sideOffset, arrow or pointer-events of the content",
+        "check": "Pointer can move from the trigger onto the tooltip without it closing, and Escape dismisses it (WCAG 1.4.13)"
+      },
+      {
+        "change": "Max width or font size",
+        "check": "Reflow at 320px and 200% text size: the tooltip stays fully visible"
+      },
+      {
+        "change": "Animation timing",
+        "check": "Reduced motion respected: the tooltip appears without animation under prefers-reduced-motion"
+      },
+      {
+        "change": "Trigger composition",
+        "check": "tdpxl check rules (overlay-names: the trigger keeps its own accessible name and the tooltip describes it)"
+      },
+      {
+        "change": "Title and supporting text",
+        "check": "Manual: the tooltip stays supplemental; required information is also available without hover"
+      }
+    ]
+  },
+  "ruleRefs": {
+    "component": [
+      "overlay-keyboard",
+      "overlay-names",
+      "overlay-state",
+      "real-api"
+    ],
+    "visual": [
+      "theme-parity",
+      "reflow",
+      "content-stress",
+      "text-contrast",
+      "state-meaning",
+      "keyboard-focus",
+      "target-size",
+      "hover-content",
+      "overlay-visibility",
+      "reduced-motion"
+    ]
+  }
+}

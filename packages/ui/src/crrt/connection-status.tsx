@@ -20,6 +20,8 @@ type ConnectionStatusProps = {
 /**
  * Live check that the agent reached CRRT. Setup is not "done" until a real
  * `list_projects` call lands — the restart hint attacks the most common MCP drop-off.
+ *
+ * @summary Live agent connection state (waiting, connected, failed) during setup.
  */
 export function ConnectionStatus({ state, client, waitingFor, hint = "Not seeing it? Restart the agent session.", message, className }: ConnectionStatusProps) {
   return (

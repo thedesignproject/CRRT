@@ -2,16 +2,14 @@
 
 ## Design Tokens
 
-Source: `branding/CRRT-DESIGN-SYSTEM.md:3-6`, `branding/CRRT-DESIGN-SYSTEM.md:24-190`.
+Source: `packages/ui/src/tokens/tokens.css`, `branding/crrt/tokens.css`, `brain/design/foundations/`, `branding/BRAND.md`.
 
-- Treat `branding/CRRT-DESIGN-SYSTEM.md` as the design source of truth.
-- Use the CRRT token values from `branding/crrt/tokens.css`; never deviate from them.
-- Add new tokens to the token source before using them in implementation.
-- Use the semantic color mapping for theme variables; dark theme is default and light theme is opt-in via `[data-theme="light"]`.
-- Keep typography within its defined roles: Inter for display/body/UI, JetBrains Mono for code/specs/install commands, and VT323 for CRT voice moments.
-- Use the 8-point spacing scale plus the 2px micro step for pixel-aligned details.
-- Use the defined radius, elevation, and motion tokens instead of raw ad hoc values.
-- Render pixel-art images with the documented pixelated/crisp image-rendering settings.
+- Each app has its own tokens, never mixed. The dashboard uses Studio's `packages/ui/src/tokens/tokens.css`, the only place to change a dashboard colour (TDPXL roles map onto it in `packages/ui/src/styles/tdpxl.css`). The landing page and extension use `branding/crrt/tokens.css`.
+- Use token values only; add a token to the app's token file before using it.
+- Themes switch with `[data-theme="light"]` on the root. Every change must work and pass contrast in both themes.
+- Typography follows `brain/design/foundations/typography.md` in the dashboard and `branding/BRAND.md` on brand surfaces. VT323 is only for CRT or agent-voice moments.
+- Use the token scale for spacing, radius, elevation and motion instead of raw values.
+- Render pixel-art images with pixelated rendering (`.crrt-pixelated` or `--crrt-image-rendering`), per `branding/BRAND.md`.
 
 ## UI Feedback Handling
 
@@ -38,12 +36,8 @@ Source: `apps/landing/public/skill.md:3-31`, `apps/landing/public/skill.md:43-55
 
 ## Component Specs
 
-Source: `branding/AGENTIC-DESIGN-SYSTEM.md:3-5`, `branding/AGENTIC-DESIGN-SYSTEM.md:34-55`, `branding/AGENTIC-DESIGN-SYSTEM.md:160-207`.
+Source: `packages/ui/src/components/*.meta.json`, `src/design-system/lib/meta.ts`.
 
-- Convention (rollout in progress): place a `<ComponentName>.meta.ts` file next to each component implementation.
-- Convention (rollout in progress): export one named `meta` constant per meta file; do not use default exports.
-- Convention (rollout in progress): make the meta filename match the component name and end in `.meta.ts`.
-- Convention (rollout in progress): document identity, usage guidance, API props/events/slots, design tokens, composition, behavior/a11y, motion, and examples.
-- Convention (rollout in progress): keep descriptions to one sentence, make `whenToUse` bullets imperative, name alternatives in `whenNotToUse`, list every consumed token, match every prop to the actual component API, and make examples compile.
-- Convention (rollout in progress): when using component meta, filter deprecated and experimental components unless the user opts in, confirm fit from `whenToUse` and `whenNotToUse`, start from the first example, and walk internal dependencies.
-
+- Dashboard (`@crrt/ui`): each TDPXL component has a `<name>.meta.json` next to it (purpose, whenToUse, whenNotToUse, alternatives, antiPatterns and more). Read it before composing a screen. A new component gets one and must pass `bun run tdpxl:check` in `packages/ui`. CRRT patterns in `packages/ui/src/crrt` document themselves with JSDoc and an `@summary`.
+- Landing (`src/design-system`): each component has a `<component>.meta.ts` exporting `meta`, typed by `ComponentMeta` in `src/design-system/lib/meta.ts`. The landing Storybook shows it.
+- Before using a component, confirm the fit from `whenToUse` and `whenNotToUse`, and start from its first example.

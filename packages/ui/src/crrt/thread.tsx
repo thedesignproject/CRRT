@@ -21,7 +21,11 @@ type ThreadProps = {
   className?: string;
 };
 
-/** Comment thread. Agent replies are marked violet and carry their tool calls in mono. */
+/**
+ * Comment thread. Agent replies are marked violet and carry their tool calls in mono.
+ *
+ * @summary Comment thread with agent replies and a reply form.
+ */
 export function Thread({ messages, onReply, className }: ThreadProps) {
   return (
     <section

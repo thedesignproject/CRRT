@@ -1,0 +1,102 @@
+{
+  "$schema": "https://tdpxl.designproject.io/schema/usage.json",
+  "schemaVersion": 2,
+  "component": "spinner",
+  "purpose": "Show that work is in progress when its duration or completion cannot be measured.",
+  "whenToUse": [
+    "Short indeterminate waits, from about one to ten seconds, such as fetching a panel or submitting a form.",
+    "Inside an action that is running, through Button's loading prop, which renders this spinner for you.",
+    "Next to visible status text such as 'Loading comments' in a region that is refreshing."
+  ],
+  "whenNotToUse": [
+    "Work with known progress, such as uploads or multi-step imports.",
+    "Initial page or list loads where the layout is known; a skeleton avoids layout shift.",
+    "Long-running jobs that continue in the background; show a status the user can leave and come back to."
+  ],
+  "alternatives": [
+    {
+      "component": "progress",
+      "reason": "Measurable completion with a value and maximum."
+    },
+    {
+      "component": "skeleton",
+      "reason": "Loading content whose shape is known in advance."
+    },
+    {
+      "component": "button",
+      "reason": "Its loading prop shows the spinner, keeps width and focus and blocks repeated activation."
+    },
+    {
+      "component": "sonner",
+      "reason": "Background work whose result should be reported when it finishes."
+    }
+  ],
+  "antiPatterns": [
+    "Several spinners on screen at once, each announcing 'Loading'; show one per region and hide the others.",
+    "A spinner next to visible loading text without hiding one of them, so screen readers hear the status twice.",
+    "Disabling a button and placing a spinner inside it instead of using Button loading; focus is lost.",
+    "A spinner that never stops when the request fails; replace it with an error and a retry.",
+    "Spinners for waits under about 300ms, which only flash."
+  ],
+  "anatomy": [
+    {
+      "part": "Spinner",
+      "role": "An SVG with role=\"status\", aria-label=\"Loading\" and a spin animation. Size and color come from className (default 16px in the secondary text color role)."
+    }
+  ],
+  "interaction": [
+    "Not focusable and not operable.",
+    "Its role and name are overridable: pass aria-label to say what is loading, or aria-hidden=\"true\" with role and aria-label unset when visible text already announces the status.",
+    "The rotation stops under prefers-reduced-motion (motion-reduce:animate-none); the spinner stays visible as a static icon.",
+    "Mark the region that is updating with aria-busy=\"true\" while the spinner shows, and remove it when content arrives."
+  ],
+  "responsive": [
+    "Size the spinner relative to its context: 16px inline with text and in buttons, 24px or larger centered in a panel.",
+    "Center it in the area that is loading and keep that area's size reserved, so content does not jump when the spinner is replaced.",
+    "On small screens prefer a spinner in the affected region over a full-screen overlay that hides everything else."
+  ],
+  "content": [
+    "Name what is loading: aria-label 'Loading comments' rather than the generic 'Loading' when several regions can load.",
+    "Pair long waits with text that sets expectations, such as 'This can take up to a minute'.",
+    "When work fails, replace the spinner with a message that says what failed and how to retry."
+  ],
+  "customization": {
+    "safe": [
+      "Icon shape, stroke width, size and color role.",
+      "Animation speed and easing.",
+      "Whether loading text sits beside or below the spinner."
+    ],
+    "verify": [
+      {
+        "change": "Spinner color",
+        "check": "tdpxl check contrast (spinner 3:1 against its surface when it is the only loading cue)"
+      },
+      {
+        "change": "Animation",
+        "check": "Reduced motion respected: rotation stops under prefers-reduced-motion; nothing flashes more than three times per second"
+      },
+      {
+        "change": "Default accessible name or role",
+        "check": "Screen reader: exactly one loading announcement per region; decorative spinners are hidden"
+      },
+      {
+        "change": "Color classes",
+        "check": "tdpxl check rules (semantic roles only, no raw color ramps, no dark: classes)"
+      }
+    ]
+  },
+  "ruleRefs": {
+    "component": [
+      "real-api",
+      "spinner-review"
+    ],
+    "visual": [
+      "theme-parity",
+      "reflow",
+      "content-stress",
+      "non-text-contrast",
+      "state-meaning",
+      "reduced-motion"
+    ]
+  }
+}

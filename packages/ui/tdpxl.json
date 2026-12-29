@@ -1,0 +1,12 @@
+{
+  "$schema": "https://tdpxl.designproject.io/schema/config.json",
+  "registry": "https://tdpxl.designproject.io/r",
+  "css": "src/styles/tdpxl.css",
+  "aliases": {
+    "components": ".",
+    "ui": ".",
+    "hooks": "../hooks",
+    "lib": "../lib",
+    "utils": "../lib/utils"
+  }
+}

@@ -1,6 +1,7 @@
 import { Suspense, lazy } from "react";
 import type { Decorator, Preview } from "@storybook/react-vite";
 import "../src/styles/globals.css";
+import { dsLensGlobalTypes, withDsLens } from "./ds-lens/storybook.js";
 
 /**
  * CRRT feedback widget — the pin-and-comment capture surface, mounted on the
@@ -67,6 +68,7 @@ const themeDecorator: Decorator = (Story, ctx) => {
 
 const preview: Preview = {
   globalTypes: {
+    ...dsLensGlobalTypes,
     theme: {
       description: "Studio theme",
       toolbar: {
@@ -89,7 +91,7 @@ const preview: Preview = {
     // Adds the built-in "Code" panel (story source) next to Controls/Actions.
     docs: { codePanel: true },
   },
-  decorators: PROJECT_ID ? [themeDecorator, crrtDecorator(PROJECT_ID)] : [themeDecorator],
+  decorators: PROJECT_ID ? [withDsLens, themeDecorator, crrtDecorator(PROJECT_ID)] : [withDsLens, themeDecorator],
 };
 
 export default preview;

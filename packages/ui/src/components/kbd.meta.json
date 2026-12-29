@@ -1,0 +1,97 @@
+{
+  "$schema": "https://tdpxl.designproject.io/schema/usage.json",
+  "schemaVersion": 2,
+  "component": "kbd",
+  "purpose": "Show the keys of a keyboard shortcut that the application actually supports, inline with text or next to an action.",
+  "whenToUse": [
+    "Teaching a shortcut in help text, onboarding or empty states: 'Open the palette with Ctrl K'.",
+    "A shortcut hint inside a menu item, command palette row or search button.",
+    "A shortcut reference panel that lists actions and their keys."
+  ],
+  "whenNotToUse": [
+    "To register or handle a shortcut; Kbd only renders notation and binds nothing.",
+    "For shortcuts the product has not implemented or that differ by platform and are not adapted.",
+    "As decoration for non-keyboard content such as tags or codes; use Badge or inline code instead."
+  ],
+  "alternatives": [
+    {
+      "component": "badge",
+      "reason": "A short status or category label that is not a key."
+    },
+    {
+      "component": "dropdown-menu",
+      "reason": "Menu items already provide DropdownMenuShortcut for shortcut hints in menus."
+    },
+    {
+      "component": "command",
+      "reason": "Discoverable command search where shortcuts are listed next to each command."
+    }
+  ],
+  "antiPatterns": [
+    "Showing a shortcut that no handler implements; people will press it and nothing happens.",
+    "Showing 'Ctrl' to macOS users or '⌘' to Windows users; adapt the key names to the platform.",
+    "Making the hint part of a button's accessible name so it reads 'Search Control K'; hide the hint with aria-hidden and keep the name as the action.",
+    "Single-character shortcuts without a modifier that cannot be turned off or remapped (WCAG 2.1.4).",
+    "Using Kbd for every mention of a key in long prose so the paragraph becomes hard to read."
+  ],
+  "anatomy": [
+    {
+      "part": "Kbd",
+      "role": "A native <kbd> element styled as a keycap. One key per Kbd."
+    },
+    {
+      "part": "KbdGroup",
+      "role": "An inline span that spaces several Kbd elements for a key combination."
+    }
+  ],
+  "interaction": [
+    "Kbd and KbdGroup are passive and never focusable; there is nothing to press.",
+    "The shortcut behavior lives in the consumer's key handler; keep the notation and the handler in sync.",
+    "When a shortcut hint sits inside a button, the button keeps its own activation; the hint adds no behavior."
+  ],
+  "responsive": [
+    "Keycaps do not wrap internally; in narrow layouts allow the surrounding text to wrap (flex-wrap) so a combination moves to the next line as a unit.",
+    "Shortcut hints are irrelevant on touch-only devices; hide them on small screens when they crowd the action, but keep the action itself.",
+    "In a shortcut list, use a two-column grid with the action shrinking and the keys auto-sized so it reflows at 320 CSS pixels."
+  ],
+  "content": [
+    "Write keys as printed on the keyboard: 'Ctrl', 'Alt', 'Shift', 'Esc', 'Enter', '⌘' on macOS. One key per Kbd.",
+    "For a combination pressed together, group the keys in KbdGroup; for a sequence, put words between them: 'G then I'.",
+    "Name the action first and the keys second: 'Search Ctrl K', not 'Ctrl K to search'.",
+    "Use the same order of modifiers everywhere (for example Ctrl, Alt, Shift, then the key)."
+  ],
+  "customization": {
+    "safe": [
+      "Keycap border, background, radius, shadow and font (mono or the body face).",
+      "Height and padding of the keycap, keeping it aligned with surrounding text.",
+      "Gap between keys in a group, and whether a '+' separator is shown between them."
+    ],
+    "verify": [
+      {
+        "change": "Keycap text or background color",
+        "check": "tdpxl check contrast (key text 4.5:1 against the keycap fill in both themes)"
+      },
+      {
+        "change": "Keycap font size",
+        "check": "Text resize: keys stay legible at 200% zoom and do not clip their label"
+      },
+      {
+        "change": "Color classes",
+        "check": "tdpxl check rules (semantic roles only, no raw color ramps, no dark: classes)"
+      }
+    ]
+  },
+  "ruleRefs": {
+    "component": [
+      "real-api",
+      "kbd-review"
+    ],
+    "visual": [
+      "theme-parity",
+      "reflow",
+      "content-stress",
+      "text-contrast",
+      "state-meaning"
+    ]
+  }
+}

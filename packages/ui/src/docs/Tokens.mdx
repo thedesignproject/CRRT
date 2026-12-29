@@ -1,0 +1,97 @@
+import { Meta } from "@storybook/addon-docs/blocks";
+
+<Meta title="Tokens" />
+
+# Tokens
+
+Studio's tokens live in `src/tokens/tokens.css`, dark-first (`:root` is dark, `[data-theme="light"]` is light). It is the only place a colour is defined. In code use the class or the variable below; raw hex, `rgb()`, arbitrary values (`text-[#333]`) and palette classes (`text-green-700`) are not allowed. Each swatch below is drawn with its token, so it follows the theme toolbar.
+
+## Studio tokens
+
+<table>
+  <thead>
+    <tr><th>Token</th><th>Swatch</th><th>Class</th><th>Use</th></tr>
+  </thead>
+  <tbody>
+    <tr><td><code>--surface-0</code></td><td><span style={{ display: "inline-block", width: 24, height: 16, borderRadius: 4, background: "var(--surface-0)", boxShadow: "inset 0 0 0 1px var(--border)" }} /></td><td><code>bg-surface-0</code></td><td>app canvas</td></tr>
+    <tr><td><code>--surface-1</code></td><td><span style={{ display: "inline-block", width: 24, height: 16, borderRadius: 4, background: "var(--surface-1)", boxShadow: "inset 0 0 0 1px var(--border)" }} /></td><td><code>bg-surface-1</code></td><td>sidebar, toolbars</td></tr>
+    <tr><td><code>--surface-2</code></td><td><span style={{ display: "inline-block", width: 24, height: 16, borderRadius: 4, background: "var(--surface-2)", boxShadow: "inset 0 0 0 1px var(--border)" }} /></td><td><code>bg-surface-2</code></td><td>main panel</td></tr>
+    <tr><td><code>--surface-3</code></td><td><span style={{ display: "inline-block", width: 24, height: 16, borderRadius: 4, background: "var(--surface-3)", boxShadow: "inset 0 0 0 1px var(--border)" }} /></td><td><code>bg-surface-3</code></td><td>raised: cards, agent run</td></tr>
+    <tr><td><code>--surface-4</code></td><td><span style={{ display: "inline-block", width: 24, height: 16, borderRadius: 4, background: "var(--surface-4)", boxShadow: "inset 0 0 0 1px var(--border)" }} /></td><td><code>bg-surface-4</code></td><td>selected row, active nav</td></tr>
+    <tr><td><code>--foreground</code></td><td><span style={{ color: "var(--foreground)" }}>Aa</span></td><td><code>text-foreground</code></td><td>shadcn semantic set</td></tr>
+    <tr><td><code>--card-foreground</code></td><td><span style={{ color: "var(--card-foreground)" }}>Aa</span></td><td><code>text-card-foreground</code></td><td>shadcn semantic set</td></tr>
+    <tr><td><code>--popover-foreground</code></td><td><span style={{ color: "var(--popover-foreground)" }}>Aa</span></td><td><code>text-popover-foreground</code></td><td>shadcn semantic set</td></tr>
+    <tr><td><code>--primary</code></td><td><span style={{ display: "inline-block", width: 24, height: 16, borderRadius: 4, background: "var(--primary)", boxShadow: "inset 0 0 0 1px var(--border)" }} /></td><td><code>bg-primary</code></td><td>carrot</td></tr>
+    <tr><td><code>--primary-foreground</code></td><td><span style={{ color: "var(--primary-foreground)" }}>Aa</span></td><td><code>text-primary-foreground</code></td><td>dark text on carrot (AA)</td></tr>
+    <tr><td><code>--secondary-foreground</code></td><td><span style={{ color: "var(--secondary-foreground)" }}>Aa</span></td><td><code>text-secondary-foreground</code></td><td>shadcn semantic set</td></tr>
+    <tr><td><code>--muted</code></td><td><span style={{ display: "inline-block", width: 24, height: 16, borderRadius: 4, background: "var(--muted)", boxShadow: "inset 0 0 0 1px var(--border)" }} /></td><td><code>bg-muted</code></td><td>shadcn semantic set</td></tr>
+    <tr><td><code>--muted-foreground</code></td><td><span style={{ color: "var(--muted-foreground)" }}>Aa</span></td><td><code>text-muted-foreground</code></td><td>shadcn semantic set</td></tr>
+    <tr><td><code>--accent-foreground</code></td><td><span style={{ color: "var(--accent-foreground)" }}>Aa</span></td><td><code>text-accent-foreground</code></td><td>shadcn semantic set</td></tr>
+    <tr><td><code>--destructive</code></td><td><span style={{ display: "inline-block", width: 24, height: 16, borderRadius: 4, background: "var(--destructive)", boxShadow: "inset 0 0 0 1px var(--border)" }} /></td><td><code>bg-destructive</code></td><td>shadcn semantic set</td></tr>
+    <tr><td><code>--border</code></td><td><span style={{ display: "inline-block", width: 24, height: 16, borderRadius: 4, background: "var(--border)", boxShadow: "inset 0 0 0 1px var(--border)" }} /></td><td><code>bg-border</code></td><td>shadcn semantic set</td></tr>
+    <tr><td><code>--input</code></td><td><span style={{ display: "inline-block", width: 24, height: 16, borderRadius: 4, background: "var(--input)", boxShadow: "inset 0 0 0 1px var(--border)" }} /></td><td><code>bg-input</code></td><td>shadcn semantic set</td></tr>
+    <tr><td><code>--ring</code></td><td><span style={{ display: "inline-block", width: 24, height: 16, borderRadius: 4, background: "var(--ring)", boxShadow: "inset 0 0 0 1px var(--border)" }} /></td><td><code>bg-ring</code></td><td>shadcn semantic set</td></tr>
+    <tr><td><code>--sidebar-foreground</code></td><td><span style={{ color: "var(--sidebar-foreground)" }}>Aa</span></td><td><code>text-sidebar-foreground</code></td><td>shadcn semantic set</td></tr>
+    <tr><td><code>--sidebar-primary</code></td><td><span style={{ display: "inline-block", width: 24, height: 16, borderRadius: 4, background: "var(--sidebar-primary)", boxShadow: "inset 0 0 0 1px var(--border)" }} /></td><td><code>bg-sidebar-primary</code></td><td>shadcn semantic set</td></tr>
+    <tr><td><code>--sidebar-primary-foreground</code></td><td><span style={{ color: "var(--sidebar-primary-foreground)" }}>Aa</span></td><td><code>text-sidebar-primary-foreground</code></td><td>shadcn semantic set</td></tr>
+    <tr><td><code>--sidebar-accent-foreground</code></td><td><span style={{ color: "var(--sidebar-accent-foreground)" }}>Aa</span></td><td><code>text-sidebar-accent-foreground</code></td><td>shadcn semantic set</td></tr>
+    <tr><td><code>--sidebar-border</code></td><td><span style={{ display: "inline-block", width: 24, height: 16, borderRadius: 4, background: "var(--sidebar-border)", boxShadow: "inset 0 0 0 1px var(--border)" }} /></td><td><code>bg-sidebar-border</code></td><td>shadcn semantic set</td></tr>
+    <tr><td><code>--sidebar-ring</code></td><td><span style={{ display: "inline-block", width: 24, height: 16, borderRadius: 4, background: "var(--sidebar-ring)", boxShadow: "inset 0 0 0 1px var(--border)" }} /></td><td><code>bg-sidebar-ring</code></td><td>shadcn semantic set</td></tr>
+    <tr><td><code>--chart-1</code></td><td><span style={{ display: "inline-block", width: 24, height: 16, borderRadius: 4, background: "var(--chart-1)", boxShadow: "inset 0 0 0 1px var(--border)" }} /></td><td><code>bg-chart-1</code></td><td>shadcn semantic set</td></tr>
+    <tr><td><code>--chart-2</code></td><td><span style={{ display: "inline-block", width: 24, height: 16, borderRadius: 4, background: "var(--chart-2)", boxShadow: "inset 0 0 0 1px var(--border)" }} /></td><td><code>bg-chart-2</code></td><td>shadcn semantic set</td></tr>
+    <tr><td><code>--chart-3</code></td><td><span style={{ display: "inline-block", width: 24, height: 16, borderRadius: 4, background: "var(--chart-3)", boxShadow: "inset 0 0 0 1px var(--border)" }} /></td><td><code>bg-chart-3</code></td><td>shadcn semantic set</td></tr>
+    <tr><td><code>--chart-4</code></td><td><span style={{ display: "inline-block", width: 24, height: 16, borderRadius: 4, background: "var(--chart-4)", boxShadow: "inset 0 0 0 1px var(--border)" }} /></td><td><code>bg-chart-4</code></td><td>shadcn semantic set</td></tr>
+    <tr><td><code>--chart-5</code></td><td><span style={{ display: "inline-block", width: 24, height: 16, borderRadius: 4, background: "var(--chart-5)", boxShadow: "inset 0 0 0 1px var(--border)" }} /></td><td><code>bg-chart-5</code></td><td>shadcn semantic set</td></tr>
+    <tr><td><code>--text-strong</code></td><td><span style={{ color: "var(--text-strong)" }}>Aa</span></td><td><code>text-strong</code></td><td>CRRT: text tiers</td></tr>
+    <tr><td><code>--text-body</code></td><td><span style={{ color: "var(--text-body)" }}>Aa</span></td><td><code>text-body</code></td><td>CRRT: text tiers</td></tr>
+    <tr><td><code>--text-subtle</code></td><td><span style={{ color: "var(--text-subtle)" }}>Aa</span></td><td><code>text-subtle</code></td><td>CRRT: text tiers</td></tr>
+    <tr><td><code>--carrot</code></td><td><span style={{ display: "inline-block", width: 24, height: 16, borderRadius: 4, background: "var(--carrot)", boxShadow: "inset 0 0 0 1px var(--border)" }} /></td><td><code>bg-carrot</code></td><td>CRRT: carrot (brand signal)</td></tr>
+    <tr><td><code>--pin</code></td><td><span style={{ display: "inline-block", width: 24, height: 16, borderRadius: 4, background: "var(--pin)", boxShadow: "inset 0 0 0 1px var(--border)" }} /></td><td><code>bg-pin</code></td><td>CRRT: carrot (brand signal)</td></tr>
+    <tr><td><code>--pin-foreground</code></td><td><span style={{ color: "var(--pin-foreground)" }}>Aa</span></td><td><code>text-pin-foreground</code></td><td>CRRT: carrot (brand signal)</td></tr>
+    <tr><td><code>--leaf</code></td><td><span style={{ display: "inline-block", width: 24, height: 16, borderRadius: 4, background: "var(--leaf)", boxShadow: "inset 0 0 0 1px var(--border)" }} /></td><td><code>bg-leaf</code></td><td>CRRT: carrot (brand signal)</td></tr>
+    <tr><td><code>--status-open-fg</code></td><td><span style={{ color: "var(--status-open-fg)" }}>Aa</span></td><td><code>text-status-open-fg</code></td><td>CRRT: comment status (fg on bg)</td></tr>
+    <tr><td><code>--status-open-bg</code></td><td><span style={{ display: "inline-block", width: 24, height: 16, borderRadius: 4, background: "var(--status-open-bg)", boxShadow: "inset 0 0 0 1px var(--border)" }} /></td><td><code>bg-status-open-bg</code></td><td>CRRT: comment status (fg on bg)</td></tr>
+    <tr><td><code>--status-agent-fg</code></td><td><span style={{ color: "var(--status-agent-fg)" }}>Aa</span></td><td><code>text-status-agent-fg</code></td><td>CRRT: comment status (fg on bg)</td></tr>
+    <tr><td><code>--status-agent-bg</code></td><td><span style={{ display: "inline-block", width: 24, height: 16, borderRadius: 4, background: "var(--status-agent-bg)", boxShadow: "inset 0 0 0 1px var(--border)" }} /></td><td><code>bg-status-agent-bg</code></td><td>CRRT: comment status (fg on bg)</td></tr>
+    <tr><td><code>--status-testing-fg</code></td><td><span style={{ color: "var(--status-testing-fg)" }}>Aa</span></td><td><code>text-status-testing-fg</code></td><td>CRRT: comment status (fg on bg)</td></tr>
+    <tr><td><code>--status-testing-bg</code></td><td><span style={{ display: "inline-block", width: 24, height: 16, borderRadius: 4, background: "var(--status-testing-bg)", boxShadow: "inset 0 0 0 1px var(--border)" }} /></td><td><code>bg-status-testing-bg</code></td><td>CRRT: comment status (fg on bg)</td></tr>
+    <tr><td><code>--status-fixed-fg</code></td><td><span style={{ color: "var(--status-fixed-fg)" }}>Aa</span></td><td><code>text-status-fixed-fg</code></td><td>CRRT: comment status (fg on bg)</td></tr>
+    <tr><td><code>--status-fixed-bg</code></td><td><span style={{ display: "inline-block", width: 24, height: 16, borderRadius: 4, background: "var(--status-fixed-bg)", boxShadow: "inset 0 0 0 1px var(--border)" }} /></td><td><code>bg-status-fixed-bg</code></td><td>CRRT: comment status (fg on bg)</td></tr>
+    <tr><td><code>--agent-working</code></td><td><span style={{ display: "inline-block", width: 24, height: 16, borderRadius: 4, background: "var(--agent-working)", boxShadow: "inset 0 0 0 1px var(--border)" }} /></td><td><code>bg-agent-working</code></td><td>CRRT: agent run state</td></tr>
+    <tr><td><code>--agent-paused</code></td><td><span style={{ display: "inline-block", width: 24, height: 16, borderRadius: 4, background: "var(--agent-paused)", boxShadow: "inset 0 0 0 1px var(--border)" }} /></td><td><code>bg-agent-paused</code></td><td>needs a human, for example a Brain rule conflict</td></tr>
+    <tr><td><code>--agent-done</code></td><td><span style={{ display: "inline-block", width: 24, height: 16, borderRadius: 4, background: "var(--agent-done)", boxShadow: "inset 0 0 0 1px var(--border)" }} /></td><td><code>bg-agent-done</code></td><td>CRRT: agent run state</td></tr>
+    <tr><td><code>--agent-idle</code></td><td><span style={{ display: "inline-block", width: 24, height: 16, borderRadius: 4, background: "var(--agent-idle)", boxShadow: "inset 0 0 0 1px var(--border)" }} /></td><td><code>bg-agent-idle</code></td><td>CRRT: agent run state</td></tr>
+    <tr><td><code>--tag-copy-fg</code></td><td><span style={{ color: "var(--tag-copy-fg)" }}>Aa</span></td><td><code>text-tag-copy-fg</code></td><td>CRRT: next-step tags</td></tr>
+    <tr><td><code>--tag-copy-bg</code></td><td><span style={{ display: "inline-block", width: 24, height: 16, borderRadius: 4, background: "var(--tag-copy-bg)", boxShadow: "inset 0 0 0 1px var(--border)" }} /></td><td><code>bg-tag-copy-bg</code></td><td>CRRT: next-step tags</td></tr>
+    <tr><td><code>--tag-layout-fg</code></td><td><span style={{ color: "var(--tag-layout-fg)" }}>Aa</span></td><td><code>text-tag-layout-fg</code></td><td>CRRT: next-step tags</td></tr>
+    <tr><td><code>--tag-layout-bg</code></td><td><span style={{ display: "inline-block", width: 24, height: 16, borderRadius: 4, background: "var(--tag-layout-bg)", boxShadow: "inset 0 0 0 1px var(--border)" }} /></td><td><code>bg-tag-layout-bg</code></td><td>CRRT: next-step tags</td></tr>
+    <tr><td><code>--tag-behavior-fg</code></td><td><span style={{ color: "var(--tag-behavior-fg)" }}>Aa</span></td><td><code>text-tag-behavior-fg</code></td><td>CRRT: next-step tags</td></tr>
+    <tr><td><code>--tag-behavior-bg</code></td><td><span style={{ display: "inline-block", width: 24, height: 16, borderRadius: 4, background: "var(--tag-behavior-bg)", boxShadow: "inset 0 0 0 1px var(--border)" }} /></td><td><code>bg-tag-behavior-bg</code></td><td>CRRT: next-step tags</td></tr>
+  </tbody>
+</table>
+
+Radius: `rounded-md` / `rounded-lg` follow `--radius` (10px). Fonts: `font-sans` (Inter Tight), `font-mono` (JetBrains Mono).
+
+## TDPXL roles
+
+The primitives in `src/components` use TDPXL's role classes (`bg-white-0`, `text-sub-600`). Each role is mapped onto a Studio token in `src/styles/tdpxl.css`, so both name the same colour. Common ones:
+
+<table>
+  <thead>
+    <tr><th>Role</th><th>Studio token</th><th>Use</th></tr>
+  </thead>
+  <tbody>
+    <tr><td><code>white-0</code></td><td><code>--popover</code></td><td>Menus, dialogs, inputs</td></tr>
+    <tr><td><code>weak-50</code></td><td><code>--muted</code></td><td>Hover and keycap fills</td></tr>
+    <tr><td><code>soft-200</code></td><td><code>--border</code></td><td>Borders and rings</td></tr>
+    <tr><td><code>strong-950</code></td><td><code>--foreground</code></td><td>Primary text</td></tr>
+    <tr><td><code>sub-600</code></td><td><code>--muted-foreground</code></td><td>Secondary text</td></tr>
+    <tr><td><code>soft-400</code></td><td><code>--muted-foreground</code></td><td>Tertiary text, placeholders</td></tr>
+    <tr><td><code>primary-base</code></td><td><code>--primary</code></td><td>Carrot actions and focus</td></tr>
+    <tr><td><code>error-base</code></td><td><code>--destructive</code></td><td>Destructive actions</td></tr>
+    <tr><td><code>success-base</code></td><td><code>--status-fixed-fg</code></td><td>Success state</td></tr>
+    <tr><td><code>warning-base</code></td><td><code>--status-testing-fg</code></td><td>Warning state</td></tr>
+  </tbody>
+</table>
+
+Text uses text roles only (`text-strong-950`, `text-sub-600`, `text-soft-400`); surface roles (`weak-*`, `soft-200`, `sub-300`) never colour text.
