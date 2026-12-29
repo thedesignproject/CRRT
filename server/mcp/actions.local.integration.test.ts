@@ -228,7 +228,8 @@ const enabled = process.env.MCP_TEST_LOCAL === '1'
       expect(await sql`select status,implementation_status,claimed_by_agent_id,updated_at from comments where id=${first}`).toEqual(before)
       expect(await sql`select id,event_type,payload from feedback_events where comment_id=${first} order by id`).toEqual(eventsBefore)
     } finally {
-      await sql.unsafe(`DROP TRIGGER IF EXISTS ${trigger} ON public.feedback_events; DROP FUNCTION IF EXISTS public.${trigger}();`)
+      // Takes the trigger with it. On Supabase, DROP TRIGGER would also lock auth.users and deadlock with other test files.
+      await sql.unsafe(`DROP FUNCTION IF EXISTS public.${trigger}() CASCADE`)
     }
     const retried = await call('set_feedback_status', change)
     expect(retried.isError, JSON.stringify(retried)).not.toBe(true)
