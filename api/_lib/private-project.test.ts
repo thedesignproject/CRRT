@@ -13,9 +13,9 @@ beforeEach(() => {
 })
 it('copies old images, records recovery state, deletes public objects and clears public links', async () => {
   await protectProjectScreenshots('p')
-  expect(storage.upload).toHaveBeenCalledWith('widget/p/c', expect.any(Blob), { contentType: 'image/png', upsert: true })
+  expect(storage.upload).toHaveBeenCalledWith('widget/c', expect.any(Blob), { contentType: 'image/png', upsert: true })
   expect(storage.remove).toHaveBeenCalledWith(['p/a.png'])
-  expect(query.update).toHaveBeenCalledWith({ screenshot_storage_path: 'widget/p/c' })
+  expect(query.update).toHaveBeenCalledWith({ screenshot_storage_path: 'widget/c' })
   expect(query.update).toHaveBeenCalledWith({ image_url: null })
 })
 it('retries removal without copying twice, and skips comments without images', async () => {
@@ -51,4 +51,36 @@ it('drains remaining public images without skipping rows when comments are delet
   await protectProjectScreenshots('p')
   expect(query.range).toHaveBeenNthCalledWith(2, 0, 99)
   expect(query.not).toHaveBeenCalledWith('image_url', 'is', null)
+})
+
+it.each(['p', 'MyApp', 'acme.com', 'my app'])('stores a copy named after the comment for project %s, and a retry reuses it', async (key) => {
+  const old = `${key}/a.png`
+  const stored = { ...row, image_url: encodeURI(`https://local.test/storage/v1/object/public/feedback-images/${old}`) }
+  query.update.mockImplementation((change: object) => { Object.assign(stored, change); return query })
+  query.then = (yes: any) => Promise.resolve({ data: [stored], error: null }).then(yes)
+  storage.remove.mockResolvedValueOnce({ error: new Error('failed') })
+  await expect(protectProjectScreenshots(key)).rejects.toThrow('Could not remove')
+  await protectProjectScreenshots(key)
+  expect(storage.download.mock.calls).toEqual([[old]])
+  expect(storage.upload.mock.calls.map(([path]: [string]) => path)).toEqual(['widget/c'])
+  expect(storage.remove.mock.calls).toEqual([[[old]], [[old]]])
+  expect(stored).toMatchObject({ image_url: null, screenshot_storage_path: 'widget/c' })
+})
+it('keeps an existing stored path when finishing an earlier run', async () => {
+  query.then = (yes: any) => Promise.resolve({ data: [{ ...row, screenshot_storage_path: 'widget/p/c' }], error: null }).then(yes)
+  await protectProjectScreenshots('p')
+  expect(storage.upload).not.toHaveBeenCalled()
+  expect(query.update.mock.calls).toEqual([[{ image_url: null }]])
+})
+it.each([
+  ['p', 'p/%2e%2e%2fother/a.png'], ['p', 'p/%2E%2E%2Fother%2Fa.png'], ['p', 'p/x%2f..%2f..%2fa.png'], ['p', 'p/a.png%3Fx'], ['p', 'p/a.png%23x'], ['p', 'p/%252e%252e/a.png'],
+  ['..', '..%2fa.png'], ['../feedback-images', '..%2ffeedback-images%2fa.png'], ['q?x', 'q%3Fx/a.png'], ['h#x', 'h%23x/a.png'], ['%2e%2e/x', '%252e%252e/x/a.png'],
+])('accepts only plain image paths inside the project', async (key, path) => {
+  for (const screenshot_storage_path of [null, 'widget/p/c']) {
+    query.then = (yes: any) => Promise.resolve({ data: [{ ...row, screenshot_storage_path, image_url: `https://local.test/storage/v1/object/public/feedback-images/${path}` }], error: null }).then(yes)
+    await expect(protectProjectScreenshots(key)).rejects.toThrow('Screenshot is outside this project')
+  }
+  expect(storage.download).not.toHaveBeenCalled()
+  expect(storage.upload).not.toHaveBeenCalled()
+  expect(storage.remove).not.toHaveBeenCalled()
 })

@@ -1,9 +1,15 @@
 // @vitest-environment node
 import { randomUUID } from 'node:crypto'
+import { readFileSync } from 'node:fs'
 import postgres from 'postgres'
 import { afterAll, describe, expect, it, vi } from 'vitest'
-import { acceptInvite } from '../api/_lib/store.js'
+import { acceptInvite, createInvite, removeProjectMember } from '../api/_lib/store.js'
 import { assertLocalMcpTargets } from '../server/mcp/local-test-targets'
+import { memberRemovalInvitesSql } from './schema'
+
+it('ships the member removal function from the schema source', () => {
+  expect(readFileSync('db/migrations/0062_member_removal_invites.sql', 'utf8').trim()).toBe(memberRemovalInvitesSql.trim())
+})
 
 const local = process.env.MCP_TEST_LOCAL === '1'
 describe.skipIf(!local)('invite acceptance on local Supabase', () => {
@@ -122,5 +128,143 @@ describe.skipIf(!local)('invite acceptance on local Supabase', () => {
       connection.release()
     }
     await expectPending(input)
+  })
+
+  // A current member with an admin invite that is still pending.
+  async function invitedMember(options?: Parameters<typeof fixture>[0]) {
+    const input = await fixture(options)
+    await sql`insert into public.project_members (project_key, user_id, role) values (${input.project}, ${input.recipient.id}, 'member')`
+    await sql`update public.project_invites set role = 'admin' where project_key = ${input.project}`
+    return input
+  }
+
+  const invites = async (project: string) => (await sql`
+    select email from public.project_invites where project_key = ${project} order by email`).map((row) => row.email)
+  const memberRole = async (project: string, user: string) => (await sql`
+    select role from public.project_members where project_key = ${project} and user_id = ${user}`)[0]?.role
+  const seats = async (owner: string) => (await sql`
+    select count(*)::int as count from public.cloud_internal_identities(${owner})`)[0].count
+
+  // Commits `first` only once `second`, on its own connection, is waiting for it.
+  async function overlap(first: (tx: postgres.ISql) => Promise<unknown>, second: (db: postgres.ISql) => Promise<unknown>) {
+    const connection = await sql.reserve()
+    try {
+      const [{ pid }] = await connection`select pg_backend_pid() as pid`
+      const { result } = await sql.begin(async (tx) => {
+        await first(tx)
+        const result = Promise.allSettled([second(connection)])
+        await vi.waitFor(async () => {
+          const [{ waiting }] = await tx`select pg_backend_pid() = any(pg_blocking_pids(${pid})) as waiting`
+          expect(waiting).toBe(true)
+        })
+        return { result }
+      })
+      return (await result)[0]
+    } finally {
+      connection.release()
+    }
+  }
+  const remove = ({ project, owner, recipient }: Awaited<ReturnType<typeof fixture>>) => (db: postgres.ISql) =>
+    db`select public.remove_project_member(${project}, ${owner.id}, ${recipient.id}) as status`
+  const accept = ({ project, recipient }: Awaited<ReturnType<typeof fixture>>) => (db: postgres.ISql) =>
+    db`select public.accept_project_invite_with_seat(${recipient.id}, ${recipient.email}, ${project})`
+
+  it.each([true, false])('cancels only the removed member\'s invite (confirmed email: %s)', async (confirmed) => {
+    const input = await invitedMember({ confirmed })
+    const { project, owner, inviter, recipient } = input
+    const other = await invitedMember()
+    await sql`update auth.users set email = upper(email) where id = ${recipient.id}`
+    await sql`insert into public.project_invites (project_key, email, invited_by)
+      values (${project}, ${other.recipient.email}, ${inviter.id}), (${other.project}, ${recipient.email}, ${other.inviter.id})`
+    expect(await seats(owner.id)).toBe(4)
+
+    await expect(removeProjectMember(project, owner.id, recipient.id)).resolves.toBe(true)
+
+    expect(await invites(project)).toEqual([other.recipient.email])
+    expect(await invites(other.project)).toEqual([other.recipient.email, recipient.email].sort())
+    expect(await seats(owner.id)).toBe(3)
+    await sql`update auth.users set email_confirmed_at = now() where id = ${recipient.id}`
+    await expect(acceptInvite(recipient.id, recipient.email, project)).rejects.toThrow('not_found')
+    expect(await memberRole(project, recipient.id)).toBeUndefined()
+
+    await createInvite({ projectKey: project, email: recipient.email, role: 'guest', invitedBy: inviter.id })
+    await expect(acceptInvite(recipient.id, recipient.email, project)).resolves.toBe(inviter.id)
+    expect(await memberRole(project, recipient.id)).toBe('guest')
+  })
+
+  it('keeps invites when the removal is refused', async () => {
+    const input = await invitedMember()
+    const { project, owner, inviter, recipient } = input
+    const outsider = await user()
+    await sql`insert into public.project_invites (project_key, email, invited_by)
+      values (${project}, ${owner.email}, ${inviter.id}), (${project}, ${outsider.email}, ${inviter.id})`
+    const before = await invites(project)
+    expect(before).toHaveLength(3)
+
+    await expect(removeProjectMember(project, recipient.id, recipient.id)).rejects.toThrow('forbidden')
+    await expect(removeProjectMember(project, inviter.id, owner.id)).rejects.toThrow('owner_protected')
+    await expect(removeProjectMember(project, inviter.id, outsider.id)).resolves.toBe(false)
+    expect(await invites(project)).toEqual(before)
+
+    const [comment] = await sql`insert into public.comments (project_id, comment, status, github_issue_lease_token, github_issue_lease_expires_at)
+      values (${project}, 'busy', 'approved', ${randomUUID()}, now() + interval '1 hour') returning id`
+    await expect(removeProjectMember(project, owner.id, recipient.id)).rejects.toThrow('github_issue_creation_in_progress')
+    await sql`update public.comments set github_issue_lease_token = null, github_issue_lease_expires_at = null where id = ${comment.id}`
+    const [work] = await sql`insert into public.comment_external_work (comment_id, project_id, provider, state, lease_token, lease_expires_at, uncertain_at)
+      values (${comment.id}, ${project}, 'linear', 'creating', ${randomUUID()}, now(), now()) returning id`
+    await expect(removeProjectMember(project, owner.id, recipient.id)).rejects.toThrow('tracker_dispatch_in_progress')
+    await sql`update public.comment_external_work set uncertain_at = null where id = ${work.id}`
+    const [batch] = await sql`insert into public.comment_email_batches (delivery_id, batch_index, body, expires_at, lease_token)
+      values (${comment.id}, 0, '{}', now() + interval '1 hour', ${randomUUID()}) returning id`
+    try {
+      await expect(removeProjectMember(project, owner.id, recipient.id)).rejects.toThrow('feedback_delivery_in_progress')
+    } finally {
+      await sql`delete from public.comment_email_batches where id = ${batch.id}`
+    }
+    expect(await invites(project)).toEqual(before)
+    expect(await memberRole(project, recipient.id)).toBe('member')
+  })
+
+  it('rejects an acceptance that waited for the removal', async () => {
+    const input = await invitedMember()
+    expect(await overlap(remove(input), accept(input))).toMatchObject({ status: 'rejected', reason: { message: 'not_found' } })
+    expect(await memberRole(input.project, input.recipient.id)).toBeUndefined()
+    expect(await invites(input.project)).toEqual([])
+  })
+
+  it('removes a member whose acceptance it waited for', async () => {
+    const input = await fixture()
+    expect(await overlap(accept(input), remove(input))).toMatchObject({ status: 'fulfilled', value: [{ status: 'removed' }] })
+    expect(await memberRole(input.project, input.recipient.id)).toBeUndefined()
+    expect(await invites(input.project)).toEqual([])
+  })
+
+  it('cancels an invite committed while the removal waited', async () => {
+    const input = await invitedMember()
+    const { project, inviter, recipient } = input
+    await sql`delete from public.project_invites where project_key = ${project}`
+    const invite = (db: postgres.ISql) => db`insert into public.project_invites (project_key, email, role, invited_by)
+      values (${project}, ${recipient.email}, 'admin', ${inviter.id})`
+    expect(await overlap(invite, remove(input))).toMatchObject({ status: 'fulfilled', value: [{ status: 'removed' }] })
+    expect(await invites(project)).toEqual([])
+  })
+
+  it('does not raise the role of an existing member', async () => {
+    const { project, recipient } = await invitedMember()
+    await acceptInvite(recipient.id, recipient.email, project)
+    expect(await memberRole(project, recipient.id)).toBe('member')
+    expect(await invites(project)).toEqual([])
+  })
+
+  it('keeps the removal functions limited to the service role', async () => {
+    expect(await sql`
+      select p.proname as name, p.prosecdef as definer, r.role
+      from pg_proc p cross join (values ('public'), ('anon'), ('authenticated'), ('service_role')) r(role)
+      where p.pronamespace = 'public'::regnamespace and p.proname like 'remove_project_member%'
+        and has_function_privilege(r.role, p.oid, 'EXECUTE')
+      order by p.proname`).toEqual([
+      { name: 'remove_project_member', definer: false, role: 'service_role' },
+      { name: 'remove_project_member_unfenced', definer: true, role: 'service_role' },
+    ])
   })
 })

@@ -4,6 +4,7 @@ import { parseCommentTarget } from './anchor.js'
 import { reserveExtensionComment } from './extension-comment-limit.js'
 import { uploadExtensionScreenshot } from './extension-screenshot-upload.js'
 import { processExtensionImageCleanup } from './extension-image-cleanup.js'
+import { signScreenshot } from './screenshot-storage.js'
 import { fromLegacyStatus } from './status.js'
 import type { FeedbackVisibility, ProjectRole } from './project-capabilities.js'
 
@@ -279,7 +280,7 @@ export function parseScreenshot(input: unknown) {
 async function serialize(client: SupabaseClient, row: CommentRow, viewerUserId?: string): Promise<ExtensionComment> {
   let screenshotUrl: string | null = row.image_url ?? null
   if (row.screenshot_storage_path) {
-    const { data, error } = await client.storage.from(BUCKET).createSignedUrl(row.screenshot_storage_path, 300)
+    const { data, error } = await signScreenshot(client, row.screenshot_storage_path)
     // A retried DELETE can leave a row after its image was already removed.
     if (error && error.message !== 'Object not found') throw new Error(`Screenshot signing failed: ${error.message}`)
     screenshotUrl = data?.signedUrl ?? null

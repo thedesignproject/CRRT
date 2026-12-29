@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { parsePlanFailure } from './billing/plan-errors.js'
 import { getPrivilegedHeaders, getServiceSupabase } from './supabase.js'
 import { issueScreenshotUrl } from './issue-screenshot.js'
+import { signScreenshot } from './screenshot-storage.js'
 import {
   AdminQueryError,
   decodeAdminCursor,
@@ -391,7 +392,7 @@ async function mapProjectCommentWithPrivateImage(
 ) {
   const comment = includeExternalWork ? mapProjectComment(row) : mapComment(row)
   if (!row.screenshot_storage_path) return comment
-  const { data, error } = await client.storage.from('extension-feedback-images').createSignedUrl(row.screenshot_storage_path, 300)
+  const { data, error } = await signScreenshot(client, row.screenshot_storage_path)
   if (error && error.message !== 'Object not found') throw new Error(`Screenshot signing failed: ${error.message}`)
   return { ...comment, imageUrl: data?.signedUrl ?? null }
 }
