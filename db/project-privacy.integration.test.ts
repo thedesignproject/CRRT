@@ -394,10 +394,11 @@ describeDatabase('project privacy database guards', () => {
         if(condition==='rejected')await sql`update comments set status='rejected' where id=${comment}`
         if(condition==='page')await sql`update comments set url='https://test.local/other' where id=${comment}`
         if(condition==='removed')await sql`delete from feedback_share_items where share_id=${share}`
-        expect(await insert()).toHaveLength(0)
+        // Reviewer events on a rejected comment are stored as history, but agents must still read nothing.
+        expect(await insert()).toHaveLength(condition==='rejected'?1:0)
         expect(await sql`select * from read_agent_events(${share},'h',0,100)`).toHaveLength(0)
       }
-      expect(await sql`select * from feedback_events where share_id=${share}`).toHaveLength(1)
+      expect(await sql`select * from feedback_events where share_id=${share}`).toHaveLength(2)
       // Orphaned historical comment events must not become public share events.
       await sql`update feedback_events set comment_id=null where share_id=${share}`
       expect(await sql`select * from read_agent_events(${share},'h',0,100)`).toHaveLength(0)

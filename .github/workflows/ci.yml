@@ -88,6 +88,11 @@ jobs:
         run: bun run local:up
       - name: Exercise real MCP OAuth, RLS, dashboard upgrades and writes
         run: bun run test:mcp:local
+      - name: Run the remaining database tests
+        # They empty the database, so they run after the tests above.
+        env:
+          LOCAL_DB_DISPOSABLE: '1'
+        run: bun run test:db:local
       - name: Build and verify packaged MCP function
         run: |
           bun run build:landing

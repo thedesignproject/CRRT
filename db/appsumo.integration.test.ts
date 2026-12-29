@@ -10,7 +10,12 @@ afterAll(async () => { await sql?.end() })
 
 integration('AppSumo redemption on Postgres', () => {
   const prefix = `it-${randomUUID()}-`
-  beforeAll(async () => { await sql!`insert into cloud_plan_settings(id,enabled) values (1,true) on conflict (id) do update set enabled=true` })
+  let cloudEnabled = false
+  beforeAll(async () => {
+    cloudEnabled = (await sql!`select enabled from cloud_plan_settings where id=1`)[0]?.enabled ?? false
+    await sql!`insert into cloud_plan_settings(id,enabled) values (1,true) on conflict (id) do update set enabled=true`
+  })
+  afterAll(async () => { await sql!`update cloud_plan_settings set enabled=${cloudEnabled} where id=1` })
   async function user() {
     const id = randomUUID()
     await sql!`insert into auth.users(id,email) values (${id},${id + '@appsumo.test'})`
