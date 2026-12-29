@@ -421,6 +421,20 @@
       "when": 1798402463204,
       "tag": "0059_widget_session_account_guard",
       "breakpoints": true
+    },
+    {
+      "idx": 60,
+      "version": "7",
+      "when": 1798443631394,
+      "tag": "0060_backend_function_grants",
+      "breakpoints": true
+    },
+    {
+      "idx": 61,
+      "version": "7",
+      "when": 1798445263837,
+      "tag": "0061_backend_function_grants_check",
+      "breakpoints": true
     }
   ]
 }
