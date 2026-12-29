@@ -208,6 +208,110 @@ describe.skipIf(!local)('document ownership on local Supabase', () => {
     await expect(command(creator)).rejects.toThrow('forbidden')
   })
 
+  it('answers a repeated delete the same through the API and the database', async () => {
+    const { key, docs, people: { owner, creator } } = await fixture(), id = docs.private
+    const input = { action: 'delete', id, key: randomUUID(), expectedVersion: (await row(id)).version, userRequested: true }
+    const receipt = await executeDocument(input, creator)
+    expect(await executeDocument(input, creator)).toEqual(receipt)
+    await expect(executeDocument({ ...input, expectedVersion: 99 }, creator)).rejects.toMatchObject({ status: 409, message: 'idempotency_conflict' })
+
+    await removeProjectMember(key, owner.userId, creator.userId)
+    await expect(executeDocument(input, creator)).rejects.toMatchObject({ status: 403 })
+    await expect(sql`select document_command(${creator.userId}::uuid,${id}::uuid,'delete',${sql.json(input)},${input.key},'any')`).rejects.toThrow('forbidden')
+    await expect(executeDocument({ ...input, key: randomUUID() }, creator)).rejects.toMatchObject({ status: 404 })
+    await join(key, creator, 'member')
+    expect(await executeDocument(input, creator)).toEqual(receipt)
+  })
+
+  /** Saves documents directly, for tests that need many. Later ones sort first. */
+  const insertDocuments = (rows: { creator: Person; project: string | null; title: string; mode?: string; published?: boolean; archived?: boolean; invited?: Person }[]) => sql.begin(async (tx) => {
+    const base = Date.now()
+    const saved = rows.map((r, index) => ({ id: randomUUID(), project_id: r.project, access_mode: r.mode ?? 'private', title: r.title, body: 'Draft', created_by: r.creator.userId,
+      published_revision: r.published ? 1 : null, archived: Boolean(r.archived), sharing: (r.mode ?? 'private') !== 'private', password_hash: r.mode === 'password' ? 'made:up' : null, updated_at: new Date(base + index) }))
+    await tx`insert into documents ${tx(saved)}`
+    const revisions = saved.filter((d) => d.published_revision).map((d) => ({ document_id: d.id, number: 1, title: `Published ${d.title}`, body: 'Published', summary: 'First', actor_id: d.created_by }))
+    if (revisions.length) await tx`insert into document_revisions ${tx(revisions)}`
+    const invites = saved.flatMap((d, index) => rows[index].invited ? [{ document_id: d.id, email: rows[index].invited!.email }] : [])
+    if (invites.length) await tx`insert into document_invites ${tx(invites)}`
+    return saved.map((d) => d.id)
+  })
+  const list = async (who: Person, fields: object) => {
+    const pages: { titles: string[]; nextOffset: number | null }[] = []
+    const documents: NonNullable<Awaited<ReturnType<typeof executeDocument>>['documents']> = []
+    let offset: number | null = 0
+    while (offset !== null) {
+      const page = await executeDocument({ action: 'list', offset, ...fields }, who)
+      documents.push(...page.documents!)
+      pages.push({ titles: page.documents!.map((d) => d.title), nextOffset: page.nextOffset! })
+      offset = page.nextOffset!
+    }
+    return { documents, pages }
+  }
+
+  it.each([49, 50])('gives no sign of %i hidden drafts in a list', async (count) => {
+    const [owner, member] = await Promise.all([person(), person()])
+    const key = await project([[owner, 'owner'], [member, 'member']])
+    const hidden = Array.from({ length: count }, (_, index) => ({ creator: member, project: key, title: `Hidden ${index}` }))
+    await insertDocuments(hidden)
+    for (const fields of [{ projectId: key }, { projectId: key, scope: 'all' }, { scope: 'all' }]) expect((await list(owner, fields)).pages).toEqual([{ titles: [], nextOffset: null }])
+
+    const [visible] = await insertDocuments([{ creator: member, project: key, title: 'Shared', mode: 'project' }])
+    await sql`update documents set updated_at='2020-01-01' where id=${visible}`
+    for (const fields of [{ projectId: key }, { scope: 'all' }]) expect((await list(owner, fields)).pages).toEqual([{ titles: ['Shared'], nextOffset: null }])
+  })
+
+  it('pages through visible documents in order when hidden ones lie between them', async () => {
+    const [owner, member] = await Promise.all([person(), person()])
+    const key = await project([[owner, 'owner'], [member, 'member']])
+    await insertDocuments(Array.from({ length: 240 }, (_, index) => ({ creator: member, project: key, title: `${index}`, mode: index % 2 ? 'private' : 'project' })))
+    const visible = Array.from({ length: 120 }, (_, index) => `${238 - 2 * index}`)
+    for (const fields of [{ projectId: key }, { scope: 'all' }]) {
+      const { pages } = await list(owner, fields)
+      expect(pages.map((page) => page.nextOffset)).toEqual([50, 100, null])
+      expect(pages.flatMap((page) => page.titles)).toEqual(visible)
+    }
+  })
+
+  it('lists documents from any number of former creators', async () => {
+    const owner = await person(), key = await project([[owner, 'owner']])
+    const creators = Array.from({ length: 1200 }, () => ({ userId: randomUUID(), email: `${randomUUID()}@ownership.test` }))
+    users.push(...creators.map((who) => who.userId))
+    await sql`insert into auth.users ${sql(creators.map((who) => ({ id: who.userId, email: who.email })))}`
+    await insertDocuments(creators.map((creator, index) => ({ creator, project: key, title: `${index}` })))
+    for (const fields of [{ projectId: key }, { scope: 'all' }]) {
+      const { documents } = await list(owner, fields)
+      expect(documents.map((d) => d.title)).toEqual(creators.map((_, index) => `${1199 - index}`))
+      expect(documents.every((d) => d.canManage)).toBe(true)
+    }
+  })
+
+  it('lists exactly what the rule for single documents allows, in every combination', { timeout: 60_000 }, async () => {
+    const people = await Promise.all(Array.from({ length: 9 }, person))
+    const [owner, admin, member, guest, adminCreator, memberCreator, guestCreator, goneCreator, outsider] = people
+    const roles: [Person, string][] = [[admin, 'admin'], [member, 'member'], [guest, 'guest'], [adminCreator, 'admin'], [memberCreator, 'member'], [guestCreator, 'guest']]
+    const key = await project([[owner, 'owner'], ...roles]), elsewhere = await project([[goneCreator, 'owner'], [admin, 'guest']])
+    const ids = await insertDocuments([key, elsewhere, null].flatMap((projectId) => [adminCreator, memberCreator, guestCreator, goneCreator].flatMap((creator) =>
+      ['private', 'project', 'link', 'password'].filter((mode) => projectId || mode !== 'project').flatMap((mode) => [true, false].flatMap((published) => [true, false].map((archived, index) =>
+        ({ creator, project: projectId, title: `${mode} ${published} ${archived}`, mode, published, archived, invited: [outsider, guest, member, goneCreator][(index + Number(published) * 2) % 4] })))))))
+    const created = await sql`select id,created_by,project_id from documents where id=any(${ids}) order by updated_at desc,id`
+    const invited = await sql`select document_id as id,email from document_invites where document_id=any(${ids})`
+    for (const who of people) {
+      const single = (await Promise.all(created.map(async (d) => {
+        const read = await executeDocument({ action: 'read', id: d.id }, who).catch((error) => { expect([403, 404]).toContain(error.status); return null })
+        return read ? [{ ...d, view: { ...read.document!, body: '' } }] : []
+      }))).flat()
+      const views = (rows: typeof single) => rows.map((d) => d.view)
+      const personal = (id: string, creator: string) => creator === who.userId || invited.some((invite) => invite.id === id && invite.email === who.email)
+      expect((await list(who, { scope: 'all' })).documents).toEqual(views(single))
+      expect((await list(who, { scope: 'mine' })).documents).toEqual(views(single.filter((d) => d.created_by === who.userId)))
+      expect((await list(who, {})).documents).toEqual(views(single.filter((d) => personal(d.id, d.created_by))))
+      if (who !== goneCreator && who !== outsider) {
+        expect((await list(who, { projectId: key })).documents).toEqual(views(single.filter((d) => d.project_id === key)))
+        expect((await list(who, { projectId: key, scope: 'mine' })).documents).toEqual(views(single.filter((d) => d.project_id === key && d.created_by === who.userId)))
+      }
+    }
+  })
+
   it('does not let an admin of another project claim a document by naming that project', async () => {
     const { docs, people: { creator, outsider } } = await fixture()
     const elsewhere = await project([[outsider, 'owner']])
@@ -269,25 +373,29 @@ describe.skipIf(!local)('document ownership on local Supabase', () => {
     db`select remove_project_member(${key},${owner.userId},${who.userId}) as status`
   const refusal = { status: 'rejected', reason: { message: 'forbidden' } }
 
-  it.each([
+  const demote = (key: string, owner: Person, who: Person) => (db: postgres.ISql) =>
+    db`select change_project_member_role(${key},${owner.userId},${who.userId},'guest')->>'status' as status`
+
+  describe.each([['removal', remove, 'removed'], ['demotion', demote, 'updated']] as const)('%s', (_name, end, status) => it.each([
     ['save', { title: 'Saved', body: 'Saved' }], ['publish', { summary: 'Published' }], ['sharing', { accessMode: 'link' }],
     ['invite', { email: 'late@ownership.test' }], ['archive', { archived: true }], ['delete', {}], ['assign', { projectId: null }],
-  ])('orders a removal and an overlapping %s', async (action, fields) => {
+  ])('is ordered with an overlapping %s', async (action, fields) => {
     const [owner, creator, invited] = await Promise.all([person(), person(), person()])
     const key = await project([[owner, 'owner'], [creator, 'member']])
-    for (const removalFirst of [true, false]) {
-      await sql`insert into project_members(project_key,user_id,role) values(${key},${creator.userId},'member') on conflict do nothing`
+    for (const endFirst of [true, false]) {
+      await sql`insert into project_members(project_key,user_id,role) values(${key},${creator.userId},'member') on conflict(project_key,user_id) do update set role='member'`
       const id = await document(creator, key, 'private', invited), before = await row(id)
       const work = command(creator, id, action, { expectedVersion: before.version, ...fields })
-      if (removalFirst) {
-        expect(await overlap(remove(key, owner, creator), work)).toMatchObject(refusal)
+      if (endFirst) {
+        expect(await overlap(end(key, owner, creator), work)).toMatchObject(refusal)
         expect(await row(id)).toEqual(before)
       } else {
-        expect(await overlap(work, remove(key, owner, creator))).toMatchObject({ status: 'fulfilled', value: [{ status: 'removed' }] })
+        expect(await overlap(work, end(key, owner, creator))).toMatchObject({ status: 'fulfilled', value: [{ status }] })
         expect(await row(id)).not.toEqual(before)
+        if (action === 'save') await expect(sql.begin(command(creator, id, 'save', { expectedVersion: 1, title: 'No', body: 'No' }))).rejects.toThrow('forbidden')
       }
     }
-  })
+  }))
 
   it('applies the rules of the project a document ends up in when a move and a removal overlap', async () => {
     const [ownerA, ownerB, creator, invited] = await Promise.all([person(), person(), person(), person()])
@@ -344,8 +452,8 @@ describe.skipIf(!local)('document ownership on local Supabase', () => {
     expect(await sql`
       select p.proname as name, r.role
       from pg_proc p cross join (values ('public'), ('anon'), ('authenticated'), ('service_role')) r(role)
-      where p.pronamespace = 'public'::regnamespace and p.proname in ('document_command', 'departed_document_creators', 'remove_project_member_unfenced')
+      where p.pronamespace = 'public'::regnamespace and p.proname in ('document_command', 'list_documents', 'remove_project_member_unfenced')
         and has_function_privilege(r.role, p.oid, 'EXECUTE')
-      order by p.proname`).toEqual(['departed_document_creators', 'document_command', 'remove_project_member_unfenced'].map((name) => ({ name, role: 'service_role' })))
+      order by p.proname`).toEqual(['document_command', 'list_documents', 'remove_project_member_unfenced'].map((name) => ({ name, role: 'service_role' })))
   })
 })

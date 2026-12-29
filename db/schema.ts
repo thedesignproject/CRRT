@@ -5597,15 +5597,33 @@ export const documentOwnershipSql = [
     AND invite.email = lower(account.email);
 
   RETURN 'removed';`).trim(),
-  `-- Lets an admin's list of all documents find the ones their projects now control.
-CREATE FUNCTION public.departed_document_creators(p_actor uuid)
-RETURNS TABLE(project_id text, created_by uuid) LANGUAGE sql STABLE SET search_path='' AS $$
-  SELECT DISTINCT d.project_id, d.created_by
-  FROM public.project_members a JOIN public.documents d ON d.project_id=a.project_key
-  WHERE a.user_id=p_actor AND a.role='admin' AND NOT EXISTS(
-    SELECT 1 FROM public.project_members c WHERE c.project_key=d.project_id AND c.user_id=d.created_by AND c.role IN ('admin','member'));
+  `-- One page of the documents someone can open, with the role document_command gives them. Hidden documents never affect a page.
+-- p_scope: 'all', 'mine', or null for created and invited documents. A project replaces the null scope.
+CREATE FUNCTION public.list_documents(p_actor uuid,p_project text,p_scope text,p_offset integer)
+RETURNS TABLE(id uuid,project_id text,access_mode text,title text,version integer,published_revision integer,share_key uuid,sharing boolean,password_hash text,archived boolean,updated_at timestamptz,role text)
+LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path='' AS $$
+BEGIN
+  RETURN QUERY
+  SELECT d.id,d.project_id,d.access_mode,
+    CASE WHEN a.role IN ('guest','reader') THEN (SELECT r.title FROM public.document_revisions r WHERE r.document_id=d.id AND r.number=d.published_revision) ELSE d.title END,
+    d.version,d.published_revision,d.share_key,d.sharing,d.password_hash,d.archived,d.updated_at,a.role
+  FROM public.documents d
+  LEFT JOIN public.project_members m ON m.project_key=d.project_id AND m.user_id=p_actor
+  LEFT JOIN public.project_members c ON c.project_key=d.project_id AND c.user_id=d.created_by AND c.role IN ('admin','member')
+  LEFT JOIN (SELECT i.document_id FROM public.document_invites i JOIN auth.users u ON i.email=lower(u.email) WHERE u.id=p_actor) i ON i.document_id=d.id
+  CROSS JOIN LATERAL (SELECT CASE
+    WHEN d.created_by=p_actor AND (d.project_id IS NULL OR c.role IS NOT NULL) THEN 'admin'
+    WHEN m.role='admin' AND c.role IS NULL THEN 'admin'
+    WHEN d.access_mode='project' THEN m.role
+    WHEN d.access_mode='private' AND i.document_id IS NOT NULL THEN 'reader' END AS role) a
+  WHERE (p_project IS NULL OR d.project_id=p_project)
+    AND (p_scope IS DISTINCT FROM 'mine' OR d.created_by=p_actor)
+    AND (p_project IS NOT NULL OR p_scope IS NOT NULL OR d.created_by=p_actor OR i.document_id IS NOT NULL)
+    AND (a.role IN ('admin','member') OR (a.role IN ('guest','reader') AND NOT d.archived AND d.published_revision IS NOT NULL))
+  ORDER BY d.updated_at DESC,d.id LIMIT 50 OFFSET p_offset;
+END;
 $$;`,
-  'REVOKE ALL ON FUNCTION public.document_command(uuid,uuid,text,jsonb,text,text,integer), public.remove_project_member_unfenced(text,uuid,uuid), public.departed_document_creators(uuid) FROM PUBLIC,anon,authenticated;',
-  'GRANT EXECUTE ON FUNCTION public.document_command(uuid,uuid,text,jsonb,text,text,integer), public.remove_project_member_unfenced(text,uuid,uuid), public.departed_document_creators(uuid) TO service_role;',
+  'REVOKE ALL ON FUNCTION public.document_command(uuid,uuid,text,jsonb,text,text,integer), public.remove_project_member_unfenced(text,uuid,uuid), public.list_documents(uuid,text,text,integer) FROM PUBLIC,anon,authenticated;',
+  'GRANT EXECUTE ON FUNCTION public.document_command(uuid,uuid,text,jsonb,text,text,integer), public.remove_project_member_unfenced(text,uuid,uuid), public.list_documents(uuid,text,text,integer) TO service_role;',
   "NOTIFY pgrst, 'reload schema';",
 ].join('\n--> statement-breakpoint\n')

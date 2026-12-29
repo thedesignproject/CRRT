@@ -60,7 +60,7 @@ export function maskEmail(author: string | null): string | null {
   const at = author.indexOf('@')
   return at > 0 ? author.slice(0, at) : author
 }
-function view(d: Row, role: string | null): DocumentView {
+function view(d: Omit<Row, 'created_by' | 'access_version'>, role: string | null): DocumentView {
   return {
     id: d.id,
     projectId: d.project_id,
@@ -80,6 +80,10 @@ function view(d: Row, role: string | null): DocumentView {
     canManage: role === 'admin',
     canComment: role !== 'guest' && !d.archived && d.published_revision !== null
   }
+}
+async function membership(userId: string, project: string) {
+  const m = await getProjectMember(userId, project)
+  return m?.role ?? null
 }
 const canWrite = (role: string | null) => role === 'admin' || role === 'member'
 function issueGrant(d: Row, actor: Actor) {
@@ -104,16 +108,8 @@ export async function executeDocument(raw: unknown, actor: Actor): Promise<Docum
     requestHash = createHmac('sha256', process.env.SHARE_TOKEN_SECRET).update(JSON.stringify(input)).digest('hex')
   }
   const db = getServiceSupabase()
-  const publication = async (d: Row, fields = 'title,body') => await result<{ title: string; body?: string }>(db.from('document_revisions').select(fields).eq('document_id', d.id).eq('number', d.published_revision).single())
-  // Lists check many documents from the same few people and projects.
-  const roles = new Map<string, Promise<string | null>>()
-  const membership = (userId: string, project: string) => {
-    const cacheKey = `${userId}:${project}`
-    const role = roles.get(cacheKey) ?? getProjectMember(userId, project).then((m) => m?.role ?? null)
-    roles.set(cacheKey, role)
-    return role
-  }
-  // Same rule as document_command: creators keep control only while they can write in the document's project.
+  const publication = async (d: Row) => await result<{ title: string; body: string }>(db.from('document_revisions').select('title,body').eq('document_id', d.id).eq('number', d.published_revision).single())
+  // Same rule as document_command and list_documents: creators keep control only while they can write in the document's project.
   const permission = async (d: Row): Promise<string | null> => {
     if (!actor) return null
     const own = d.created_by === actor.userId
@@ -132,40 +128,11 @@ export async function executeDocument(raw: unknown, actor: Actor): Promise<Docum
   }
   if (input.action === 'list') {
     assertDocument(actor, 401, 'login_required')
-    let query = db
-      .from('documents')
-      .select('*')
-      .order('updated_at', { ascending: false })
-      .order('id')
-      .range(input.offset, input.offset + 49)
-    if (input.projectId) {
-      assertDocument(await membership(actor.userId, input.projectId), 403, 'forbidden')
-      query = query.eq('project_id', input.projectId)
-    }
-    if (input.scope === 'mine') query = query.eq('created_by', actor.userId)
-    else if (!input.projectId) {
-      const [invites, memberships, departed] = await Promise.all([
-        result<{ document_id: string }[]>(db.from('document_invites').select('document_id').eq('email', actor.email.toLowerCase())),
-        input.scope === 'all' ? result<{ project_key: string }[]>(db.from('project_members').select('project_key').eq('user_id', actor.userId)) : Promise.resolve([]),
-        input.scope === 'all' ? result<{ project_id: string; created_by: string }[]>(db.rpc('departed_document_creators', { p_actor: actor.userId })) : Promise.resolve([]),
-      ])
-      const filters = [`created_by.eq.${actor.userId}`]
-      if (invites.length) filters.push(`id.in.(${invites.map((i) => i.document_id).join(',')})`)
-      if (memberships.length) filters.push(`and(access_mode.eq.project,project_id.in.(${memberships.map((m) => JSON.stringify(m.project_key)).join(',')}))`)
-      for (const from of departed) filters.push(`and(project_id.eq.${JSON.stringify(from.project_id)},created_by.eq.${from.created_by})`)
-      query = filters.length > 1 ? query.or(filters.join(',')) : query.eq('created_by', actor.userId)
-    }
-    const rows = await result<Row[]>(query),
-      documents: DocumentView[] = []
-    for (const d of rows) {
-      const role = await permission(d)
-      if (!role) continue
-      if (role === 'guest' || role === 'reader') {
-        if (d.archived || d.published_revision === null) continue
-        documents.push({ ...view({ ...d, ...(await publication(d, 'title')), body: '' }, role), body: '' })
-      } else documents.push({ ...view(d, role), body: '' })
-    }
-    return { documents, nextOffset: rows.length === 50 ? input.offset + 50 : null }
+    if (input.projectId) assertDocument(await membership(actor.userId, input.projectId), 403, 'forbidden')
+    const rows = await result<(Omit<Row, 'body' | 'created_by' | 'access_version'> & { role: string })[]>(
+      db.rpc('list_documents', { p_actor: actor.userId, p_project: input.projectId || null, p_scope: input.scope ?? null, p_offset: input.offset })
+    )
+    return { documents: rows.map((d) => view({ ...d, body: '' }, d.role)), nextOffset: rows.length === 50 ? input.offset + 50 : null }
   }
   if (input.action === 'create') {
     assertDocument(actor, 401, 'login_required')
@@ -183,10 +150,9 @@ export async function executeDocument(raw: unknown, actor: Actor): Promise<Docum
       .maybeSingle()
   )
   if (!d && input.action === 'delete' && actor) {
-    const prior = await result<{ result: DocumentResult; request_hash: string } | null>(db.from('document_operations').select('result,request_hash').eq('key', `${actor.userId}:${input.id}:${input.key}`).maybeSingle())
+    const prior = await result(db.from('document_operations').select('key').eq('key', `${actor.userId}:${input.id}:${input.key}`).maybeSingle())
     assertDocument(prior, 404, 'document_not_found')
-    assertDocument(prior.request_hash === requestHash, 409, 'idempotency_conflict')
-    return prior.result
+    return await result(db.rpc('document_command', { p_actor: actor.userId, p_id: input.id, p_action: 'delete', p_input: input, p_key: input.key, p_hash: requestHash }))
   }
   assertDocument(d, 404, 'document_not_found')
   const role = await permission(d),
