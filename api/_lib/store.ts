@@ -3035,6 +3035,16 @@ function mapInvite(row: InviteRow) {
   }
 }
 
+/** Counts one invite for the sender, then the project. Returns 0, or the seconds to wait when either is at its limit. */
+export async function reserveInvite(userId: string, projectKey: string): Promise<number> {
+  for (const key of [`invite-user:${userId}`, `invite-project:${projectKey}`]) {
+    const { data, error } = await getSupabase().rpc('mcp_reserve_window', { p_key: key, p_limit: 20, p_window: '10 minutes' })
+    if (error) throw new Error(error.message)
+    if (data !== 0) return data
+  }
+  return 0
+}
+
 export async function createInvite(input: {
   projectKey: string
   email: string

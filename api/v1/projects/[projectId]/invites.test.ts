@@ -15,6 +15,7 @@ vi.mock('../../../_lib/store.js', () => ({
   getProject: vi.fn(),
   getProjectMember: vi.fn(),
   listProjectInvites: vi.fn(),
+  reserveInvite: vi.fn(),
 }))
 
 import handler from './invites.js'
@@ -33,6 +34,7 @@ import {
   getProject,
   getProjectMember,
   listProjectInvites,
+  reserveInvite,
 } from '../../../_lib/store.js'
 
 function mockRes() {
@@ -59,6 +61,7 @@ beforeEach(() => {
   vi.mocked(requireUser).mockReset()
   vi.mocked(getProjectMember).mockReset()
   vi.mocked(createInvite).mockReset()
+  vi.mocked(reserveInvite).mockReset().mockResolvedValue(0)
   vi.mocked(findUserIdByEmail).mockReset()
   vi.mocked(createNotification).mockReset()
   vi.mocked(getProject).mockReset().mockResolvedValue({ name: 'Demo project' } as never)
@@ -256,6 +259,38 @@ describe('api/v1/projects/[projectId]/invites', () => {
     await call({ method: 'POST', query: { projectId: 'p' }, body: { email: 'x@y.z' }, headers: {} }, res)
     expect(res.statusCode).toBe(500)
     expect(res.body).toMatchObject({ error: 'Internal server error' })
+  })
+
+  it.each([[600, '10 minutes'], [61, '2 minutes'], [60, '1 minute']])('refuses an invite over the limit for %i seconds', async (wait, when) => {
+    vi.mocked(requireUser).mockResolvedValue({ userId: 'u', email: 'a@b.c' })
+    vi.mocked(getProjectMember).mockResolvedValue({ role: 'admin' })
+    vi.mocked(reserveInvite).mockResolvedValueOnce(wait)
+    const res = mockRes()
+    await call({ method: 'POST', query: { projectId: 'p' }, body: { email: 'x@y.z' }, headers: {} }, res)
+    expect(res.statusCode).toBe(429)
+    expect(res.headers['Retry-After']).toBe(String(wait))
+    expect(res.body).toEqual({ error: `Invite limit reached. Try again in ${when}.` })
+    expect(createInvite).not.toHaveBeenCalled()
+    expect(waitUntil).not.toHaveBeenCalled()
+    expect(createNotification).not.toHaveBeenCalled()
+  })
+
+  it('counts only allowed requests and sends nothing when the limiter fails', async () => {
+    vi.mocked(requireUser).mockResolvedValue({ userId: 'u', email: 'a@b.c' })
+    vi.mocked(getProjectMember).mockResolvedValueOnce({ role: 'member' }).mockResolvedValue({ role: 'admin' })
+    await call({ method: 'POST', query: { projectId: 'p' }, body: { email: 'x@y.z' }, headers: {} }, mockRes())
+    await call({ method: 'POST', query: { projectId: 'p' }, body: { email: 'nope' }, headers: {} }, mockRes())
+    await call({ method: 'POST', query: { projectId: 'p' }, body: { email: 'x@y.z', role: 'viewer' }, headers: {} }, mockRes())
+    expect(reserveInvite).not.toHaveBeenCalled()
+
+    vi.mocked(reserveInvite).mockRejectedValueOnce(new Error('limiter down'))
+    const res = mockRes()
+    await call({ method: 'POST', query: { projectId: 'p' }, body: { email: 'x@y.z' }, headers: {} }, res)
+    expect(reserveInvite).toHaveBeenCalledWith('u', 'p')
+    expect(res.statusCode).toBe(500)
+    expect(res.body).toEqual({ error: 'Internal server error' })
+    expect(createInvite).not.toHaveBeenCalled()
+    expect(waitUntil).not.toHaveBeenCalled()
   })
 
   it('schedules email before notification lookup completes', async () => {

@@ -470,6 +470,13 @@
       "when": 1798533977355,
       "tag": "0066_documents_leaving_projects",
       "breakpoints": true
+    },
+    {
+      "idx": 67,
+      "version": "7",
+      "when": 1798536344873,
+      "tag": "0067_invite_limit",
+      "breakpoints": true
     }
   ]
 }

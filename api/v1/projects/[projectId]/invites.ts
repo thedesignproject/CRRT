@@ -9,6 +9,7 @@ import {
   getProject,
   getProjectMember,
   listProjectInvites,
+  reserveInvite,
 } from '../../../_lib/store.js'
 import { getStringQuery, handleOptions, jsonError, methodNotAllowed, setCors } from '../../../_lib/http.js'
 import {
@@ -86,6 +87,13 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     }
     if (role !== 'admin' && role !== 'member' && role !== 'guest') {
       return jsonError(req, res, 400, 'Invalid role')
+    }
+
+    const wait = await reserveInvite(user.userId, projectKey)
+    if (wait) {
+      const minutes = Math.ceil(wait / 60)
+      res.setHeader('Retry-After', String(wait))
+      return jsonError(req, res, 429, `Invite limit reached. Try again in ${minutes} ${minutes === 1 ? 'minute' : 'minutes'}.`)
     }
 
     const invite = await createInvite({ projectKey, email, role, invitedBy: user.userId })

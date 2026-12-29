@@ -10,6 +10,7 @@ import {
   acceptInvite,
   claimProject,
   createInvite,
+  reserveInvite,
   createOrIncrementCommentActivityNotification,
   createNotification,
   createPublicComment,
@@ -874,6 +875,21 @@ function inviteSupabase(m: InviteMocks = {}) {
 
 describe('invite helpers', () => {
   const INVITE: InviteRow = { project_key: 'p', email: 'x@y.z', role: 'member', invited_by: 'inviter-1', created_at: 't' }
+
+  it('reserveInvite: counts the sender, then the project, and stops at the first limit', async () => {
+    const rpc = vi.fn().mockResolvedValue({ data: 0, error: null })
+    vi.mocked(getServiceSupabase).mockReturnValue({ rpc } as never)
+    await expect(reserveInvite('u', 'p')).resolves.toBe(0)
+    expect(rpc.mock.calls).toEqual(['invite-user:u', 'invite-project:p'].map((key) =>
+      ['mcp_reserve_window', { p_key: key, p_limit: 20, p_window: '10 minutes' }]))
+
+    rpc.mockClear().mockResolvedValueOnce({ data: 90, error: null })
+    await expect(reserveInvite('u', 'p')).resolves.toBe(90)
+    expect(rpc).toHaveBeenCalledTimes(1)
+
+    rpc.mockResolvedValueOnce({ data: null, error: { message: 'boom' } })
+    await expect(reserveInvite('u', 'p')).rejects.toThrow('boom')
+  })
 
   it('createInvite: success / already_invited / other error', async () => {
     vi.mocked(getServiceSupabase).mockReturnValue(inviteSupabase({
