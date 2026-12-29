@@ -1,7 +1,7 @@
 import { hashToken } from '../../../../_lib/tokens.js'
 import type { VercelRequest, VercelResponse } from '@vercel/node'
 import { getAgentId, getStringQuery, handleOptions, jsonError, methodNotAllowed, setCors } from '../../../../_lib/http.js'
-import { reserveAgentPresence, writeAgentPresence } from '../../../../_lib/store.js'
+import { writeAgentPresence } from '../../../../_lib/store.js'
 import { requireAgentShare } from '../../../../_lib/shares.js'
 
 export default async function handler(req: VercelRequest, res: VercelResponse) {
@@ -28,13 +28,11 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     if (status.length > 64) return jsonError(req, res, 400, 'Presence status must be at most 64 characters')
     if (summary && summary.length > 2000) return jsonError(req, res, 400, 'Presence summary must be at most 2000 characters')
 
-    const wait = await reserveAgentPresence(authorized.share.id)
+    const wait = await writeAgentPresence(authorized.share.id, hashToken(authorized.token), agentId, status, summary)
     if (wait) {
       res.setHeader('Retry-After', String(wait))
       return jsonError(req, res, 429, `Presence update limit reached. Keep working and retry in ${wait}s.`)
     }
-
-    await writeAgentPresence(authorized.share.id, hashToken(authorized.token), agentId, status, summary)
 
     setCors(req, res, ['POST', 'OPTIONS'])
     return res.status(200).json({ success: true })

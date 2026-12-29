@@ -1,7 +1,6 @@
 import { z } from 'zod'
 import { waitUntil } from '@vercel/functions'
 import { closeLinkedExternalWork } from '../../api/_lib/external-work-sync.js'
-import { reserveAgentPresence } from '../../api/_lib/store.js'
 import { getServiceSupabase } from '../../api/_lib/supabase.js'
 import { generateAccessToken, generateSlug, encryptToken, hashToken } from '../../api/_lib/tokens.js'
 import { resolveWidgetAgentAccess } from '../../api/_lib/billing/agent-entitlement.js'
@@ -22,12 +21,12 @@ const progressInput = z.object({ ...workInput, feedbackId: uuid, action: z.enum(
 const presenceInput = z.object({ ...workInput, status: z.enum(['reading', 'idle', 'working', 'blocked']), summary }).strict()
 const statusInput = z.object({ projectId, feedbackId: uuid, status: z.enum(['ready_for_agent', 'open', 'rejected', 'ready_for_testing', 'done']), expectedUpdatedAt: z.iso.datetime({ offset: true }), userRequested: z.literal(true).describe('Only set when the human explicitly requested this status change.'), reason: z.string().trim().min(1).max(1000) }).strict()
 const operationOutput = z.object({ outcome: z.enum(['applied', 'duplicate']), projectId: z.string(), feedbackId: uuid.optional(), implementationStatus: z.string().optional() }).strict()
-const failures = new Set(['insufficient_scope', 'forbidden', 'work_unavailable', 'feedback_not_eligible', 'feedback_not_found', 'idempotency_conflict', 'claim_required', 'claimed_conflict', 'reviewer_owned', 'status_conflict', 'github_issue_creation_in_progress', 'repository_changed', 'feedback_changed', 'sender_removed', 'listener_stopped', 'dispatch_completed', 'agent_limit_reached'])
+const failures = new Set(['insufficient_scope', 'forbidden', 'work_unavailable', 'feedback_not_eligible', 'feedback_not_found', 'idempotency_conflict', 'claim_required', 'claimed_conflict', 'reviewer_owned', 'status_conflict', 'github_issue_creation_in_progress', 'repository_changed', 'feedback_changed', 'sender_removed', 'listener_stopped', 'dispatch_completed', 'agent_limit_reached', 'rate_limited'])
 async function rpc(name: string, args: Record<string, unknown>): Promise<unknown> {
   const { data, error } = await getServiceSupabase().rpc(name, args)
   if (error) {
     const code = failures.has(error.message) ? error.message : error.message.startsWith('cloud_plan_limit') ? 'plan_limit' : 'storage_unavailable'
-    throw new McpError(code === 'storage_unavailable' ? 503 : ['forbidden', 'insufficient_scope', 'plan_limit'].includes(code) ? 403 : 409, code)
+    throw new McpError(code === 'storage_unavailable' ? 503 : code === 'rate_limited' ? 429 : ['forbidden', 'insufficient_scope', 'plan_limit'].includes(code) ? 403 : 409, code)
   }
   return data
 }
@@ -69,7 +68,6 @@ export const actionTools: ToolSpec[] = [{
   async run(raw, actor) {
     const input = presenceInput.parse(raw)
     await workProject(actor, input.workId)
-    ensure(await reserveAgentPresence(input.workId) === 0, 429, 'rate_limited')
     return operationOutput.parse(await rpc('mcp_work_operation', { ...operationArgs(actor), p_work: input.workId, p_agent: input.agentId, p_comment: null, p_op: input.status, p_key: null, p_summary: input.summary, p_request_hash: null }))
   },
 }, {

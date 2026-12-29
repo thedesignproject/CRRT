@@ -11,10 +11,12 @@ import stateHandler from '../api/v1/agent/shares/[slug]/state.js'
 import { actionTools } from '../server/mcp/actions.js'
 import { ALL_SCOPES } from '../server/mcp/auth.js'
 import { assertLocalMcpTargets } from '../server/mcp/local-test-targets'
-import { agentPresenceLimitSql } from './schema'
+import { agentPresenceLimitSql, agentPresenceRateSql } from './schema'
 
 it('ships the presence limits from the schema source', () => {
   expect(readFileSync('db/migrations/0070_agent_presence_limits.sql', 'utf8').trim()).toBe(agentPresenceLimitSql.trim())
+  expect(readFileSync('db/migrations/0071_agent_presence_rate.sql', 'utf8').trim()).toBe(agentPresenceRateSql.trim())
+  expect(agentPresenceRateSql).toContain("mcp_reserve_window('agent-presence:' || p_share::text,120,interval '1 minute')")
   expect(agentPresenceLimitSql).toContain("hashtextextended('crrt-presence:' || p_share::text,0)")
   expect(agentPresenceLimitSql).toContain('PERFORM public.agent_dispatch_guard(p_actor,p_connection,p_work,p_op);')
   expect(agentPresenceLimitSql.match(/EXCEPTION WHEN raise_exception THEN NULL;/g)).toHaveLength(1)
@@ -117,6 +119,8 @@ describe.skipIf(!local)('agent presence limits on local Supabase', () => {
     expect(refused).toMatchObject({ status: 429, headers: { 'Retry-After': '90' }, body: { error: expect.stringContaining('maximum of 50 active agents') } })
     await expect(reportMcp(target)).rejects.toThrow('agent_limit_reached')
     expect(await events(target)).toBe(1)
+    // A refused agent stores nothing, so it does not count either.
+    expect(await used(target)).toBe(1)
     expect((await report(target, 'agent-001', { status: 'idle', summary: 'Known' })).status).toBe(200)
     expect(await agents(target)).toEqual(full)
     expect((await send(stateHandler, target, 'GET', 'reader', undefined)).body.presence).toHaveLength(50)
@@ -190,6 +194,44 @@ describe.skipIf(!local)('agent presence limits on local Supabase', () => {
 
     expect(await agents(target)).toEqual(full)
     expect(await send(stateHandler, target, 'GET', 'reader', undefined)).toMatchObject({ status: 200, body: { comments: expect.any(Array) } })
+  })
+
+  it('counts presence recorded with work, and saves the work of a known agent over the limit', async () => {
+    const target = await share(), [feedback] = target.feedback
+    await progress(target, target.feedback[1], 'claim')
+    expect(await used(target)).toBe(1)
+    await useUp(target)
+    const before = [await agents(target), await events(target), await used(target)]
+    for (const [action, type] of [['claim', 'claimed'], ['start', 'started'], ['block', 'blocked'], ['complete', 'ready_for_testing']]) {
+      expect(await progress(target, feedback, action), action).toMatchObject({ outcome: 'applied' })
+      expect(await sql`select id from feedback_events where comment_id = ${feedback} and event_type = ${`comment.${type}`}`, action).toHaveLength(1)
+    }
+    expect((await sql`select implementation_status from comments where id = ${feedback}`)[0].implementation_status).toBe('ready_for_testing')
+    expect([await agents(target), await events(target), await used(target)]).toEqual(before)
+  })
+
+  it('counts every spelling of a share ID together', async () => {
+    const target = await share()
+    await reportMcp(target)
+    await reportMcp({ ...target, id: target.id.toUpperCase() })
+    expect(await sql`select key, attempts from mcp_limits where key ilike ${`agent-presence:${target.id}`}`).toEqual([{ key: `agent-presence:${target.id}`, attempts: 2 }])
+  })
+
+  it('counts nothing for a revoked share', async () => {
+    const target = await share()
+    await sql`update feedback_shares set revoked_at = now() where id = ${target.id}`
+    await expect(reportMcp(target)).rejects.toThrow()
+    expect((await report(target, 'agent')).status).toBe(410)
+    expect(await used(target)).toBe(0)
+  })
+
+  it('returns the 50 most recent live agents of a share that already had more', async () => {
+    const target = await share()
+    await fill(target, 200)
+    // All seen at one moment, more recently than the others.
+    await sql`insert into agent_presence (share_id, agent_id, status, last_seen_at) select ${target.id}, 'tie-' || lpad(n::text, 3, '0'), 'idle', now() + interval '1 second' from generate_series(40, 1, -1) n`
+    const names = (await send(stateHandler, target, 'GET', 'reader', undefined)).body.presence.map((item: { agentId: string }) => item.agentId)
+    expect(names).toEqual([...Array.from({ length: 40 }, (_, i) => `tie-${String(i + 1).padStart(3, '0')}`), ...Array.from({ length: 10 }, (_, i) => `agent-${String(i + 1).padStart(3, '0')}`)])
   })
 
   it('stores presence with work again once there is a place', async () => {

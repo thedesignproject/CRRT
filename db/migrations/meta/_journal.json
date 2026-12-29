@@ -498,6 +498,13 @@
       "when": 1798547690016,
       "tag": "0070_agent_presence_limits",
       "breakpoints": true
+    },
+    {
+      "idx": 71,
+      "version": "7",
+      "when": 1798548708434,
+      "tag": "0071_agent_presence_rate",
+      "breakpoints": true
     }
   ]
 }

@@ -38,7 +38,7 @@
       "post": {
         "operationId": "reportAgentPresence",
         "summary": "Announce or refresh agent presence",
-        "description": "Call before reading state and whenever status changes. State lists presence seen within the last 90 seconds. The agent ID can have at most 64 characters here.",
+        "description": "Call before reading state and whenever status changes. State lists presence seen within the last 90 seconds. The agent ID can have at most 64 characters here. Lengths are counted in UTF-16 code units, so most emoji count as two.",
         "tags": [
           "Agent shares"
         ],
@@ -112,7 +112,7 @@
             }
           },
           "429": {
-            "description": "The share has had 120 presence updates within a minute, or already shows 50 active agents. Work is not affected: keep going and retry after the given number of seconds.",
+            "description": "The share has had 120 presence updates within a minute, including those recorded with MCP progress, or already shows 50 active agents. Work is not affected: keep going and retry after the given number of seconds.",
             "headers": {
               "Retry-After": {
                 "description": "Seconds to wait before the next presence update",

@@ -5742,3 +5742,14 @@ export const agentPresenceLimitSql = [
   'REVOKE ALL ON FUNCTION public.write_agent_presence(uuid,text,text,text,text), public.mcp_work_operation(uuid,uuid,uuid,text,uuid,text,text,text,text) FROM PUBLIC,anon,authenticated;',
   'GRANT EXECUTE ON FUNCTION public.write_agent_presence(uuid,text,text,text,text), public.mcp_work_operation(uuid,uuid,uuid,text,uuid,text,text,text,text) TO service_role;',
 ].join('\n--> statement-breakpoint\n')
+
+// Counts each update once its share is checked, including those that come with work. The exception in mcp_work_operation keeps that work.
+export const agentPresenceRateSql = [
+  agentPresenceLimitSql.slice(0, agentPresenceLimitSql.indexOf('--> statement-breakpoint'))
+    .replace('v_previous public.agent_presence%ROWTYPE;', 'v_previous public.agent_presence%ROWTYPE; v_wait integer;')
+    .replace('  SELECT a.* INTO v_previous', `  v_wait := public.mcp_reserve_window('agent-presence:' || p_share::text,120,interval '1 minute');
+  IF v_wait > 0 THEN RAISE EXCEPTION 'rate_limited' USING DETAIL=v_wait::text; END IF;
+  SELECT a.* INTO v_previous`).trim(),
+  'REVOKE ALL ON FUNCTION public.write_agent_presence(uuid,text,text,text,text) FROM PUBLIC,anon,authenticated;',
+  'GRANT EXECUTE ON FUNCTION public.write_agent_presence(uuid,text,text,text,text) TO service_role;',
+].join('\n--> statement-breakpoint\n')
