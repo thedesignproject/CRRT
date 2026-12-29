@@ -326,11 +326,11 @@ export function CommentDetail({
     issueRequests.current.set(commentId, request)
     setIssueBusy(true)
     setIssueError(null)
+    // This handler is only mounted while a draft exists; request fencing above
+    // prevents a stale dialog from dispatching a second submission.
+    const { provider, connection } = externalWorkDraft!
     try {
-      // This handler is only mounted while a draft exists; request fencing above
-      // prevents a stale dialog from dispatching a second submission.
-      const provider = externalWorkDraft!.provider
-      const result = await sendExternalWork(apiBase, accessToken, commentId, provider, draft)
+      const result = await sendExternalWork(apiBase, accessToken, commentId, provider, draft, connection)
       const url = result.externalUrl ?? result.issueUrl
       if (!url) throw new Error('missing_external_work_url')
       const remembered = externalWorkRecord(provider, result)
@@ -343,7 +343,10 @@ export function CommentDetail({
       if (selectedIdRef.current === commentId) {
         const pending = error instanceof Error && error.message.includes('recovery_pending')
         setPendingRecovery(pending)
-        setIssueError(pending ? 'The previous export needs to be resolved before retrying.' : 'Could not create the external issue. Try again.')
+        const failure = classifyExternalWorkFailure(error)
+        setIssueError(pending ? 'The previous export needs to be resolved before retrying.'
+          : failure === 'changed' ? externalWorkFailureMessage(failure, providerLabel(provider), Boolean(onOpenIntegrations))
+          : 'Could not create the external issue. Try again.')
       }
     } finally {
       issueRequests.current.delete(commentId)

@@ -27,6 +27,8 @@ export type ExternalWorkDraft = {
   provider: 'github' | 'linear' | 'jira'
   connected: boolean
   destination: string | null
+  /** Linear and Jira only. Sent back with the issue, so it cannot go to a destination that was not shown. */
+  connection?: string
   existing: { issueNumber?: number; issueUrl?: string; externalUrl?: string; createdAt: string } | null
   draft: { title: string; body: string }
 }
@@ -102,11 +104,11 @@ export function getExternalWorkDraft(commentId: string, provider: 'github' | 'li
   return requestAs<ExternalWorkDraft>(userId, `/v1/comments/${encodeURIComponent(commentId)}/external-work?provider=${provider}`)
 }
 
-export function sendExternalWork(commentId: string, provider: 'github' | 'linear' | 'jira', draft: { title: string; body: string }, userId?: string) {
+export function sendExternalWork(commentId: string, provider: 'github' | 'linear' | 'jira', draft: { title: string; body: string }, userId?: string, connection?: string) {
   return requestAs<{ issueNumber?: number; issueUrl?: string; externalUrl?: string; createdAt: string; created: boolean }>(
     userId,
     `/v1/comments/${encodeURIComponent(commentId)}/external-work`,
-    { method: 'POST', body: JSON.stringify({ provider, draft }) },
+    { method: 'POST', body: JSON.stringify({ provider, draft, connection }) },
   )
 }
 

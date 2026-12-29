@@ -17,5 +17,9 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
   try {
     res.setHeader('Cache-Control', 'no-store')
     return res.status(200).json(await readMcpGithubFlow({ connectionId, requestKey: flowId }, user.userId, project))
-  } catch { return jsonError(req, res, 409, 'GitHub verification expired or is unavailable. Request a new installation flow.') }
+  } catch (error) {
+    if (error instanceof Error && error.message === 'github_flow_unavailable') return jsonError(req, res, 409, 'GitHub verification expired or is unavailable. Request a new installation flow.')
+    console.error('GitHub verification read failed')
+    return jsonError(req, res, 502, 'GitHub verification could not be read right now. Try again with the same flowId.')
+  }
 }

@@ -17,6 +17,7 @@ import {
   verifyGitHubAppInstallState,
   verifyGitHubAppReuseAuthState,
   verifyGitHubAppSetupAuthState,
+  isGitHubAppState,
 } from './github-app.js'
 
 const env = { ...process.env }
@@ -62,11 +63,11 @@ describe('github app install helpers', () => {
   })
 
   it('signs and verifies expiring install state', () => {
-    const state = createGitHubAppInstallState({ projectKey: 'p', userId: 'u', origin: 'https://app.example' }, 1000)
+    const state = createGitHubAppInstallState({ projectKey: 'p', userId: 'u', returnUrl: 'https://app.example/dashboard/connect' }, 1000)
     expect(verifyGitHubAppInstallState(state, 1000)).toMatchObject({
       projectKey: 'p',
       userId: 'u',
-      origin: 'https://app.example',
+      returnUrl: 'https://app.example/dashboard/connect',
     })
     expect(verifyGitHubAppInstallState(state, 1601)).toBeNull()
     const [body, signature] = state.split('.')
@@ -83,14 +84,14 @@ describe('github app install helpers', () => {
     })).toString('base64url')
     expect(verifyGitHubAppInstallState(signedInstallStateBody(missingNonce), 1000)).toBeNull()
 
-    const missingOrigin = Buffer.from(JSON.stringify({
+    const missingReturnUrl = Buffer.from(JSON.stringify({
       type: installStateType,
       projectKey: 'p',
       userId: 'u',
       nonce: 'n',
       exp: 1600,
     })).toString('base64url')
-    expect(verifyGitHubAppInstallState(signedInstallStateBody(missingOrigin), 1000)).toBeNull()
+    expect(verifyGitHubAppInstallState(signedInstallStateBody(missingReturnUrl), 1000)).toBeNull()
 
     const malformedJson = Buffer.from('{').toString('base64url')
     expect(verifyGitHubAppInstallState(signedInstallStateBody(malformedJson), 1000)).toBeNull()
@@ -100,7 +101,7 @@ describe('github app install helpers', () => {
     const installState = createGitHubAppInstallState({
       projectKey: 'p',
       userId: 'u',
-      origin: 'https://app.example',
+      returnUrl: 'https://app.example/dashboard/connect',
     }, 1000)
     const installationToken = createGitHubAppInstallationToken({
       projectKey: 'p',
@@ -111,13 +112,14 @@ describe('github app install helpers', () => {
     const setupAuthState = createGitHubAppSetupAuthState({
       projectKey: 'p',
       userId: 'u',
-      origin: 'https://app.example',
+      nonce: 'attempt',
+      returnUrl: 'https://app.example/dashboard/connect',
       installationId: '99',
     }, 1000)
     const reuseAuthState = createGitHubAppReuseAuthState({
       projectKey: 'p',
       userId: 'u',
-      origin: 'https://app.example',
+      returnUrl: 'https://app.example/dashboard/connect',
       installationRef: 'opaque-ref',
     }, 1000)
 
@@ -132,7 +134,7 @@ describe('github app install helpers', () => {
       projectKey: 'p',
       userId: 'u',
       installationId: '99',
-      origin: 'https://app.example',
+      returnUrl: 'https://app.example/dashboard/connect',
       nonce: 'n',
       exp: 1600,
     })).toString('base64url')
@@ -193,18 +195,19 @@ describe('github app install helpers', () => {
     const state = createGitHubAppSetupAuthState({
       projectKey: 'p',
       userId: 'u',
-      origin: 'https://app.example',
+      nonce: 'attempt',
+      returnUrl: 'https://app.example/dashboard/connect',
       installationId: '99',
     }, 1000)
     expect(verifyGitHubAppSetupAuthState(state, 1000)).toMatchObject({
       projectKey: 'p',
       userId: 'u',
-      origin: 'https://app.example',
+      returnUrl: 'https://app.example/dashboard/connect',
       installationId: '99',
     })
     expect(verifyGitHubAppSetupAuthState(state, 1601)).toBeNull()
 
-    const missingOrigin = Buffer.from(JSON.stringify({
+    const missingReturnUrl = Buffer.from(JSON.stringify({
       type: setupAuthStateType,
       projectKey: 'p',
       userId: 'u',
@@ -212,20 +215,20 @@ describe('github app install helpers', () => {
       nonce: 'n',
       exp: 1600,
     })).toString('base64url')
-    expect(verifyGitHubAppSetupAuthState(signedInstallStateBody(missingOrigin), 1000)).toBeNull()
+    expect(verifyGitHubAppSetupAuthState(signedInstallStateBody(missingReturnUrl), 1000)).toBeNull()
   })
 
   it('signs reuse state with only an opaque user-installation reference', () => {
     const state = createGitHubAppReuseAuthState({
       projectKey: 'p',
       userId: 'u',
-      origin: 'https://app.example',
+      returnUrl: 'https://app.example/dashboard/connect',
       installationRef: 'opaque-ref',
     }, 1000)
     expect(verifyGitHubAppReuseAuthState(state, 1000)).toMatchObject({
       projectKey: 'p',
       userId: 'u',
-      origin: 'https://app.example',
+      returnUrl: 'https://app.example/dashboard/connect',
       installationRef: 'opaque-ref',
     })
     expect(state).not.toContain('installationId')
@@ -235,11 +238,23 @@ describe('github app install helpers', () => {
       type: reuseAuthStateType,
       projectKey: 'p',
       userId: 'u',
-      origin: 'https://app.example',
+      returnUrl: 'https://app.example/dashboard/connect',
       nonce: 'n',
       exp: 1600,
     })).toString('base64url')
     expect(verifyGitHubAppReuseAuthState(signedInstallStateBody(missingRef), 1000)).toBeNull()
+  })
+
+  it('recognizes its own connection states even when they expired or use an older format', () => {
+    const input = { projectKey: 'p', userId: 'u', returnUrl: 'https://app.example/dashboard/connect' }
+    expect(isGitHubAppState(createGitHubAppInstallState(input, 0))).toBe(true)
+    expect(isGitHubAppState(createGitHubAppSetupAuthState({ ...input, nonce: 'attempt', installationId: '99' }, 0))).toBe(true)
+    expect(isGitHubAppState(createGitHubAppReuseAuthState({ ...input, installationRef: 'ref' }, 0))).toBe(true)
+    const signed = (value: unknown) => signedInstallStateBody(Buffer.from(JSON.stringify(value)).toString('base64url'))
+    expect(isGitHubAppState(signed({ type: setupAuthStateType, origin: 'https://app.example' }))).toBe(true)
+    expect(isGitHubAppState(signed({ projectKey: 'p', origin: 'https://app.example' }))).toBe(false)
+    expect(isGitHubAppState(signedInstallStateBody('eA'))).toBe(false)
+    expect(isGitHubAppState('unsigned')).toBe(false)
   })
 
   it('creates installation access tokens and maps failures', async () => {

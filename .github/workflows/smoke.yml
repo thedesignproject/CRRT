@@ -52,10 +52,15 @@ jobs:
           # Disable curl configuration files and leave redirects disabled.
           cleanup() {
             local result=$? code
-            code=$(curl -q --proto '=https' -sS -o /dev/null -w "%{http_code}" \
-              -X DELETE -G --data-urlencode "projectKey=$PROJECT_KEY" "$COMMENTS_URL" \
-              -H "x-smoke-cleanup-token: $CLEANUP_TOKEN") || true
-            echo "cleanup: $code"
+            # The API answers 409 while the comment's notification email is being sent.
+            for attempt in {1..10}; do
+              code=$(curl -q --proto '=https' -sS --max-time 15 -o /dev/null -w "%{http_code}" \
+                -X DELETE -G --data-urlencode "projectKey=$PROJECT_KEY" "$COMMENTS_URL" \
+                -H "x-smoke-cleanup-token: $CLEANUP_TOKEN") || true
+              echo "cleanup: $code"
+              [ "$code" = "409" ] && [ "$attempt" -lt 10 ] || break
+              sleep 10
+            done
             if [ "$code" != "204" ]; then
               echo "::error::Smoke cleanup returned $code. The marked comment may still be there."
               [ "$result" -ne 0 ] || result=1

@@ -99,6 +99,8 @@ suite('real MCP client → HTTP → CRRT services → local Docker', () => {
       const deleted = await service().auth.admin.deleteUser(id)
       if (deleted.error) throw deleted.error
     }
+    // The account cascade queues the screenshot, which is already removed above.
+    await sql`delete from extension_image_cleanup_jobs where storage_path=${imagePath}`
     await sql.end(); vi.unstubAllEnvs()
   })
   it('discovers OAuth, dynamically registers, reuses real CRRT login, and completes PKCE with the SDK', async () => {

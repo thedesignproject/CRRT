@@ -2,8 +2,9 @@
 
 After a successful `Vercel Deploy` push run from this repository's `trunk`,
 the Smoke workflow probes `https://crrt.ai/api/v1/public/comments`. It creates a
-marked comment, confirms the same marker is returned, and deletes it again. The
-run fails if that cleanup is refused. The workflow uses the production custom domain and does not follow
+marked comment, confirms the same marker is returned, and deletes it again. Cleanup
+retries for about 90 seconds while the comment's notification email is being
+sent. The run fails if cleanup is still refused. The workflow uses the production custom domain and does not follow
 redirects.
 
 1. Before merging, create the `production-smoke` Actions environment with a
