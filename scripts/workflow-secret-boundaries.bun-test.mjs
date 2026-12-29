@@ -69,7 +69,8 @@ test('smoke requires a successful push deployment of trunk by this repository', 
   })
 })
 
-test.each([['201', 0, '204', 0], ['302', 0, '204', 1], ['201', 0, '401', 1], ['201', 52, '401', 52]])('smoke pins all requests to the production API when POST returns %s, GET exits %i and cleanup returns %s', (postStatus, getExit, deleteStatus, exitCode) => {
+test.each([['201', 0, '204', 0], ['302', 0, '204', 1], ['201', 0, '401', 1], ['201', 52, '401', 52], ['201', 0, '409 409 204', 0], ['201', 0, Array(10).fill('409').join(' '), 1]])('smoke pins all requests to the production API when POST returns %s, GET exits %i and cleanup returns %s', (postStatus, getExit, deleteStatus, exitCode) => {
+  const deletes = deleteStatus.split(' ')
   const step = workflow('smoke').jobs['round-trip'].steps[0]
   const dir = mkdtempSync(join(tmpdir(), 'crrt-smoke-test-'))
   const log = join(dir, 'requests')
@@ -83,10 +84,11 @@ case " $* " in
       if [[ "$arg" == *'"body":'* ]]; then printf '%s' "$arg" > "$RUNNER_TEMP/payload"; fi
     done
     printf '%s' "$POST_STATUS" ;;
-  *' -X DELETE '*) printf '%s' "$DELETE_STATUS" ;;
+  *' -X DELETE '*) cut -d' ' -f"$(grep -c -- '-X DELETE' "$REQUEST_LOG")" <<< "$DELETE_STATUS" | tr -d '\\n' ;;
   *) [ "$GET_EXIT" = 0 ] || exit "$GET_EXIT"; cp "$RUNNER_TEMP/payload" "$RUNNER_TEMP/smoke-comments.json"; printf '200' ;;
 esac
 `, { mode: 0o700 })
+    writeFileSync(join(dir, 'sleep'), '#!/usr/bin/env bash\n', { mode: 0o700 })
     const result = spawnSync('bash', ['-c', step.run], {
       encoding: 'utf8',
       env: {
@@ -104,16 +106,16 @@ esac
       },
     })
     expect(result.status, result.stderr).toBe(exitCode)
-    expect(result.stdout).toContain(`cleanup: ${deleteStatus}`)
+    expect(result.stdout.match(/(?<=cleanup: )\d+/g)).toEqual(deletes)
     const requests = readFileSync(log, 'utf8').trim().split('\n')
-    expect(requests).toHaveLength(postStatus === '201' ? 3 : 2)
+    expect(requests).toHaveLength((postStatus === '201' ? 2 : 1) + deletes.length)
     for (const request of requests) {
       expect(request).toStartWith("-q --proto =https ")
       expect(request).toContain('https://crrt.ai/api/v1/public/comments')
       expect(request).not.toMatch(/(?:--location|-L)(?: |$)|preview\.example\.test|x-vercel-protection-bypass/)
     }
     expect(requests[0]).toContain('-H Origin: https://crrt.ai')
-    expect(requests.filter(request => request.includes('x-smoke-cleanup-token'))).toEqual([requests.at(-1)])
+    expect(requests.filter(request => request.includes('x-smoke-cleanup-token'))).toEqual(requests.slice(-deletes.length))
     expect(requests.at(-1)).toContain('-X DELETE')
     expect(JSON.parse(readFileSync(join(dir, 'payload'), 'utf8'))).toMatchObject({
       projectKey: 'smoke-fixture', pageUrl: 'https://crrt.ai/', selector: 'body', body: expect.stringContaining('-1234567'),

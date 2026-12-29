@@ -58,6 +58,31 @@ async function synchronize(stripe: Stripe, account: BillingAccount, save: Save) 
   return current ?? null
 }
 
+// Closes the account's open Pro Checkout under its lease, or throws if Stripe does
+// not settle whether it can still be paid. The exceptions are noted inline.
+export async function closeProCheckout(account: BillingAccount, save: Save) {
+  const id = account.checkout_session_id
+  const payload = account.checkout_payload
+  // Checkout saves the id before returning a URL, so without one nobody has the page.
+  if (!id) return
+  // Past its fixed expiry a session cannot be paid; five minutes allow for clock
+  // differences with Stripe. A configured Studio price stays usable.
+  if (payload && (payload.expires_at! + 5*60 <= Math.floor(Date.now()/1000) || planForPrice(payload.line_items?.[0]?.price ?? null) === 'studio')) return
+  const sessions = stripeClient().checkout.sessions
+  const limits = { timeout: 5_000, maxNetworkRetries: 0 }
+  const session = await sessions.retrieve(id, { expand: ['line_items'] }, limits).catch(error => {
+    // Without a stored expiry to wait for, a missing session could block for good.
+    if (error.code === 'resource_missing' && !payload) return null
+    throw error
+  })
+  if (!session || session.status === 'complete' || session.status === 'expired' || planForPrice(session.line_items?.data[0]?.price?.id ?? null) === 'studio') return
+  // Stripe refuses to expire a session that was just paid, so read it again.
+  const closed = await sessions.expire(id, {}, limits).catch(() => sessions.retrieve(id, {}, limits))
+  if (closed.status === 'complete') return
+  if (closed.status !== 'expired') throw new Error('Checkout is still open')
+  await save({ checkout_attempt: randomUUID(), checkout_session_id: null, checkout_payload: null })
+}
+
 export async function billingSummary(userId: string) {
   const price = await stripeClient().prices.retrieve(billingConfig().price)
   if (price.unit_amount === null || !price.recurring) throw new Error('A fixed recurring price is required')

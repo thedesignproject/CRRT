@@ -12,6 +12,8 @@ export function RecordingPermissions() {
     setPending(true)
     setError('')
     try {
+      const disclosure = await browser.runtime.sendMessage({ type: 'record:require-disclosure' })
+      if (!disclosure.ok) return setError(disclosure.error)
       const query = new URLSearchParams(location.search)
       await requestRecordingPermissions({ cameraEnabled: query.get('camera') === '1', microphoneEnabled: query.get('microphone') === '1' })
       const response = await browser.runtime.sendMessage({ type: 'record:permissions-ready', sessionId: query.get('session') })

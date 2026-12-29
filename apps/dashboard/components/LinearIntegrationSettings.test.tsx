@@ -3,13 +3,17 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 vi.mock('../api', () => ({
   disconnectLinear: vi.fn(),
+  finishConnection: vi.fn(),
   getLinearIntegration: vi.fn(),
   selectLinearTeam: vi.fn(),
 }))
 
-import { disconnectLinear, getLinearIntegration, selectLinearTeam } from '../api'
+import { disconnectLinear, finishConnection, getLinearIntegration, selectLinearTeam } from '../api'
 import { LinearIntegrationSettings } from './LinearIntegrationSettings'
 
+const signed = (nonce: string) => `${btoa(JSON.stringify({ nonce }))}.signature`
+const authorizeUrl = `https://linear.app/oauth/authorize?state=${encodeURIComponent(signed('attempt'))}`
+const grant = { provider: 'linear' as const, code: 'code', state: signed('attempt') }
 const props = { apiBase: 'https://api.crrt.test', accessToken: 'session', projectKey: 'shop' }
 const connected = {
   provider: 'linear' as const,
@@ -26,6 +30,7 @@ beforeEach(() => {
   vi.mocked(getLinearIntegration).mockReset()
   vi.mocked(selectLinearTeam).mockReset()
   vi.mocked(disconnectLinear).mockReset()
+  vi.mocked(finishConnection).mockReset().mockResolvedValue({})
 })
 
 afterEach(() => { vi.restoreAllMocks(); vi.useRealTimers() })
@@ -56,29 +61,31 @@ describe('<LinearIntegrationSettings />', () => {
       .mockResolvedValueOnce({ provider: 'linear', connected: false, destinations: [] })
       .mockResolvedValueOnce({
         provider: 'linear', connected: false, destinations: [],
-        authorizeUrl: 'https://linear.app/oauth/authorize?state=signed',
+        authorizeUrl,
       })
       .mockResolvedValueOnce(connected)
-    const popup = { closed: false } as Window
+    const popup = { closed: false, close: vi.fn() } as unknown as Window
     vi.spyOn(window, 'open').mockReturnValue(popup)
 
     render(<LinearIntegrationSettings {...props} />)
     fireEvent.click(await screen.findByRole('button', { name: 'Connect Linear' }))
     await waitFor(() => expect(window.open).toHaveBeenCalledWith(
-      'https://linear.app/oauth/authorize?state=signed', 'crrt-linear-connect',
+      authorizeUrl, '_blank',
     ))
 
     act(() => window.dispatchEvent(new MessageEvent('message', {
-      origin: 'https://attacker.test', source: popup,
-      data: { type: 'crrt:linear-connect', ok: true, projectKey: 'shop' },
+      origin: 'https://untrusted.test', source: popup,
+      data: { type: 'crrt:connect', ...grant },
     })))
-    expect(screen.queryByText('Acme')).not.toBeInTheDocument()
+    expect(finishConnection).not.toHaveBeenCalled()
 
     act(() => window.dispatchEvent(new MessageEvent('message', {
-      origin: 'https://api.crrt.test', source: popup,
-      data: { type: 'crrt:linear-connect', ok: true, projectKey: 'shop' },
+      origin: window.location.origin, source: popup,
+      data: { type: 'crrt:connect', ...grant },
     })))
     expect(await screen.findByText('Acme')).toBeInTheDocument()
+    expect(popup.close).toHaveBeenCalledOnce()
+    expect(finishConnection).toHaveBeenCalledExactlyOnceWith(props.apiBase, props.accessToken, grant)
   })
 
   it('shows safe load, selection, and disconnect failures', async () => {
@@ -111,20 +118,20 @@ describe('<LinearIntegrationSettings />', () => {
   it('offers reconnection when the saved authorization lacks write access', async () => {
     vi.mocked(getLinearIntegration)
       .mockResolvedValueOnce({ ...connected, reauthorizationRequired: true })
-      .mockResolvedValueOnce({ ...connected, reauthorizationRequired: true, authorizeUrl: 'https://linear.app/oauth/authorize' })
-    const popup = { closed: false } as Window
+      .mockResolvedValueOnce({ ...connected, reauthorizationRequired: true, authorizeUrl })
+    const popup = { closed: false, close: vi.fn() } as unknown as Window
     vi.spyOn(window, 'open').mockReturnValue(popup)
     render(<LinearIntegrationSettings {...props} />)
     expect(await screen.findByRole('status')).toHaveTextContent('Reconnect Linear')
     fireEvent.click(screen.getByRole('button', { name: 'Reconnect' }))
-    await waitFor(() => expect(window.open).toHaveBeenCalledWith('https://linear.app/oauth/authorize', 'crrt-linear-connect'))
+    await waitFor(() => expect(window.open).toHaveBeenCalledWith(authorizeUrl, '_blank'))
   })
 
   it('rejects invalid authorization URLs and blocked popups', async () => {
     vi.mocked(getLinearIntegration)
       .mockResolvedValueOnce({ provider: 'linear', connected: false, destinations: [] })
       .mockResolvedValueOnce({ provider: 'linear', connected: false, destinations: [], authorizeUrl: 'https://attacker.test/oauth' })
-      .mockResolvedValueOnce({ provider: 'linear', connected: false, destinations: [], authorizeUrl: 'https://linear.app/oauth/authorize' })
+      .mockResolvedValueOnce({ provider: 'linear', connected: false, destinations: [], authorizeUrl })
     vi.spyOn(window, 'open').mockReturnValue(null)
     render(<LinearIntegrationSettings {...props} />)
     const connect = await screen.findByRole('button', { name: 'Connect Linear' })
@@ -134,24 +141,35 @@ describe('<LinearIntegrationSettings />', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent('Allow pop-ups')
   })
 
-  it('ignores unrelated messages, reports OAuth denial, and notices a closed popup', async () => {
+  it('ignores unrelated messages, reports a refused connection, and notices a closed popup', async () => {
     vi.useFakeTimers()
     vi.mocked(getLinearIntegration)
       .mockResolvedValueOnce({ provider: 'linear', connected: false, destinations: [] })
-      .mockResolvedValue({ provider: 'linear', connected: false, destinations: [], authorizeUrl: 'https://linear.app/oauth/authorize' })
-    const popup = { closed: false } as Window
+      .mockResolvedValue({ provider: 'linear', connected: false, destinations: [], authorizeUrl })
+    const popup = { closed: false, close: vi.fn(), postMessage: vi.fn() } as unknown as Window
     vi.spyOn(window, 'open').mockReturnValue(popup)
     render(<LinearIntegrationSettings {...props} />)
     await act(async () => {})
     fireEvent.click(screen.getByRole('button', { name: 'Connect Linear' }))
     await act(async () => {})
-    for (const data of [
-      { type: 'other', ok: false, projectKey: 'shop' },
-      { type: 'crrt:linear-connect', ok: false, projectKey: 'other' },
-    ]) act(() => window.dispatchEvent(new MessageEvent('message', { origin: props.apiBase, source: popup, data })))
-    act(() => window.dispatchEvent(new MessageEvent('message', { origin: props.apiBase, source: window, data: { type: 'crrt:linear-connect', ok: false, projectKey: 'shop' } })))
-    act(() => window.dispatchEvent(new MessageEvent('message', { origin: props.apiBase, source: popup, data: { type: 'crrt:linear-connect', ok: false, projectKey: 'shop' } })))
-    expect(screen.getByRole('alert')).toHaveTextContent('authorization could not be completed')
+    const receive = (data: unknown, source: Window = popup) =>
+      act(async () => { window.dispatchEvent(new MessageEvent('message', { origin: window.location.origin, source, data })) })
+    await receive(null)
+    await receive({ type: 'crrt:connect-ready', provider: 'linear', attempt: 'another attempt' })
+    expect(popup.postMessage).not.toHaveBeenCalled()
+    await receive({ ...grant, type: 'other' })
+    await receive({ type: 'crrt:connect', ...grant, provider: 'github' })
+    await receive({ type: 'crrt:connect', ...grant }, window)
+    // The same window can come back with another attempt. That one stays there for review.
+    await receive({ type: 'crrt:connect', ...grant, state: signed('another attempt') })
+    await receive({ type: 'crrt:connect', ...grant, state: 'unreadable' })
+    expect(popup.close).not.toHaveBeenCalled()
+    expect(finishConnection).not.toHaveBeenCalled()
+    vi.mocked(finishConnection).mockRejectedValueOnce(new Error('A different CRRT account started this connection'))
+    await receive({ type: 'crrt:connect', ...grant })
+    expect(screen.getByRole('alert')).toHaveTextContent('A different CRRT account started this connection')
+    await receive({ type: 'crrt:connect', ...grant })
+    expect(finishConnection).toHaveBeenCalledOnce()
 
     fireEvent.click(screen.getByRole('button', { name: 'Connect Linear' }))
     await act(async () => {})

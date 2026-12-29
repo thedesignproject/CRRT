@@ -48,6 +48,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     try { return res.status(200).json(await redeemAppsumoCode(user.userId, req.body.code)) }
     catch (error) {
       if (error instanceof AppsumoRedemptionError) return jsonError(req, res, error.status, error.message)
+      if (error instanceof BillingBusyError) return jsonError(req, res, 409, error.message)
       return jsonError(req, res, 503, 'AppSumo redemption is temporarily unavailable.')
     }
   }
