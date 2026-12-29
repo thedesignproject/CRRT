@@ -547,7 +547,7 @@ function notifSupabase(m: NotifMocks = {}) {
 
 describe('notifications helpers', () => {
   it('createOrIncrementCommentActivityNotification delegates to the atomic RPC', async () => {
-    const single = vi.fn().mockResolvedValue({
+    const maybeSingle = vi.fn().mockResolvedValue({
       data: {
         id: 'n',
         user_id: 'u',
@@ -558,7 +558,7 @@ describe('notifications helpers', () => {
       },
       error: null,
     })
-    const rpc = vi.fn(() => ({ single }))
+    const rpc = vi.fn(() => ({ maybeSingle }))
     vi.mocked(getServiceSupabase).mockReturnValue({ rpc } as never)
 
     const notification = await createOrIncrementCommentActivityNotification({
@@ -570,7 +570,7 @@ describe('notifications helpers', () => {
       pageUrl: 'https://example.com',
     })
 
-    expect(notification.kind).toBe('comment.activity')
+    expect(notification?.kind).toBe('comment.activity')
     expect(rpc).toHaveBeenCalledWith('create_or_increment_comment_activity_notification', {
       p_user_id: 'u',
       p_project_key: 'p',
@@ -581,7 +581,7 @@ describe('notifications helpers', () => {
     })
 
     vi.mocked(getServiceSupabase).mockReturnValue({
-      rpc: vi.fn(() => ({ single: vi.fn().mockResolvedValue({ data: null, error: { message: 'boom' } }) })),
+      rpc: vi.fn(() => ({ maybeSingle: vi.fn().mockResolvedValue({ data: null, error: { message: 'boom' } }) })),
     } as never)
     await expect(createOrIncrementCommentActivityNotification({
       userId: 'u',
@@ -590,6 +590,15 @@ describe('notifications helpers', () => {
       commentId: 'c',
       pageUrl: 'https://example.com',
     })).rejects.toThrow('boom')
+  })
+
+  it('returns nothing when the database adds no notification', async () => {
+    vi.mocked(getServiceSupabase).mockReturnValue({
+      rpc: vi.fn(() => ({ maybeSingle: vi.fn().mockResolvedValue({ data: null, error: null }) })),
+    } as never)
+    await expect(createOrIncrementCommentActivityNotification({
+      userId: 'guest', projectKey: 'p', projectName: 'Project', commentId: 'c', pageUrl: 'https://example.com',
+    })).resolves.toBeNull()
   })
 
   it('notifyProjectMembersOfCommentActivity increments every project member notification', async () => {
@@ -604,7 +613,7 @@ describe('notifications helpers', () => {
       },
       error: null,
     })
-    const rpc = vi.fn(() => ({ single: rpcSingle }))
+    const rpc = vi.fn(() => ({ maybeSingle: rpcSingle }))
     vi.mocked(getServiceSupabase).mockReturnValue({
       rpc,
       from: vi.fn(() => ({

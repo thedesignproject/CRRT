@@ -449,6 +449,13 @@
       "when": 1798496147145,
       "tag": "0063_stored_screenshot_cleanup",
       "breakpoints": true
+    },
+    {
+      "idx": 64,
+      "version": "7",
+      "when": 1798519837916,
+      "tag": "0064_guest_comment_notifications",
+      "breakpoints": true
     }
   ]
 }
