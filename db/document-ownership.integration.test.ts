@@ -1,0 +1,351 @@
+// @vitest-environment node
+import { randomUUID } from 'node:crypto'
+import { readFileSync } from 'node:fs'
+import postgres from 'postgres'
+import { afterAll, describe, expect, it, vi } from 'vitest'
+import { executeDocument } from '../api/_lib/documents.js'
+import { changeProjectMemberRole, removeProjectMember } from '../api/_lib/store.js'
+import { assertLocalMcpTargets } from '../server/mcp/local-test-targets'
+import { documentOwnershipSql } from './schema'
+
+it('ships the document ownership rules from the schema source', () => {
+  expect(readFileSync('db/migrations/0065_document_ownership.sql', 'utf8').trim()).toBe(documentOwnershipSql.trim())
+})
+
+const local = process.env.MCP_TEST_LOCAL === '1'
+describe.skipIf(!local)('document ownership on local Supabase', () => {
+  if (local) assertLocalMcpTargets(process.env)
+  const sql = postgres(process.env.DATABASE_URL || 'postgres://localhost/unused', { max: 8 })
+  const users: string[] = [], projects: string[] = []
+  type Person = { userId: string; email: string }
+  type Mode = 'private' | 'project' | 'link' | 'password' | 'personal'
+  const modes: Mode[] = ['private', 'project', 'link', 'password', 'personal']
+  const password = 'made-up password'
+
+  async function person(): Promise<Person> {
+    const userId = randomUUID(), email = `${userId}@ownership.test`
+    users.push(userId)
+    await sql`insert into auth.users(id,email,email_confirmed_at) values(${userId},${email},now())`
+    return { userId, email }
+  }
+  async function project(people: [Person, string][]) {
+    // Punctuation checks the quoting in list filters.
+    const key = `own,"${randomUUID()}"`
+    projects.push(key)
+    await sql`insert into projects(public_key,slug,name) values(${key},${key},'Ownership')`
+    for (const [who, role] of people) await join(key, who, role)
+    return key
+  }
+  const join = (key: string, who: Person, role: string) => sql`insert into project_members(project_key,user_id,role,is_owner)
+    values(${key},${who.userId},${role === 'owner' ? 'admin' : role},${role === 'owner'})`
+  const setRole = (projectKey: string, actor: Person, target: Person, role: 'admin' | 'member' | 'guest') =>
+    changeProjectMemberRole({ projectKey, actorUserId: actor.userId, targetUserId: target.userId, role })
+  const act = (who: Person, action: string, id: string, fields: object = {}) => executeDocument({ action, id, key: randomUUID(), ...fields }, who)
+  const row = async (id: string) => (await sql`select * from documents where id=${id}`)[0]
+  const change = async (who: Person, action: string, id: string, fields: object = {}) =>
+    act(who, action, id, { expectedVersion: (await row(id)).version, ...(['save', 'restore'].includes(action) ? {} : { userRequested: true }), ...fields })
+
+  /** A document with a published revision, a different draft, an invited reader and one comment. */
+  async function document(creator: Person, projectId: string | null, mode: Mode, invited: Person) {
+    const id = randomUUID()
+    await act(creator, 'create', id, { projectId, title: mode, body: 'Published' })
+    await change(creator, 'publish', id, { summary: 'First' })
+    await change(creator, 'invite', id, { email: invited.email })
+    await act(invited, 'comment', id, { revision: 1, author: 'Reader', body: 'Note' })
+    await change(creator, 'save', id, { title: mode, body: 'Draft' })
+    if (!['private', 'personal'].includes(mode)) await change(creator, 'sharing', id, { accessMode: mode, ...(mode === 'password' ? { password } : {}) })
+    return id
+  }
+  async function fixture() {
+    const [owner, admin, member, guest, creator, invited, outsider] = await Promise.all(Array.from({ length: 7 }, person))
+    const key = await project([[owner, 'owner'], [admin, 'admin'], [member, 'member'], [guest, 'guest'], [creator, 'member']])
+    const docs = {} as Record<Mode, string>
+    for (const mode of modes) docs[mode] = await document(creator, mode === 'personal' ? null : key, mode, invited)
+    return { key, docs, people: { owner, admin, member, guest, creator, invited, outsider } }
+  }
+
+  // A stale version or unknown id gets past the access check and then fails, so nothing changes.
+  const stale = { expectedVersion: 999 }, unknown = { feedbackId: randomUUID(), feedbackVersion: 1 }
+  const actions: Record<string, object> = {
+    save: { ...stale, title: 'No', body: '' }, restore: { ...stale, revision: 1 }, publish: { ...stale, summary: 'No', userRequested: true },
+    sharing: { ...stale, accessMode: 'link', userRequested: true }, assign: { ...stale, projectId: null, userRequested: true },
+    invite: { ...stale, email: 'x@ownership.test', userRequested: true }, archive: { ...stale, archived: true, userRequested: true },
+    delete: { ...stale, userRequested: true }, comment: { revision: 99, author: 'No', body: 'No' },
+    review: { ...unknown, reviewStatus: 'accepted', userRequested: true }, progress: { ...unknown, agentId: 'agent', operation: 'claim', summary: 'No' },
+  }
+  const passed = ['version_conflict', 'revision_not_found', 'feedback_not_found']
+  const refused = ['forbidden', 'document_not_found', 'password_required']
+  const allowed = async (run: () => PromiseLike<unknown>) => {
+    const message = await run().then(() => 'changed', (error: Error) => error.message)
+    expect([...passed, ...refused]).toContain(message)
+    return passed.includes(message)
+  }
+  const writes = ['save', 'restore', 'comment', 'review', 'progress']
+  const levels = {
+    control: { body: 'Draft', actions: Object.keys(actions), history: true, author: 'full', canManage: true },
+    member: { body: 'Draft', actions: Object.keys(actions).filter((name) => writes.includes(name)), history: true, author: 'full', canManage: false },
+    reader: { body: 'Published', actions: ['comment'], history: false, author: 'masked', canManage: false },
+    guest: { body: 'Published', actions: [], history: false, author: 'masked', canManage: false },
+    none: { body: null, actions: [], history: false, author: null, canManage: false },
+  }
+  async function access(who: Person, id: string) {
+    const names = await Promise.all(Object.entries(actions).map(async ([action, fields]) => {
+      const api = await allowed(() => act(who, action, id, fields))
+      const database = await allowed(() => sql`select document_command(${who.userId}::uuid,${id}::uuid,${action},${sql.json(fields as never)},${randomUUID()},'probe')`)
+      expect({ action, database }).toEqual({ action, database: api })
+      return api ? [action] : []
+    }))
+    const read = await executeDocument({ action: 'read', id }, who).catch(() => null)
+    const history = await executeDocument({ action: 'history', id }, who).catch(() => null)
+    const author = read?.feedback?.[0]?.author
+    return { body: read?.document?.body ?? null, actions: names.flat(), history: Boolean(history), author: author ? (author.includes('@') ? 'full' : 'masked') : null, canManage: Boolean(read?.document?.canManage) }
+  }
+  type Level = keyof typeof levels
+  type Fixture = Awaited<ReturnType<typeof fixture>>
+  /** Checks each person's access, in the order of `modes`, and that lists show exactly those documents. */
+  async function expectAccess({ key, docs, people }: Fixture, expected: Record<string, Level[]>) {
+    await Promise.all(Object.entries(expected).map(async ([name, wanted]) => {
+      const who = people[name as keyof Fixture['people']]
+      for (const [index, mode] of modes.entries()) expect({ name, mode, ...(await access(who, docs[mode])) }).toEqual({ name, mode, ...levels[wanted[index]] })
+      const listed = async (fields: object) => (await executeDocument({ action: 'list', ...fields }, who)).documents!.map((d) => d.title).sort()
+      const visible = modes.filter((_, index) => wanted[index] !== 'none')
+      expect({ name, all: await listed({ scope: 'all' }) }).toEqual({ name, all: [...visible].sort() })
+      expect({ name, mine: await listed({ scope: 'mine' }) }).toEqual({ name, mine: name === 'creator' ? [...visible].sort() : [] })
+      const inProject = await listed({ projectId: key }).catch((error: Error) => error.message)
+      const [joined] = await sql`select 1 from project_members where project_key=${key} and user_id=${who.userId}`
+      expect({ name, inProject }).toEqual({ name, inProject: joined ? visible.filter((mode) => mode !== 'personal').sort() : 'forbidden' })
+    }))
+  }
+  const others: Record<string, Level[]> = {
+    member: ['none', 'member', 'none', 'none', 'none'],
+    guest: ['none', 'guest', 'none', 'none', 'none'],
+    invited: ['reader', 'none', 'none', 'none', 'reader'],
+    outsider: ['none', 'none', 'none', 'none', 'none'],
+  }
+  const whileCreatorIsActive: Record<string, Level[]> = {
+    creator: ['control', 'control', 'control', 'control', 'control'],
+    owner: ['none', 'control', 'none', 'none', 'none'],
+    admin: ['none', 'control', 'none', 'none', 'none'],
+    ...others,
+  }
+  const afterCreatorLeaves: Record<string, Level[]> = {
+    creator: ['none', 'none', 'none', 'none', 'control'],
+    owner: ['control', 'control', 'control', 'control', 'none'],
+    admin: ['control', 'control', 'control', 'control', 'none'],
+    ...others,
+  }
+  const contents = (docs: Record<Mode, string>) => sql`select d.*,
+    (select jsonb_agg(r order by r.number) from document_revisions r where r.document_id=d.id) as revisions,
+    (select jsonb_agg(f order by f.id) from document_feedback f where f.document_id=d.id) as feedback
+    from documents d where d.id=any(${Object.values(docs)}) order by d.id`
+
+  afterAll(async () => {
+    try {
+      await sql`delete from documents where created_by=any(${users})`
+      await sql`delete from document_operations where actor_id=any(${users})`
+      await sql`delete from projects where public_key=any(${projects})`
+      await sql`delete from auth.users where id=any(${users})`
+    } finally {
+      await sql.end()
+    }
+  })
+
+  it('gives project admins control only while the creator cannot write in the project', { timeout: 120_000 }, async () => {
+    const input = await fixture(), { key, docs, people: { owner, creator } } = input
+    const before = await contents(docs)
+    await expectAccess(input, whileCreatorIsActive)
+
+    expect(await setRole(key, owner, creator, 'guest')).toBeTruthy()
+    await expectAccess(input, { ...afterCreatorLeaves, creator: ['none', 'guest', 'none', 'none', 'control'] })
+
+    await setRole(key, owner, creator, 'member')
+    await expectAccess(input, { creator: whileCreatorIsActive.creator, owner: whileCreatorIsActive.owner })
+
+    expect(await removeProjectMember(key, owner.userId, creator.userId)).toBe(true)
+    await expectAccess(input, afterCreatorLeaves)
+
+    await join(key, creator, 'member')
+    await expectAccess(input, whileCreatorIsActive)
+    // Roles alone decide: no document, revision or comment was rewritten.
+    expect(await contents(docs)).toEqual(before)
+  })
+
+  it('treats a creator who left like anyone else with a public or password link', async () => {
+    const { key, docs, people: { owner, creator } } = await fixture()
+    await setRole(key, owner, creator, 'admin')
+    // An admin can remove themselves, which is how someone leaves.
+    expect(await removeProjectMember(key, creator.userId, creator.userId)).toBe(true)
+    for (const mode of ['link', 'password'] as const) {
+      const { share_key: shareKey } = await row(docs[mode])
+      if (mode === 'password') await expect(executeDocument({ action: 'read', id: docs[mode], shareKey }, creator)).rejects.toThrow('password_required')
+      const accessToken = mode === 'password' ? (await executeDocument({ action: 'unlock', shareKey, password }, creator)).accessToken : undefined
+      const read = await executeDocument({ action: 'read', id: docs[mode], shareKey, accessToken }, creator)
+      expect(read.document).toMatchObject({ body: 'Published', shareKey: '', canEdit: false, canPublish: false, canManage: false, canComment: true })
+      expect(read.feedback![0].author).not.toContain('@')
+      expect(read.invites).toEqual([])
+      expect((await act(creator, 'comment', docs[mode], { shareKey, accessToken, revision: 1, author: 'Reader', body: 'Hello' })).feedbackId).toBeTruthy()
+      await expect(act(creator, 'save', docs[mode], { expectedVersion: 5, title: 'No', body: 'No' })).rejects.toMatchObject({ status: 403 })
+    }
+    const { share_key: shareKey } = await row(docs.private)
+    await expect(executeDocument({ action: 'read', id: docs.private, shareKey }, creator)).rejects.toMatchObject({ status: 403 })
+  })
+
+  it('lets admins manage a document whose creator left and keeps who created it', async () => {
+    const { key, docs, people: { owner, admin, creator } } = await fixture(), id = docs.private
+    await removeProjectMember(key, owner.userId, creator.userId)
+    await change(admin, 'save', id, { title: 'Kept', body: 'By an admin' })
+    await change(admin, 'publish', id, { summary: 'Second' })
+    await change(owner, 'sharing', id, { accessMode: 'project' })
+    await change(owner, 'archive', id, { archived: true })
+    await change(owner, 'archive', id, { archived: false })
+    expect(await row(id)).toMatchObject({ title: 'Kept', published_revision: 2, access_mode: 'project', created_by: creator.userId })
+    expect((await executeDocument({ action: 'history', id }, admin)).revisions!.map((r) => r.actor_id)).toEqual([admin.userId, creator.userId])
+
+    const deletion = { expectedVersion: (await row(id)).version }, key2 = randomUUID()
+    const command = (who: Person) => sql`select document_command(${who.userId}::uuid,${id}::uuid,'delete',${sql.json(deletion)},${key2},'delete') as result`
+    const [first] = await command(owner)
+    expect((await command(owner))[0]).toEqual(first)
+    await expect(command(creator)).rejects.toThrow('forbidden')
+  })
+
+  it('does not let an admin of another project claim a document by naming that project', async () => {
+    const { docs, people: { creator, outsider } } = await fixture()
+    const elsewhere = await project([[outsider, 'owner']])
+    for (const id of [docs.personal, docs.private]) {
+      const input = { projectId: elsewhere, userRequested: true, expectedVersion: (await row(id)).version }
+      await expect(act(outsider, 'assign', id, input)).rejects.toThrow('forbidden')
+      await expect(sql`select document_command(${outsider.userId}::uuid,${id}::uuid,'assign',${sql.json(input)},${randomUUID()},'claim')`).rejects.toThrow('forbidden')
+      await expect(act(creator, 'assign', id, input)).rejects.toThrow('forbidden')
+    }
+  })
+
+  it('removes only the removed person\'s document invites in that project', async () => {
+    const { key, docs, people: { owner, admin, member, creator, invited } } = await fixture()
+    const elsewhere = await project([[creator, 'owner'], [member, 'member']])
+    const outside = await document(creator, elsewhere, 'private', member)
+    for (const mode of modes) await change(creator, 'invite', docs[mode], { email: member.email })
+    await sql`update auth.users set email=upper(email) where id=${member.userId}`
+    const invites = async () => (await sql`select document_id as id from document_invites where email=${member.email}`).map((r) => r.id).sort()
+    expect(await invites()).toHaveLength(6)
+    expect((await executeDocument({ action: 'read', id: docs.private }, member)).document!.body).toBe('Published')
+
+    await expect(removeProjectMember(key, member.userId, member.userId)).rejects.toThrow('forbidden')
+    expect(await invites()).toHaveLength(6)
+    expect(await removeProjectMember(key, admin.userId, member.userId)).toBe(true)
+
+    expect(await invites()).toEqual([docs.personal, outside].sort())
+    expect(await sql`select 1 from document_invites where email=${invited.email} and document_id=any(${Object.values(docs)})`).toHaveLength(5)
+    await expect(executeDocument({ action: 'read', id: docs.private }, member)).rejects.toMatchObject({ status: 403 })
+    await expect(act(member, 'comment', docs.private, { revision: 1, author: 'No', body: 'No' })).rejects.toMatchObject({ status: 403 })
+
+    await change(creator, 'invite', docs.private, { email: member.email })
+    expect((await executeDocument({ action: 'read', id: docs.private }, member)).document).toMatchObject({ body: 'Published', canComment: true })
+    expect(await removeProjectMember(key, owner.userId, member.userId)).toBe(false)
+    expect(await invites()).toHaveLength(3)
+  })
+
+  // Commits `first` only once `second`, on its own connection, is waiting for it.
+  async function overlap(first: (db: postgres.ISql) => PromiseLike<unknown>, second: (db: postgres.ISql) => PromiseLike<unknown>) {
+    const connection = await sql.reserve()
+    try {
+      const [{ pid }] = await connection`select pg_backend_pid() as pid`
+      const { result } = await sql.begin(async (tx) => {
+        await first(tx)
+        const result = Promise.allSettled([second(connection)])
+        await vi.waitFor(async () => {
+          const [{ waiting }] = await tx`select pg_backend_pid() = any(pg_blocking_pids(${pid})) as waiting`
+          expect(waiting).toBe(true)
+        })
+        return { result }
+      })
+      return (await result)[0]
+    } finally {
+      connection.release()
+    }
+  }
+  const command = (who: Person, id: string, action: string, input: object) => (db: postgres.ISql) =>
+    db`select document_command(${who.userId}::uuid,${id}::uuid,${action},${sql.json(input as never)},${randomUUID()},'overlap') as result`
+  const remove = (key: string, owner: Person, who: Person) => (db: postgres.ISql) =>
+    db`select remove_project_member(${key},${owner.userId},${who.userId}) as status`
+  const refusal = { status: 'rejected', reason: { message: 'forbidden' } }
+
+  it.each([
+    ['save', { title: 'Saved', body: 'Saved' }], ['publish', { summary: 'Published' }], ['sharing', { accessMode: 'link' }],
+    ['invite', { email: 'late@ownership.test' }], ['archive', { archived: true }], ['delete', {}], ['assign', { projectId: null }],
+  ])('orders a removal and an overlapping %s', async (action, fields) => {
+    const [owner, creator, invited] = await Promise.all([person(), person(), person()])
+    const key = await project([[owner, 'owner'], [creator, 'member']])
+    for (const removalFirst of [true, false]) {
+      await sql`insert into project_members(project_key,user_id,role) values(${key},${creator.userId},'member') on conflict do nothing`
+      const id = await document(creator, key, 'private', invited), before = await row(id)
+      const work = command(creator, id, action, { expectedVersion: before.version, ...fields })
+      if (removalFirst) {
+        expect(await overlap(remove(key, owner, creator), work)).toMatchObject(refusal)
+        expect(await row(id)).toEqual(before)
+      } else {
+        expect(await overlap(work, remove(key, owner, creator))).toMatchObject({ status: 'fulfilled', value: [{ status: 'removed' }] })
+        expect(await row(id)).not.toEqual(before)
+      }
+    }
+  })
+
+  it('applies the rules of the project a document ends up in when a move and a removal overlap', async () => {
+    const [ownerA, ownerB, creator, invited] = await Promise.all([person(), person(), person(), person()])
+    const a = await project([[ownerA, 'owner'], [creator, 'member']]), b = await project([[ownerB, 'owner'], [creator, 'member']])
+    const back = (key: string) => sql`insert into project_members(project_key,user_id,role) values(${key},${creator.userId},'member') on conflict do nothing`
+    const control = async (id: string) => {
+      const names: string[] = []
+      for (const [name, who] of Object.entries({ ownerA, ownerB, creator })) if ((await access(who, id)).canManage) names.push(name)
+      return names
+    }
+    for (const [from, owner, moveFirst, project, controlledBy] of [
+      [a, ownerA, true, b, 'creator'], [a, ownerA, false, a, 'ownerA'], [b, ownerB, true, b, 'ownerB'], [b, ownerB, false, a, 'creator'],
+    ] as const) {
+      await back(a); await back(b)
+      const id = await document(creator, a, 'private', invited)
+      const move = command(creator, id, 'assign', { expectedVersion: (await row(id)).version, projectId: b })
+      const removal = remove(from, owner, creator)
+      const outcome = moveFirst ? await overlap(move, removal) : await overlap(removal, move)
+      expect(outcome).toMatchObject(moveFirst ? { status: 'fulfilled', value: [{ status: 'removed' }] } : refusal)
+      expect(await row(id)).toMatchObject({ project_id: project, created_by: creator.userId })
+      expect(await control(id)).toEqual([controlledBy])
+    }
+  })
+
+  it('deletes an invite saved while the removal waited', async () => {
+    const { key, docs, people: { owner, member, creator } } = await fixture()
+    const invite = command(creator, docs.private, 'invite', { expectedVersion: (await row(docs.private)).version, email: member.email })
+    expect(await overlap(invite, remove(key, owner, member))).toMatchObject({ status: 'fulfilled', value: [{ status: 'removed' }] })
+    expect(await sql`select 1 from document_invites where document_id=${docs.private} and email=${member.email}`).toEqual([])
+  })
+
+  it('finishes many overlapping moves, edits, invites and removals without a deadlock', { timeout: 60_000 }, async () => {
+    const [owner, creator, invited] = await Promise.all([person(), person(), person()])
+    const [a, b] = [await project([[owner, 'owner'], [creator, 'member']]), await project([[owner, 'owner'], [creator, 'member']])]
+    const first = await document(creator, a, 'project', invited), second = await document(creator, b, 'private', invited)
+    const messages = new Set<string>()
+    for (let round = 0; round < 25; round++) {
+      const versions = { [first]: (await row(first)).version, [second]: (await row(second)).version }
+      const work = [
+        remove(a, owner, creator), remove(b, owner, creator),
+        ...[first, second].flatMap((id) => [creator, owner].flatMap((who) => [
+          command(who, id, 'assign', { expectedVersion: versions[id], projectId: round % 2 ? a : b }),
+          command(who, id, 'save', { expectedVersion: versions[id], title: 'T', body: `${round}` }),
+          command(who, id, 'invite', { expectedVersion: versions[id], email: creator.email }),
+        ])),
+      ]
+      for (const outcome of await Promise.allSettled(work.map((run) => run(sql)))) if (outcome.status === 'rejected') messages.add(outcome.reason.message)
+      for (const key of [a, b]) await sql`insert into project_members(project_key,user_id,role) values(${key},${creator.userId},'member') on conflict do nothing`
+    }
+    expect([...messages].filter((message) => !['forbidden', 'version_conflict'].includes(message))).toEqual([])
+  })
+
+  it('limits the document functions to the service role', async () => {
+    expect(await sql`
+      select p.proname as name, r.role
+      from pg_proc p cross join (values ('public'), ('anon'), ('authenticated'), ('service_role')) r(role)
+      where p.pronamespace = 'public'::regnamespace and p.proname in ('document_command', 'departed_document_creators', 'remove_project_member_unfenced')
+        and has_function_privilege(r.role, p.oid, 'EXECUTE')
+      order by p.proname`).toEqual(['departed_document_creators', 'document_command', 'remove_project_member_unfenced'].map((name) => ({ name, role: 'service_role' })))
+  })
+})

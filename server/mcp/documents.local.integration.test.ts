@@ -144,6 +144,26 @@ suite('document lifecycle through a real MCP client and local Supabase', () => {
       await sql`update projects set widget_private=false,feedback_access='team' where public_key=${project}`;await sql`delete from auth.users where id=any(${[member,guest]})`
     }
   })
+  it('moves control to project admins once the creator is removed',async()=>{
+    const creator=randomUUID(),document=randomUUID()
+    await sql`insert into auth.users(id,email) values(${creator},${creator+'@documents.test'})`
+    await sql`insert into project_members(project_key,user_id,role) values(${project},${creator},'member')`
+    const admin=await connect(ALL_SCOPES),author=await connect(ALL_SCOPES,creator)
+    const call=(client:Client,name:string,args:Record<string,unknown>)=>client.callTool({name,arguments:args})
+    const change=(client:Client,name:string,fields:object)=>call(client,name,{id:document,key:randomUUID(),...fields})
+    const listed=async(client:Client)=>((await call(client,'list_documents',{scope:'all'})).structuredContent as DocumentResult).documents!.map(d=>d.id)
+    try{
+      expect((await change(author,'create_document',{projectId:project,title:'Handover',body:'Draft'})).isError).not.toBe(true)
+      expect((await call(admin,'get_document',{id:document})).isError).toBe(true);expect(await listed(admin)).not.toContain(document)
+      await sql`select remove_project_member(${project},${user},${creator})`
+      for(const name of ['get_document','get_document_history'])expect((await call(author,name,{id:document})).isError).toBe(true)
+      expect((await change(author,'update_document',{expectedVersion:1,title:'No',body:'No'})).isError).toBe(true)
+      expect((await change(author,'set_document_sharing',{expectedVersion:1,accessMode:'link',userRequested:true})).isError).toBe(true)
+      expect(await listed(author)).not.toContain(document);expect(await listed(admin)).toContain(document)
+      expect((await call(admin,'get_document',{id:document})).structuredContent).toMatchObject({document:{body:'Draft',canManage:true}})
+      expect((await change(admin,'publish_document',{expectedVersion:1,summary:'Handover',userRequested:true})).isError).not.toBe(true)
+    }finally{await sql`delete from documents where id=${document}`;await sql`delete from document_operations where document_id=${document}`;await sql`delete from auth.users where id=${creator}`}
+  })
   it('unlocks through private browser approval or an explicitly supplied chat password',async()=>{
     const email=randomUUID()+'@unlock.test',password='Local-unlock-test-password',admin=getServiceSupabase()
     const created=await admin.auth.admin.createUser({email,password,email_confirm:true});expect(created.error).toBeNull();const recipient=created.data.user!.id

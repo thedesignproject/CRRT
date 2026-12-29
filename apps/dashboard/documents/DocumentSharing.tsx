@@ -84,6 +84,7 @@ export function DocumentSharing({
                 ? 'Unlisted links can be forwarded. Anyone with this link can read and leave feedback.'
                 : 'The password protects both the document and its conversation.'}
         </p>
+        {document.projectId && <p className="text-xs leading-5 text-muted-foreground">Project admins take over if the creator leaves the project or becomes a guest.</p>}
         {mode === 'password' && (
           <label className="block text-xs font-medium">
             {document.passwordProtected ? 'Replace password' : 'Password'}

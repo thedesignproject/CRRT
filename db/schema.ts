@@ -5577,3 +5577,35 @@ REVOKE ALL ON FUNCTION public.create_or_increment_comment_activity_notification(
 GRANT EXECUTE ON FUNCTION public.create_or_increment_comment_activity_notification(uuid, text, text, uuid, text, text),
   public.clear_new_guest_comment_notifications(), public.drop_internal_comment_from_guest_notifications() TO service_role;
 `
+
+// A project document follows its creator only while they are an admin or member of that project.
+// Otherwise the project's admins have control. Both the API and document_command work this out from current roles.
+export const documentOwnershipSql = [
+  documentsSql.slice(documentsSql.indexOf('CREATE FUNCTION public.document_command('), documentsSql.indexOf('--> statement-breakpoint\nREVOKE ALL'))
+    .replace('CREATE FUNCTION', 'CREATE OR REPLACE FUNCTION')
+    .replace('v_project text;', 'v_project text; v_home text; v_creator_active boolean;')
+    .replace("  IF p_actor IS NOT NULL AND p_actor=coalesce(d.created_by,old.owner_id) THEN v_role:='admin';", `  -- Not v_project: an assign names its target there, and roles in the target give no control yet.
+  v_home:=CASE WHEN d.id IS NULL THEN old.project_id ELSE d.project_id END;
+  v_creator_active:=v_home IS NULL OR EXISTS(SELECT 1 FROM public.project_members c WHERE c.project_key=v_home AND c.user_id=coalesce(d.created_by,old.owner_id) AND c.role IN ('admin','member'));
+  IF v_creator_active AND p_actor=coalesce(d.created_by,old.owner_id) THEN v_role:='admin';
+  ELSIF NOT v_creator_active AND m.role='admin' THEN v_role:='admin';`).trim(),
+  memberRemovalInvitesSql.replace("  RETURN 'removed';", `  DELETE FROM public.document_invites AS invite
+  USING public.documents AS document, auth.users AS account
+  WHERE document.id = invite.document_id
+    AND document.project_id = p_project_key
+    AND account.id = p_target_user_id
+    AND invite.email = lower(account.email);
+
+  RETURN 'removed';`).trim(),
+  `-- Lets an admin's list of all documents find the ones their projects now control.
+CREATE FUNCTION public.departed_document_creators(p_actor uuid)
+RETURNS TABLE(project_id text, created_by uuid) LANGUAGE sql STABLE SET search_path='' AS $$
+  SELECT DISTINCT d.project_id, d.created_by
+  FROM public.project_members a JOIN public.documents d ON d.project_id=a.project_key
+  WHERE a.user_id=p_actor AND a.role='admin' AND NOT EXISTS(
+    SELECT 1 FROM public.project_members c WHERE c.project_key=d.project_id AND c.user_id=d.created_by AND c.role IN ('admin','member'));
+$$;`,
+  'REVOKE ALL ON FUNCTION public.document_command(uuid,uuid,text,jsonb,text,text,integer), public.remove_project_member_unfenced(text,uuid,uuid), public.departed_document_creators(uuid) FROM PUBLIC,anon,authenticated;',
+  'GRANT EXECUTE ON FUNCTION public.document_command(uuid,uuid,text,jsonb,text,text,integer), public.remove_project_member_unfenced(text,uuid,uuid), public.departed_document_creators(uuid) TO service_role;',
+  "NOTIFY pgrst, 'reload schema';",
+].join('\n--> statement-breakpoint\n')
