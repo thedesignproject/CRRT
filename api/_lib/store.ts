@@ -2921,10 +2921,11 @@ export async function createOrIncrementCommentActivityNotification(input: {
       p_author_name: input.authorName ?? null,
       p_page_url: input.pageUrl,
     })
-    .single()
+    .maybeSingle()
 
   if (error) throw new Error(error.message)
-  return mapNotification(data as NotificationRow)
+  // The database adds nothing for people who can't see the comment.
+  return data ? mapNotification(data as NotificationRow) : null
 }
 
 export async function notifyProjectMembersOfCommentActivity(input: {
