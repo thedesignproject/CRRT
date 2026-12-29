@@ -3,7 +3,7 @@ import { FileText, Plus, RefreshCw } from 'lucide-react'
 import type { DocumentResult, DocumentView } from '../../../shared/documents'
 import type { Project } from '../api'
 import { useDocumentComment } from './useDocumentComment'
-import { documentRequest, documentMessage, DocumentRequestError, mergeFeedback } from './client'
+import { documentRequest, documentMessage, memberMoveWarning, DocumentRequestError, mergeFeedback } from './client'
 import { DocumentEditor } from './DocumentEditor'
 import { DocumentBody, quoteMatches, type DocumentSelection } from './DocumentBody'
 import { DocumentHistory } from './DocumentHistory'
@@ -381,6 +381,7 @@ export function DocumentWorkspace({
           >
             <h2 className="text-xl font-semibold">Create a document</h2>
             <p className="text-sm leading-6 text-muted-foreground">Start with a private draft. Publish and configure sharing when you’re ready for feedback.</p>
+            {projects.find((item) => item.publicKey === projectId)?.role === 'member' && <p className="text-sm leading-6 text-muted-foreground">{memberMoveWarning}</p>}
             <label className="block text-xs font-medium">
               Document title
               <input className="document-input mt-2" value={newTitle} required maxLength={200} onChange={(e) => setNewTitle(e.target.value)} />
@@ -471,7 +472,7 @@ export function DocumentWorkspace({
               </div>
             )}
             {tab === 'History' && !concealed && <DocumentHistory onError={reportError} document={document} apiBase={apiBase} session={session} disabled={busy} onRestore={(revision) => void action('restore', { revision })} />}
-            {tab === 'Sharing' && !concealed && <DocumentSharing key={`${document.id}:${document.version}`} document={document} disabled={busy} onAction={action} projects={projects} invites={data!.invites ?? []} />}
+            {tab === 'Sharing' && !concealed && <DocumentSharing key={`${document.id}:${document.version}`} document={document} disabled={busy} onAction={action} projects={projects} invites={data!.invites ?? []} creatorLeft={data!.creatorLeft} />}
             {tab === 'Feedback' && (
               <>
                 {!concealed && <div className="document-reading-surface">

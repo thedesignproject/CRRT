@@ -3,20 +3,22 @@ import { Copy, ExternalLink } from 'lucide-react'
 import type { DocumentView } from '../../../shared/documents'
 import type { Project } from '../api'
 import { route } from '../lib/routes'
-import { documentMessage } from './client'
+import { documentMessage, memberMoveWarning } from './client'
 
 export function DocumentSharing({
   document,
   disabled,
   onAction,
   projects = [],
-  invites = []
+  invites = [],
+  creatorLeft = false
 }: {
   document: DocumentView
   disabled: boolean
   onAction: (action: string, fields: object) => Promise<boolean>
   projects?: Pick<Project, 'publicKey' | 'name' | 'role'>[]
   invites?: string[]
+  creatorLeft?: boolean
 }) {
   const [mode, setMode] = useState(document.accessMode),
     [password, setPassword] = useState(''),
@@ -25,7 +27,11 @@ export function DocumentSharing({
     [confirm, setConfirm] = useState(''),
     [notice, setNotice] = useState('')
   const url = new URL(route(`/doc/${document.shareKey}`), window.location.origin).href
-  const assignableProjects = projects.filter((item) => ['owner', 'admin', 'member'].includes(item.role ?? ''))
+  const roleIn = (key: string | null) => projects.find((item) => item.publicKey === key)?.role ?? ''
+  // The database refuses the same moves; this only avoids offering them.
+  const canMoveOut = !document.projectId || ['owner', 'admin'].includes(roleIn(document.projectId))
+  const canDetach = canMoveOut && !creatorLeft
+  const assignableProjects = projects.filter((item) => ['owner', 'admin', 'member'].includes(item.role ?? '') && (canMoveOut || item.publicKey === document.projectId))
   const projectAvailable = !project || assignableProjects.some((item) => item.publicKey === project)
   const projectChanged = project !== (document.projectId ?? '')
   return (
@@ -118,9 +124,9 @@ export function DocumentSharing({
           }}
         >
           <label className="block text-xs font-medium">
-            Project (optional)
-            <select className="document-input mt-2" value={project} disabled={disabled || document.archived} onChange={(event) => setProject(event.target.value)}>
-              <option value="">No project</option>
+            {canDetach ? 'Project (optional)' : 'Project'}
+            <select className="document-input mt-2" value={project} disabled={disabled || document.archived || !canMoveOut} onChange={(event) => setProject(event.target.value)}>
+              {canDetach && <option value="">No project</option>}
               {project && !projectAvailable && <option value={project} disabled>{projects.find((item) => item.publicKey === project)?.name ?? 'Project unavailable'}</option>}
               {assignableProjects.map((item) => (
                 <option key={item.publicKey} value={item.publicKey}>
@@ -129,7 +135,18 @@ export function DocumentSharing({
               ))}
             </select>
           </label>
-          <p className="text-xs text-muted-foreground">{document.projectId ? 'The document follows the roles of the project it is in. Removing a project-only document makes it Private.' : 'If you assign a project, its roles apply.'}</p>
+          <p className="text-xs text-muted-foreground">
+            {!document.projectId
+              ? 'If you assign a project, its roles apply.'
+              : `The document follows the roles of the project it is in. ${
+                  !canMoveOut
+                    ? 'Only an admin of that project can move it out.'
+                    : creatorLeft
+                      ? 'It has to stay in a project because its creator is no longer an admin or member of this one.'
+                      : 'Removing a project-only document makes it Private.'
+                }`}
+          </p>
+          {projectChanged && roleIn(project) === 'member' && <p role="status" className="text-xs text-muted-foreground">{memberMoveWarning}</p>}
           <button className="dashboard-bulk-secondary" disabled={disabled || document.archived || !projectAvailable || !projectChanged}>
             Save project
           </button>

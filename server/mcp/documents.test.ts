@@ -40,6 +40,8 @@ it('maps shared errors and leaves schema errors visible to transport validation'
   const tool = documentTools[0]
   vi.mocked(executeDocument).mockRejectedValueOnce(new DocumentError(409,'version_conflict'))
   await expect(tool.run({},actor)).rejects.toMatchObject({ code: 'version_conflict',status:409 })
+  vi.mocked(executeDocument).mockRejectedValueOnce(new DocumentError(403,'project_admin_required'))
+  await expect(tool.run({},actor)).rejects.toMatchObject({ code: 'project_admin_required: Only an admin of the project this document is in can move it out.',status:403 })
   vi.mocked(executeDocument).mockRejectedValueOnce(new Error('validation'))
   await expect(tool.run({},actor)).rejects.toThrow('validation')
 })

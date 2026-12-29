@@ -29,4 +29,7 @@ it('returns public errors without exposing infrastructure details', async () => 
     vi.mocked(executeDocument).mockRejectedValue(error)
     const response = await call(); expect(response.status).toHaveBeenCalledWith(status); expect(response.json).toHaveBeenCalledWith({ error: message })
   }
+  vi.mocked(executeDocument).mockRejectedValue(new DocumentError(409,'document_needs_project'))
+  const response = await call(); expect(response.status).toHaveBeenCalledWith(409)
+  expect(response.json).toHaveBeenCalledWith({ error: 'document_needs_project', message: expect.stringContaining('Move it to another project or delete it.') })
 })

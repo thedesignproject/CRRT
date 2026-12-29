@@ -172,6 +172,17 @@ it('validates sharing prerequisites and routes project assignment and invitation
   fake.queue.push(ok(doc),ok(true),ok({id}));await executeDocument({action:'comment',id,key,revision:1,author:'Name',body:'Feedback'},{...actor,email:'a'.repeat(150)+'@test.local'})
   expect((fake.calls[fake.calls.length-1] as any)[1].p_input.author).toHaveLength(100)
 })
+it('says when the creator of a managed document left, and passes on why a move is refused',async()=>{
+  const row={...doc,project_id:'p',created_by:'other'}
+  for(const [creator,left] of [[null,true],[{role:'guest'},true],[{role:'member'},false]] as const){
+    fake.member.mockImplementation(async(user:string)=>user==='other'?creator:{role:'admin'})
+    fake.queue.push(ok({...row,access_mode:'project'}),ok([]),ok([]));fake.member.mockClear();expect((await run('read')).creatorLeft).toBe(left);expect(fake.member).toHaveBeenCalledTimes(2)
+  }
+  fake.member.mockResolvedValue({role:'admin'})
+  for(const [message,status] of [['project_admin_required',403],['document_needs_project',409]] as const){
+    fake.queue.push(ok(doc),{data:null,error:{message}});await expect(run('assign',{key,expectedVersion:2,projectId:null,userRequested:true})).rejects.toMatchObject({status,message})
+  }
+})
 it('supports share links for other signed-in people and legacy password removal',async()=>{
   fake.queue.push(ok({...doc,created_by:'other'}),ok({title:'Public',body:'Safe'}),ok([]));expect((await run('read',{shareKey:doc.share_key})).document!.body).toBe('Safe')
   fake.member.mockResolvedValue({role:'member'});fake.queue.push(ok({...doc,password_hash:'old'}),ok({id}));await run('sharing',{key,expectedVersion:2,sharing:true,password:null,userRequested:true})

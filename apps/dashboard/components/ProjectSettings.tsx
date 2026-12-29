@@ -615,7 +615,7 @@ export function ProjectSettings({ project, apiBase, accessToken, currentUserId, 
               <div>
                 <p className="text-[13px] font-medium text-foreground">Delete this project</p>
                 <p className="mt-1 text-[11px] text-muted-foreground">
-                  Deletes its feedback, members, invites, shares, integrations and Storybook connections for everyone. Recordings and documents are kept, no longer in any project, and so are usage counts. This can&rsquo;t be undone.
+                  Deletes its feedback, members, invites, shares, integrations and Storybook connections for everyone. Recordings and documents are kept, no longer in any project, and so are usage counts. Documents whose creators are no longer admins or members must be moved to another project or deleted first. This can&rsquo;t be undone.
                 </p>
               </div>
               <label htmlFor="ps-delete" className="block text-[11px] font-medium text-muted-foreground">

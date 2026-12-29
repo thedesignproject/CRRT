@@ -427,7 +427,7 @@ describe('ProjectSettings danger zone', () => {
     onTestFinished(() => { vi.unstubAllGlobals() })
     const onDeleted = vi.fn().mockResolvedValue(undefined)
     owned(onDeleted)
-    expect(screen.getByText(/Recordings and documents are kept, no longer in any project, and so are usage counts\./)).toBeInTheDocument()
+    expect(screen.getByText(/Recordings and documents are kept, no longer in any project, and so are usage counts\. Documents whose creators are no longer admins or members must be moved to another project or deleted first\./)).toBeInTheDocument()
     const remove = screen.getByRole('button', { name: 'Delete project' })
     expect(remove).toBeDisabled()
     fireEvent.change(screen.getByLabelText('Type Demo to confirm'), { target: { value: 'demo' } })

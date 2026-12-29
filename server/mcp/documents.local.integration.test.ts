@@ -99,6 +99,19 @@ suite('document lifecycle through a real MCP client and local Supabase', () => {
     const readonly = await connect('crrt:read')
     expect((await readonly.listTools()).tools.map(t => t.name)).not.toContain('create_document')
   })
+  it('explains in plain words why a document stays in its project',async()=>{
+    const member=randomUUID(),own=randomUUID(),left=randomUUID()
+    await sql`insert into auth.users(id,email) values(${member},${member+'@documents.test'})`
+    await sql`insert into project_members(project_key,user_id,role) values(${project},${member},'member')`
+    try{
+      const detach=async(client:Client,document:string)=>{const response=await client.callTool({name:'assign_document_project',arguments:{id:document,key:randomUUID(),expectedVersion:1,projectId:null,userRequested:true}});expect(response.isError).toBe(true);return JSON.stringify(response.content)}
+      await sql`insert into documents(id,project_id,title,created_by) values(${own},${project},'Own',${member}),(${left},${project},'Left',${member})`
+      expect(await detach(await connect(ALL_SCOPES,member),own)).toContain('project_admin_required: Only an admin of the project this document is in can move it out.')
+      await sql`delete from project_members where user_id=${member}`
+      const admin=await connect(ALL_SCOPES);expect(await detach(admin,left)).toContain('document_needs_project: The creator of this document is no longer an admin or member of its project')
+      const read=await admin.callTool({name:'get_document',arguments:{id:left}});expect(read.structuredContent).toMatchObject({creatorLeft:true,document:{projectId:project}})
+    }finally{await sql`delete from documents where created_by=${member}`;await sql`delete from auth.users where id=${member}`}
+  })
   it('controls standalone assignment, all access modes and invitations through MCP',async()=>{
     const client=await connect(ALL_SCOPES),standalone=randomUUID(),guest=randomUUID()
     await sql`insert into auth.users(id,email) values(${guest},${guest+'@documents.test'})`

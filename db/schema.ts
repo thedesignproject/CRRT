@@ -5628,3 +5628,24 @@ $$;`,
   'GRANT EXECUTE ON FUNCTION public.document_command(uuid,uuid,text,jsonb,text,text,integer), public.remove_project_member_unfenced(text,uuid,uuid), public.list_documents(uuid,text,text,integer) TO service_role;',
   "NOTIFY pgrst, 'reload schema';",
 ].join('\n--> statement-breakpoint\n')
+
+// Only an admin of its project moves a document out, and one that admins took over always stays in a project.
+export const documentsLeavingProjectsSql = [
+  documentOwnershipSql.slice(0, documentOwnershipSql.indexOf('--> statement-breakpoint'))
+    .replace("    WHEN 'assign' THEN\n", `    WHEN 'assign' THEN
+      IF d.project_id IS NOT NULL AND d.project_id IS DISTINCT FROM p_input->>'projectId' THEN
+        IF m.role IS DISTINCT FROM 'admin' THEN RAISE EXCEPTION 'project_admin_required'; END IF;
+        IF p_input->>'projectId' IS NULL AND NOT v_creator_active THEN RAISE EXCEPTION 'document_needs_project'; END IF;
+      END IF;
+`)
+    .replace("    PERFORM public.cloud_require_write(coalesce(public.cloud_owner(d.project_id),d.created_by));", `    -- These documents block deleting the project, so removing them can't depend on an active plan.
+    IF p_action<>'delete' OR v_creator_active THEN PERFORM public.cloud_require_write(coalesce(public.cloud_owner(d.project_id),d.created_by)); END IF;`).trim(),
+  storedScreenshotCleanupSql.slice(0, storedScreenshotCleanupSql.indexOf('--> statement-breakpoint'))
+    .replace('\nBEGIN', '\nDECLARE v_documents integer;\nBEGIN')
+    .replace('  -- Waits for any tracker export', `  -- Without a project these would go back to creators who no longer control them.
+  -- Raised, not returned: code from before this check reads any other status as deleted.
+  SELECT count(*) INTO v_documents FROM public.documents d WHERE d.project_id=p_project AND NOT EXISTS (
+    SELECT 1 FROM public.project_members c WHERE c.project_key=p_project AND c.user_id=d.created_by AND c.role IN ('admin','member'));
+  IF v_documents>0 THEN RAISE EXCEPTION 'project_has_documents:%', v_documents; END IF;
+  -- Waits for any tracker export`).trim(),
+].join('\n--> statement-breakpoint\n')

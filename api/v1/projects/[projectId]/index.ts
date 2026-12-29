@@ -1,6 +1,7 @@
 import { protectProjectScreenshots } from '../../../_lib/private-project.js'
 import type { VercelRequest, VercelResponse } from '@vercel/node'
 import { requireUser } from '../../../_lib/auth.js'
+import { isCloud } from '../../../_lib/billing/plans.js'
 import { normalizeAllowedDomain } from '../../../_lib/origins.js'
 import { deleteOwnedProject, getProjectMember, updateProject } from '../../../_lib/store.js'
 import { getStringQuery, handleOptions, jsonError, methodNotAllowed, setCors } from '../../../_lib/http.js'
@@ -35,6 +36,10 @@ async function deleteProject(req: VercelRequest, res: VercelResponse, projectKey
   } catch (error) {
     const code = error instanceof Error ? error.message : ''
     if (code === 'tracker_dispatch_in_progress') return jsonError(req, res, 409, 'A tracker export is pending. Resolve it before deleting the project.', error)
+    const documents = Number(code.match(/^project_has_documents:(\d+)$/)?.[1])
+    if (documents) return jsonError(req, res, 409, `${documents === 1
+      ? 'This project has 1 document whose creator is no longer an admin or member. Move it to another project or delete it first.'
+      : `This project has ${documents} documents whose creators are no longer admins or members. Move them to another project or delete them first.`} Archived documents must be restored before moving.${isCloud() ? ' Without an active plan you can still delete them, but not move or restore them.' : ''}`, error)
     if (code === 'feedback_delivery_in_progress' || code === 'project_membership_busy') return jsonError(req, res, 409, 'The project is busy. Try deleting it again shortly.', error)
     console.error(error)
     return jsonError(req, res, 500, 'Internal server error', error)
