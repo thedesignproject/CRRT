@@ -7,11 +7,38 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.3.31] - 2026-12-29
+
+This release also covers the Storybook addon (0.2.2) and the Chrome extension (1.1.3). Each is published separately.
+
+To get the widget changes, update `@thedesignproject/crrt` and redeploy. Script tags that use `@0` pick up the new version once the CDN refreshes. Public props, types and defaults are the same.
+
 ### Security
 - Clear private feedback and unsent drafts when the widget account, project or API changes or the person signs out, and discard responses from the previous account.
 - Keep the list, unsent drafts and pending sends through adapter and session refreshes, page address changes in the npm widget and guest sign-in. An open edit of public feedback stays too if the guest list has loaded before sign-in. An expired session hides private feedback but keeps the draft. Apps that pass `personalComments` need to pass `viewerEmail` too, so a change of person is noticed.
 - If a session expires in a tab still running an older widget version, updated tabs on the same site clear their draft, because the older version reports it the same way as a sign-out.
+- Links to commented pages and to GitHub, Linear or Jira issues open only when they are full `http://` or `https://` addresses. Billing links from the agent panel open only Stripe pages.
+
+### Fixed
+- The "Saved" hint and send animations end when the widget is removed or hidden. When you send two comments quickly, the second hint stays for its full time.
+- A double click on Send counts as one.
+
+### Storybook addon 0.2.2
+To get these changes, update `@thedesignproject/crrt-storybook` and redeploy your Storybook. If you host the CRRT API yourself, update it first.
+
+- Signing out ends the session on the CRRT server too. If CRRT can't be reached, you stay signed in, see a message and can try again.
+- The Sign out button appears as soon as sign-in finishes. Sign in and Sign out can't run at the same time.
+- New `signOutStorybook` export for custom integrations. It ends sessions started through the same import, not the panel's own session.
+
+### Chrome extension 1.1.3
+Chrome installs this update by itself after the store approves it.
+
+- Includes the widget changes above for switching accounts, opening links, Send and the "Saved" hint.
 - In the browser extension, keep the Internal and list scope choices for the same person and project. The audience shown is the one sent. If Internal is not allowed, nothing is sent and the draft stays.
+- Recording needs a CRRT account, which is free. Recordings on your computer belong to the account that made them. Older recordings without an account stay on your computer, and you can download them from the Recordings page.
+- Recording starts only after you accept the privacy notice, as commenting already does.
+- Closing a tab while you record it saves the recording. Signing out during a recording asks first.
+- If the Linear or Jira destination changes while you prepare an issue, nothing is sent. Copy your edits and open the draft again.
 
 ## [0.3.30] - 2026-12-20
 
