@@ -5,10 +5,14 @@ import postgres from 'postgres'
 import { afterAll, describe, expect, it, vi } from 'vitest'
 import { acceptInvite, createInvite, deleteProjectInvite, listInvitesForEmail, listProjectInvites, removeProjectMember } from '../api/_lib/store.js'
 import { assertLocalMcpTargets } from '../server/mcp/local-test-targets'
-import { memberRemovalInvitesSql } from './schema'
+import { domainAccessExpiredInvitesSql, memberRemovalInvitesSql } from './schema'
 
 it('ships the member removal function from the schema source', () => {
   expect(readFileSync('db/migrations/0062_member_removal_invites.sql', 'utf8').trim()).toBe(memberRemovalInvitesSql.trim())
+})
+
+it('ships the domain access functions from the schema source', () => {
+  expect(readFileSync('db/migrations/0073_domain_access_expired_invites.sql', 'utf8').trim()).toBe(domainAccessExpiredInvitesSql.trim())
 })
 
 const local = process.env.MCP_TEST_LOCAL === '1'
@@ -278,7 +282,12 @@ describe.skipIf(!local)('invite acceptance on local Supabase', () => {
     await sql`insert into public.project_invites (project_key, email, invited_by, expires_at)
       values (${project}, 'other@invite.test', ${inviter.id}, now() - interval '1 minute')`
 
+    const second = await fixture({ expired: true })
+    await sql`update public.project_invites set email = ${recipient.email} where project_key = ${second.project}`
+    const untouched = await sql`select * from public.project_invites where project_key = ${second.project}`
+
     const invite = await reinvite(input)
+    expect(await sql`select * from public.project_invites where project_key = ${second.project}`).toEqual(untouched)
     expect(Date.parse(invite.expiresAt) - Date.parse(invite.createdAt)).toBe(7 * 24 * 60 * 60 * 1000)
     // Another person's expired invite stays.
     expect(await invites(project)).toEqual([recipient.email, 'other@invite.test'].sort())
@@ -302,7 +311,49 @@ describe.skipIf(!local)('invite acceptance on local Supabase', () => {
     expect(await listProjectInvites(project)).toEqual([])
   })
 
-  it('creates one invite when ten admins replace an expired one at the same moment', async () => {
+  const suggested = async (project: string, user: string) => (await sql`select 1 from public.suggest_domain_projects(${user}) where project_key = ${project}`).length === 1
+  const requestAccess = async (project: string, user: string) => (await sql`select public.submit_project_access_request(${project}, ${user}) as result`)[0].result
+
+  it.each(['no', 'a valid', 'an expired'])('suggests and lets someone request a project by email domain with %s invite', async (kind) => {
+    const { project, owner, inviter, recipient } = await fixture({ expired: kind === 'an expired' })
+    await sql`insert into public.project_email_domains (project_key, domain) values (${project}, 'invite.test')`
+    if (kind === 'no') await sql`delete from public.project_invites where project_key = ${project}`
+    const before = await sql`select * from public.project_invites where project_key = ${project}`
+
+    if (kind === 'a valid') {
+      expect(await suggested(project, recipient.id)).toBe(false)
+      expect(await requestAccess(project, recipient.id)).toEqual({ outcome: 'already_has_access' })
+      return
+    }
+    expect(await suggested(project, recipient.id)).toBe(true)
+    const { outcome, request } = await requestAccess(project, recipient.id)
+    expect(outcome).toBe('created')
+    const [{ result }] = await sql`select public.review_project_access_request(${project}, ${request.id}, ${owner.id}, 'approved', 'guest', 1) as result`
+    expect(result.outcome).toBe('reviewed')
+    expect(await memberRole(project, recipient.id)).toBe('guest')
+    expect(await sql`select * from public.project_invites where project_key = ${project}`).toEqual(before)
+    if (kind === 'no') return
+
+    // The old member invite can't change the approved role, before or after it is replaced.
+    await expect(acceptInvite(recipient.id, recipient.email, project)).rejects.toThrow('not_found')
+    expect(await memberRole(project, recipient.id)).toBe('guest')
+    await createInvite({ projectKey: project, email: recipient.email, role: 'admin', invitedBy: inviter.id })
+    await acceptInvite(recipient.id, recipient.email, project)
+    expect(await memberRole(project, recipient.id)).toBe('guest')
+  })
+
+  it('gives no access back through an expired invite after an approved member is removed', async () => {
+    const { project, owner, recipient } = await fixture({ expired: true })
+    await sql`insert into public.project_email_domains (project_key, domain) values (${project}, 'invite.test')`
+    const { request } = await requestAccess(project, recipient.id)
+    await sql`select public.review_project_access_request(${project}, ${request.id}, ${owner.id}, 'approved', 'guest', 1)`
+    await removeProjectMember(project, owner.id, recipient.id)
+    expect(await invites(project)).toEqual([])
+    await expect(acceptInvite(recipient.id, recipient.email, project)).rejects.toThrow('not_found')
+    expect(await memberRole(project, recipient.id)).toBeUndefined()
+  })
+
+  it('creates one invite for ten re-invites at the same moment', async () => {
     const input = await fixture({ expired: true })
     const results = await Promise.allSettled(Array.from({ length: 10 }, () => reinvite(input)))
     expect(results.filter((result) => result.status === 'fulfilled')).toHaveLength(1)
