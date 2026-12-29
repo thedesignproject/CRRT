@@ -429,7 +429,7 @@ describe.each(['linear', 'jira'] as const)('a %s destination change', (name) => 
   it('writes nothing to a connection that was replaced meanwhile', async () => {
     await connect()
     const res = await chooseDuring(async () => { await disconnect(name); await connect() })
-    expect(res).toMatchObject({ statusCode: 409, body: { error: expect.stringContaining('nothing was saved') } })
+    expect(res).toMatchObject({ statusCode: 409, body: { error: expect.stringContaining('The connection changed.') } })
     expect(connected()).toHaveLength(1)
   })
 })

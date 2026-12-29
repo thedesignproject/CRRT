@@ -1487,8 +1487,10 @@ export async function updateProjectIntegrationWorkspaceDestination(input: {
   return data ? mapProjectIntegration(data as ProjectIntegrationRow) : null
 }
 
+/** Saves refreshed tokens only while the expiry they were refreshed for is still stored; every refresh changes it. */
 export async function updateProjectIntegrationTokens(input: {
   id: string
+  replacesExpiry: string
   accessTokenCiphertext: string
   refreshTokenCiphertext: string | null
   tokenExpiresAt: string | null
@@ -1505,6 +1507,7 @@ export async function updateProjectIntegrationTokens(input: {
     .from('project_integrations')
     .update(update as never)
     .eq('id', input.id)
+    .eq('token_expires_at', input.replacesExpiry)
     .select(PROJECT_INTEGRATION_COLUMNS)
     .maybeSingle()
   if (error) throw new Error(error.message)

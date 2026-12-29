@@ -98,6 +98,7 @@ export const dashboardOperations: DashboardOperation[] = [
   operation('external_work.draft', 'get_external_work_draft', 'Get external work draft', 'Read a draft GitHub, Linear, or Jira issue for a feedback item, and any work already linked to it.', 'GET', ['commentId', 'provider'], ['commentId'], {}, () => import('../../api/v1/comments/[commentId]/external-work.js'), external),
   operation('external_work.send', 'send_external_work', 'Send feedback to an issue tracker', 'Create a GitHub, Linear, or Jira issue from a feedback item. Duplicate sends are deduplicated.', 'POST', ['commentId'], ['commentId'], {
     provider, draft: z.object({ title: text(), body: text(100000) }).strict(),
+    connection: text().optional().describe('The connection returned by get_external_work_draft. Stops the send if the Linear or Jira destination changed since.'),
   }, () => import('../../api/v1/comments/[commentId]/external-work.js'), { destructive: false, openWorld: true }),
   operation('external_work.retry', 'retry_external_work_sync', 'Retry external work sync', 'Retry synchronizing a feedback item with its linked tracker issue.', 'POST', ['commentId'], ['commentId'], {}, () => import('../../api/v1/comments/[commentId]/external-work-sync.js'), { destructive: false, openWorld: true }),
   operation('external_work.recover', 'resolve_pending_external_work', 'Resolve a pending tracker export', 'Resolve a tracker export whose outcome is unknown, after the tracker has been checked for a created issue.', 'POST', ['commentId'], ['commentId'], {

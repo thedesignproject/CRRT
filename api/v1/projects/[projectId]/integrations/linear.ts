@@ -67,7 +67,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
 
     const current = await getProjectIntegration(projectKey, 'linear')
     if (req.method === 'PATCH' && current?.id !== integration.id) {
-      if (current) return jsonError(req, res, 409, 'This connection was changed in the meantime, so nothing was saved. Reload it, then try again.')
+      if (current) throw new Error('integration_changed')
       setCors(req, res, METHODS)
       return res.status(200).json({ connected: false, provider: 'linear', destinations: [] })
     }
@@ -84,6 +84,9 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       destinations: workspace.teams.map((team) => ({ id: team.id, name: `${team.key} · ${team.name}` })),
     })
   } catch (error) {
+    if (error instanceof Error && error.message === 'integration_changed') {
+      return jsonError(req, res, 409, 'The connection changed. Reload settings and check the destination, then try again.')
+    }
     const known = error instanceof Error && ['missing_linear_oauth_credentials', 'linear_reauthorization_required'].includes(error.message)
     if (!known) console.error('Linear project integration failed')
     return jsonError(req, res, known ? 409 : 502, known && error instanceof Error ? error.message : 'Linear integration request failed', error)

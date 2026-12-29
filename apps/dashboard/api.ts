@@ -89,6 +89,8 @@ export interface ExternalWorkDraft {
   /** Set when GitHub says the app installation is gone; connected is then false. */
   reason?: 'installation_revoked'
   destination: string | null
+  /** Linear and Jira only. Sent back with the issue, so it cannot go to a destination that was not shown. */
+  connection?: string
   existing: (GitHubIssueRecord & { externalUrl?: string }) | { externalId: string; externalKey: string; externalUrl: string; createdAt: string } | null
   draft: { title: string; body: string }
 }
@@ -1016,13 +1018,14 @@ export function sendExternalWork(
   commentId: string,
   provider: ExternalWorkProvider,
   draft: { title: string; body: string },
+  connection?: string,
 ) {
   return requestJson<{ issueNumber?: number; issueUrl?: string; externalId?: string; externalKey?: string; externalUrl?: string; createdAt: string; created: boolean }>(
     `${apiBase}/v1/comments/${encodeURIComponent(commentId)}/external-work`,
     {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', ...authHeaders(accessToken) },
-      body: JSON.stringify({ provider, draft }),
+      body: JSON.stringify({ provider, draft, connection }),
     },
   )
 }

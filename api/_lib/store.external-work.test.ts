@@ -119,10 +119,11 @@ describe('external integration persistence', () => {
     await expect(updateProjectIntegrationWorkspaceDestination(destination)).rejects.toThrow('workspace destination failed')
     // Only ever the connection it was chosen for.
     for (const builder of builders.slice(0, 6)) expect(builder.eq).toHaveBeenCalledExactlyOnceWith('id', 'integration')
-    const tokens = { id: 'integration', accessTokenCiphertext: 'new', refreshTokenCiphertext: null, tokenExpiresAt: null }
+    const tokens = { id: 'integration', replacesExpiry: 'old', accessTokenCiphertext: 'new', refreshTokenCiphertext: null, tokenExpiresAt: null }
     await expect(updateProjectIntegrationTokens({ ...tokens, grantedScopes: 'read,write' })).resolves.toMatchObject({ id: 'integration' })
     await expect(updateProjectIntegrationTokens(tokens)).resolves.toBeNull()
     await expect(updateProjectIntegrationTokens(tokens)).rejects.toThrow('token failed')
+    for (const builder of builders.slice(6)) expect(vi.mocked(builder.eq as () => unknown).mock.calls).toEqual([['id', 'integration'], ['token_expires_at', 'old']])
   })
 
   it('erases credentials on disconnect, and removes the row only when a lapsed plan refuses updates', async () => {
