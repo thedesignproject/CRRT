@@ -11,20 +11,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 This release also covers the Storybook addon (0.2.2) and the Chrome extension (1.1.3). Each is published separately.
 
-To get the widget changes, update `@thedesignproject/crrt` and redeploy. Script tags that use `@0` pick up the new version once the CDN refreshes. Public props, types and defaults are the same.
+To get the widget changes, update `@thedesignproject/crrt` and redeploy. Script tags that use `@0` pick up the new version once the CDN refreshes. Public props, types and defaults are the same. If you host the CRRT API yourself, update it first. Otherwise signing in again after an expired session clears the draft.
 
 ### Security
-- Clear private feedback and unsent drafts when the person signs out, the signed-in account is replaced by another, or the project or API changes, and discard responses from the previous account.
+- Clear private feedback and unsent drafts when the person signs out, the signed-in account is replaced by another, or the project or API changes, and discard responses from the previous account. Changes made while React's `<Activity>` hides the widget apply before it is shown again.
 - Keep the list, unsent drafts and pending sends when the app rebuilds its adapter, the same session is saved again or, in the npm widget, the page address changes.
 - When a guest signs in from the widget, keep the draft and pending send and reload the list.
-- An expired session hides private feedback but keeps the draft. An open edit of feedback that guests can also see stays through the next sign-in, if the guest list has loaded by then.
+- An expired session hides private feedback but keeps the draft, also while the widget is hidden, unless another tab has already removed the session. The draft stays when the same person signs in again and is cleared when someone else does. The same goes for an open edit of feedback that guests can also see, if the guest list has loaded by then.
 - Apps that pass `personalComments` need to pass `viewerEmail` too, so a change of person is noticed. Pass it from the first render, because any later change clears the draft.
+- Apps that pass `personalComments` or `viewerEmail` need to keep the widget mounted until the comment is sent. If it is hidden before the comment goes out, the draft stays and the widget asks to send again.
 - If a session expires in a tab still running an older widget version, updated tabs on the same site clear their draft, because the older version reports it the same way as a sign-out.
 - Links to commented pages and to GitHub, Linear or Jira issues open only when they are full `http://` or `https://` addresses. Billing links from the agent panel open only `checkout.stripe.com` and `billing.stripe.com`, also with a self-hosted API.
 
 ### Fixed
 - The "Saved" hint and send animations end when the widget is removed, or hidden with React's `<Activity>`. When you send two comments quickly, the second hint stays for its full time.
 - A double click on Send counts as one.
+- The recorder hint and launcher hover no longer stay on after `<Activity>` hides the widget and shows it again.
 
 ### Storybook addon 0.2.2
 To get these changes, update `@thedesignproject/crrt-storybook` and redeploy your Storybook. If you host the CRRT API yourself, update it first.
