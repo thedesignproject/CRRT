@@ -174,6 +174,78 @@ export const resourceCatalog: ResourceSummary[] = [
     "minutes": 3
   },
   {
+    "slug": "how-to-separate-design-preference-from-a-usability-problem",
+    "track": "agentic-workflows",
+    "title": "How to separate design preference from a usability problem",
+    "description": "Separate design preference from a usability problem by recording what happened, which task it affected, and what evidence supports the concern.",
+    "takeaway": "An observation tied to a task, kept separate from taste.",
+    "minutes": 2
+  },
+  {
+    "slug": "when-should-feedback-include-video-instead-of-screenshots",
+    "track": "agentic-workflows",
+    "title": "When should feedback include video instead of screenshots?",
+    "description": "Use a screenshot for a static appearance problem and video when sequence, timing, motion, or changing state is necessary to understand the issue.",
+    "takeaway": "A clear rule for when a screenshot is enough and when you need video.",
+    "minutes": 2
+  },
+  {
+    "slug": "how-to-report-a-bug-that-appears-only-after-interaction",
+    "track": "agentic-workflows",
+    "title": "How to report a bug that appears only after interaction",
+    "description": "Report an interaction-only UI bug as a state transition: starting conditions, the exact actions, the unexpected state, and the expected result.",
+    "takeaway": "A bug report that starts from a known state and shows the transition.",
+    "minutes": 2
+  },
+  {
+    "slug": "how-to-turn-conflicting-stakeholder-comments-into-a-decision",
+    "track": "agentic-workflows",
+    "title": "How to turn conflicting stakeholder comments into a decision",
+    "description": "Resolve conflicting stakeholder comments by connecting each request to its goal, evidence, and decision owner.",
+    "takeaway": "One recorded decision, with an owner, from conflicting comments.",
+    "minutes": 2
+  },
+  {
+    "slug": "how-to-triage-a-large-feedback-batch",
+    "track": "agentic-workflows",
+    "title": "How to triage a large feedback batch",
+    "description": "Triage a feedback batch by separating unresolved decisions, reproducible blockers, shared causes, and lower-impact polish.",
+    "takeaway": "A prioritized batch with owners, and open questions kept separate.",
+    "minutes": 2
+  },
+  {
+    "slug": "how-to-keep-feedback-attached-to-the-right-prototype-version",
+    "track": "agentic-workflows",
+    "title": "How to keep feedback attached to the right prototype version",
+    "description": "Attach feedback to a specific build or version and record when a later build changes the relevant state.",
+    "takeaway": "Feedback that stays tied to the build it was written against.",
+    "minutes": 2
+  },
+  {
+    "slug": "how-to-collect-asynchronous-review-without-a-long-meeting",
+    "track": "agentic-workflows",
+    "title": "How to collect asynchronous review without a long meeting",
+    "description": "Collect asynchronous prototype feedback with a stable build, a bounded task, a common feedback format, and a named decision owner.",
+    "takeaway": "An async review with a shared format and a clear way to decide.",
+    "minutes": 2
+  },
+  {
+    "slug": "how-to-define-review-rounds-without-endless-revisions",
+    "track": "ai-prototyping",
+    "title": "How to define review rounds without endless revisions",
+    "description": "Define review rounds with a named build, decision scope, response window, owner, and completion criteria.",
+    "takeaway": "Review rounds with a purpose, a fixed version, and an end.",
+    "minutes": 2
+  },
+  {
+    "slug": "how-to-distinguish-product-feedback-from-new-project-scope",
+    "track": "ai-prototyping",
+    "title": "How to distinguish product feedback from new project scope",
+    "description": "Distinguish product feedback from new project scope by comparing the request with the accepted task, behavior, and review criteria.",
+    "takeaway": "A clear line between feedback and new scope, with an owner.",
+    "minutes": 2
+  },
+  {
     "slug": "hex-rgb-converter",
     "track": "design-systems",
     "title": "HEX / RGB converter",
