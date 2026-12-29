@@ -27,6 +27,9 @@ it('handles methods, login, inputs, changed roles and expired flows',async()=>{
   vi.mocked(requireUser).mockResolvedValueOnce(null);await call()
   for(const query of [{projectId:'project'},{flowId:'flow'}] as Array<Record<string,string>>){const res=response();await call(req(query),res);expect(res.statusCode).toBe(400)}
   vi.mocked(requireProjectCapability).mockResolvedValueOnce(null);await call()
-  vi.mocked(readMcpGithubFlow).mockRejectedValueOnce(new Error('unavailable'))
-  const res=response();await call(req(),res);expect(res.statusCode).toBe(409)
+  vi.spyOn(console,'error').mockImplementation(()=>{})
+  for(const [reason,status] of [[new Error('github_flow_unavailable'),409],[new Error('private detail'),502],['private detail',502]] as const){
+    vi.mocked(readMcpGithubFlow).mockRejectedValueOnce(reason)
+    const res=response();await call(req(),res);expect(res.statusCode).toBe(status);expect(JSON.stringify(res.body)).not.toContain('private detail')
+  }
 })

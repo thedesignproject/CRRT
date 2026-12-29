@@ -32,14 +32,14 @@ it('keeps the window open after denial and lets the user retry', async () => {
   fireEvent.click(screen.getByRole('button'))
   expect(await screen.findByRole('alert')).toHaveTextContent('Allow access in Chrome and your system settings')
   expect(window.close).not.toHaveBeenCalled()
-  expect(mocks.send).not.toHaveBeenCalled()
+  expect(mocks.send).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'record:permissions-ready' }))
   expect(mocks.request).toHaveBeenCalledWith({ cameraEnabled: false, microphoneEnabled: true })
   fireEvent.click(screen.getByRole('button'))
   await waitFor(() => expect(screen.getByRole('heading', { name: 'Recording in progress' })).toBeInTheDocument())
 })
 
 it.each([undefined, { ok: false }, { ok: false, error: 'Session expired' }])('does not close or claim success when the session cannot resume: %j', async (response) => {
-  mocks.send.mockResolvedValueOnce(response)
+  mocks.send.mockResolvedValueOnce({ ok: true }).mockResolvedValueOnce(response)
   render(<RecordingPermissions />)
   fireEvent.click(screen.getByRole('button'))
   await screen.findByRole('alert')
@@ -49,12 +49,23 @@ it.each([undefined, { ok: false }, { ok: false, error: 'Session expired' }])('do
 
 it('keeps the permission window alive until capture acquisition is acknowledged', async () => {
   let acknowledge!: (value: unknown) => void
-  mocks.send.mockReturnValueOnce(new Promise((resolve) => { acknowledge = resolve }))
+  mocks.send.mockResolvedValueOnce({ ok: true }).mockReturnValueOnce(new Promise((resolve) => { acknowledge = resolve }))
   render(<RecordingPermissions />)
   fireEvent.click(screen.getByRole('button'))
-  await waitFor(() => expect(mocks.send).toHaveBeenCalled())
+  await waitFor(() => expect(mocks.send).toHaveBeenCalledTimes(2))
   expect(window.close).not.toHaveBeenCalled()
   expect(screen.getByRole('button', { name: 'Starting recording…' })).toBeDisabled()
   acknowledge({ ok: true })
+  await waitFor(() => expect(screen.getByRole('heading', { name: 'Recording in progress' })).toBeInTheDocument())
+})
+
+it('does not open the camera or microphone until the privacy notice is accepted', async () => {
+  mocks.send.mockResolvedValueOnce({ ok: false, error: 'Review the CRRT privacy summary before recording' })
+  render(<RecordingPermissions />)
+  fireEvent.click(screen.getByRole('button'))
+  expect(await screen.findByRole('alert')).toHaveTextContent('Review the CRRT privacy summary before recording')
+  expect(mocks.send).toHaveBeenCalledExactlyOnceWith({ type: 'record:require-disclosure' })
+  expect(mocks.request).not.toHaveBeenCalled()
+  fireEvent.click(screen.getByRole('button'))
   await waitFor(() => expect(screen.getByRole('heading', { name: 'Recording in progress' })).toBeInTheDocument())
 })

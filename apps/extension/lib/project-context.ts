@@ -138,7 +138,10 @@ export async function setProjectForPage(pageUrl: string, project: ExtensionProje
   await browser.storage.local.set({ [hostProjectStorageKey(hostname)]: project })
 }
 
-export async function getCurrentTabUrl() {
-  const [tab] = await browser.tabs.query({ active: true, currentWindow: true })
-  return typeof tab?.url === 'string' && normalizePageHostname(tab.url) ? tab.url : null
+// The id and address come from one lookup, so they always describe the same page.
+export async function getCurrentPage(tabId?: number) {
+  const [tab] = tabId
+    ? [await browser.tabs.get(tabId).catch(() => undefined)]
+    : await browser.tabs.query({ active: true, currentWindow: true })
+  return typeof tab?.url === 'string' && normalizePageHostname(tab.url) ? { tabId: tab.id!, url: tab.url } : null
 }

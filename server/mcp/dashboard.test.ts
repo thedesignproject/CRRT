@@ -29,6 +29,10 @@ it('exposes one explicit, annotated tool per allowlisted operation without a gen
   expect(dashboardTools.find(tool => tool.name === 'list_dashboard_projects')).toMatchObject({ annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true } })
   expect(dashboardTools.find(tool => tool.name === 'send_external_work')).toMatchObject({ annotations: { destructiveHint: false, openWorldHint: true } })
   expect(() => update.input.parse({ projectId: 'project', arbitrary: true })).toThrow()
+  const send = dashboardTools.find(tool => tool.name === 'send_external_work')!
+  const issue = { commentId: 'comment', provider: 'linear', draft: { title: 'Title', body: 'Body' }, userRequested: true, idempotencyKey: 'stable-retry-key-123' }
+  expect(send.input.parse(issue)).not.toHaveProperty('connection')
+  expect(send.input.parse({ ...issue, connection: 'integration:workspace:team' })).toMatchObject({ connection: 'integration:workspace:team' })
 })
 it('returns a single upgrade URL on old grants without running the requested operation', async () => {
   vi.mocked(requestDashboardAccess).mockResolvedValue({ state: 'pending', bundle: 'dashboard-v1' })

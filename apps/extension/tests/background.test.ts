@@ -120,14 +120,19 @@ describe('extension background', () => {
     await expect(send({ type: 'private:relay' })).resolves.toEqual({ ok: true, data: 'reply' })
     expect(relayFrameMessage).toHaveBeenCalledWith({ type: 'private:relay' }, {})
   })
-  it('opens the existing action popup and reports browser failures', async () => {
+  it('opens the existing action popup, falls back to a window, and reports browser failures', async () => {
     ;(background as unknown as () => void)()
     vi.mocked(isAuthMessage).mockReturnValue(false)
     browser.action.openPopup.mockResolvedValueOnce(undefined)
     await expect(send({ type: 'auth:open-popup' })).resolves.toEqual({ ok: true })
     expect(browser.action.openPopup).toHaveBeenCalledOnce()
     expect(browser.scripting.executeScript).not.toHaveBeenCalled()
-    browser.action.openPopup.mockRejectedValueOnce(new Error('Popup unavailable'))
+    expect(browser.windows.create).not.toHaveBeenCalled()
+    browser.tabs.query.mockResolvedValueOnce([{ id: 9, url: 'chrome-extension://extension-id/record.html' }]).mockResolvedValueOnce([{ id: 9 }])
+    browser.action.openPopup.mockRejectedValue(new Error('Browser window has no toolbar.'))
+    await expect(send({ type: 'auth:open-popup' })).resolves.toEqual({ ok: true })
+    expect(browser.windows.create).toHaveBeenCalledWith(expect.objectContaining({ url: 'chrome-extension://extension-id/popup.html', type: 'popup' }))
+    browser.windows.create.mockRejectedValueOnce(new Error('Popup unavailable'))
     await expect(send({ type: 'auth:open-popup' })).resolves.toEqual({ ok: false, error: 'Popup unavailable' })
   })
 

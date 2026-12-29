@@ -1,4 +1,5 @@
 import { extensionAuthRecoveryDestination } from '../lib/extension-auth'
+import { connectRecoveryDestination } from '../lib/connection-link'
 import { widgetAuthRecoveryDestination } from '../lib/widget-auth'
 import { dashboardAuthSearch } from '../lib/access-review-link'
 import { useEffect, useState } from 'react'
@@ -25,7 +26,8 @@ export function LoginPage({
 } = {}) {
   const continuationPath = suppliedContinuationPath ?? (typeof window === 'undefined' ? undefined
     : extensionAuthRecoveryDestination(window.location.search, window.location.origin)
-      ?? widgetAuthRecoveryDestination(window.location.search, window.location.origin) ?? undefined)
+      ?? widgetAuthRecoveryDestination(window.location.search, window.location.origin)
+      ?? connectRecoveryDestination(window.location.search) ?? undefined)
   const [mode, setMode] = useState<Mode>(() =>
     initialMode ?? (typeof window === 'undefined' ? 'signin' : modeFromPath(relPath(window.location.pathname))),
   )

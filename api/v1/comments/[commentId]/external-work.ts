@@ -6,6 +6,7 @@ import { requireProjectCapability, requireProjectCommentCapability, requireUser 
 import { createDefaultCommentIssueContent } from '../../../_lib/comment-issue-content.js'
 import { isGitHubInstallationActive } from '../../../_lib/github-app.js'
 import { formatGithubIssueBody } from '../../../_lib/github-issues.js'
+import { connectionKey, sameConnection } from '../../../_lib/integration-connection.js'
 import { getJiraAccessToken } from '../../../_lib/jira-connection.js'
 import { createJiraIssue, getJiraDestinations } from '../../../_lib/jira.js'
 import { getLinearAccessToken } from '../../../_lib/linear-connection.js'
@@ -68,6 +69,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
           provider,
           connected: Boolean(integration?.containerId),
           destination: integration?.containerName ?? null,
+          connection: integration ? connectionKey(integration) : undefined,
           existing: existing?.state === 'created' ? {
             externalId: existing.externalId,
             externalKey: existing.externalKey,
@@ -88,6 +90,11 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
           createdAt: existing.createdAt,
           created: false,
         })
+      }
+      const shownConnection = req.body?.connection
+      if (shownConnection !== undefined) {
+        if (typeof shownConnection !== 'string') return jsonError(req, res, 400, 'invalid_external_work_connection')
+        if (!integration || connectionKey(integration) !== shownConnection) throw new Error('integration_changed')
       }
       if (!integration?.containerId) return jsonError(req, res, 409, `${provider}_not_connected`)
       const draft = req.body?.draft
@@ -130,6 +137,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
             await releaseCommentExternalWork(claim.id, leaseToken)
             return
           }
+          if (!sameConnection(integration, await getProjectIntegration(publicComment.projectId, provider))) throw new Error('integration_changed')
           if (!(await beginTrackerDispatch(publicComment.projectId, commentId, user.userId, leaseToken, claim.id))) throw new Error(`${provider}_issue_creation_in_progress`)
           dispatchStarted = true
           const result = provider === 'linear'
@@ -192,6 +200,13 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
   } catch (error) {
     const code = error instanceof Error ? error.message : ''
     if (code === 'forbidden') return jsonError(req, res, 403, 'Forbidden', error)
+    if (code === 'integration_changed') {
+      setCors(req, res, METHODS)
+      return res.status(409).json({
+        error: 'This connection was changed or disconnected in the meantime, so no issue was created. Copy any edits, then close this and open it again to see the current destination.',
+        code,
+      })
+    }
     const status = code.includes('recovery_pending') || code.includes('creation_in_progress')
       ? 409
       : code.startsWith('linear_') || code.startsWith('jira_') ? 502 : 500

@@ -159,7 +159,7 @@ const enabled = process.env.MCP_TEST_LOCAL === '1'
     const flow=await startMcpGithubFlow(connection,owner,project)
     const request={projectId:project,flowId:flow.flowId}
     expect((await call('get_github_verification',request)).structuredContent).toMatchObject({ok:true,data:{state:'pending'}})
-    await completeMcpGithubFlow({connectionId:connection,requestKey:flow.flowId},owner,project,{installationToken:'local-fixture-proof',repositories:[]})
+    await completeMcpGithubFlow({connectionId:connection,requestKey:flow.flowId},owner,project,{installationToken:'local-fixture-proof',repositories:[]},async()=>{})
     expect((await call('get_github_verification',request)).structuredContent).toMatchObject({ok:true,data:{state:'verified',installationToken:'local-fixture-proof'}})
     const outsider=(await connect(ALL_SCOPES)).connected
     expect((await call('get_github_verification',request,outsider)).structuredContent).toMatchObject({ok:false,status:409})

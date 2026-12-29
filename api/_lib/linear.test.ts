@@ -32,7 +32,7 @@ afterEach(() => {
 
 describe('Linear integration client', () => {
   it('signs expiring OAuth state and builds the least-privilege authorize URL', () => {
-    const state = createLinearOAuthState({ projectKey: 'p', userId: 'u', origin: 'https://crrt.ai', redirectUri: 'https://crrt.ai/v1/integrations/linear/callback' }, 100)
+    const state = createLinearOAuthState({ projectKey: 'p', userId: 'u', returnUrl: 'https://crrt.ai/dashboard/connect', redirectUri: 'https://crrt.ai/v1/integrations/linear/callback' }, 100)
     expect(verifyLinearOAuthState(state, 101)).toMatchObject({ projectKey: 'p', userId: 'u' })
     expect(verifyLinearOAuthState(state, 701)).toBeNull()
     expect(verifyLinearOAuthState(`${state}x`, 101)).toBeNull()
@@ -49,14 +49,14 @@ describe('Linear integration client', () => {
     expect(verifyLinearOAuthState('')).toBeNull()
     expect(verifyLinearOAuthState('a.b.extra')).toBeNull()
     expect(verifyLinearOAuthState(signedState('{'))).toBeNull()
-    const valid = { type: 'linear-oauth', projectKey: 'p', userId: 'u', origin: 'https://crrt.ai', redirectUri: 'https://crrt.ai/callback', nonce: 'n', exp: 200 }
-    for (const key of ['type', 'projectKey', 'userId', 'origin', 'redirectUri', 'nonce', 'exp'] as const) {
+    const valid = { type: 'linear-oauth', projectKey: 'p', userId: 'u', returnUrl: 'https://crrt.ai/dashboard/connect', redirectUri: 'https://crrt.ai/callback', nonce: 'n', exp: 200 }
+    for (const key of ['type', 'projectKey', 'userId', 'returnUrl', 'redirectUri', 'nonce', 'exp'] as const) {
       const malformed: Record<string, unknown> = { ...valid }
       malformed[key] = key === 'type' ? 'wrong' : null
       expect(verifyLinearOAuthState(signedState(malformed), 100)).toBeNull()
     }
     delete process.env.WIDGET_AUTH_SECRET
-    expect(() => createLinearOAuthState({ projectKey: 'p', userId: 'u', origin: 'https://crrt.ai', redirectUri: 'https://crrt.ai/callback' }))
+    expect(() => createLinearOAuthState({ projectKey: 'p', userId: 'u', returnUrl: 'https://crrt.ai/dashboard/connect', redirectUri: 'https://crrt.ai/callback' }))
       .toThrow('missing_widget_auth_secret')
   })
 
