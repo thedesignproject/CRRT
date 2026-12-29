@@ -77,13 +77,14 @@ export function DocumentSharing({
         </label>
         <p className="text-xs leading-5 text-muted-foreground">
           {mode === 'private'
-            ? 'Only you and people you explicitly invite can open it.'
+            ? 'Only people who manage this document can see drafts. Invited people can open the published version unless it is archived.'
             : mode === 'project'
               ? 'Requires project membership and login. Project guests can view, but cannot comment or change the document.'
               : mode === 'link'
                 ? 'Unlisted links can be forwarded. Anyone with this link can read and leave feedback.'
                 : 'The password protects both the document and its conversation.'}
         </p>
+        {document.projectId && <p className="text-xs leading-5 text-muted-foreground">Project admins take over if the creator leaves the project or becomes a guest.</p>}
         {mode === 'password' && (
           <label className="block text-xs font-medium">
             {document.passwordProtected ? 'Replace password' : 'Password'}
@@ -128,7 +129,7 @@ export function DocumentSharing({
               ))}
             </select>
           </label>
-          <p className="text-xs text-muted-foreground">Assignment does not grant access. Removing a project-only document makes it Private.</p>
+          <p className="text-xs text-muted-foreground">{document.projectId ? 'The document follows the roles of the project it is in. Removing a project-only document makes it Private.' : 'If you assign a project, its roles apply.'}</p>
           <button className="dashboard-bulk-secondary" disabled={disabled || document.archived || !projectAvailable || !projectChanged}>
             Save project
           </button>

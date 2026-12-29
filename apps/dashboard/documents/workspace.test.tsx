@@ -41,9 +41,16 @@ it('orders access modes, requires passwords, assigns optional projects and manag
   expect(screen.getByText('Delete permanently')).toBeDisabled();fireEvent.change(screen.getByLabelText(/To delete permanently/),{target:{value:'Proposal'}});fireEvent.click(screen.getByText('Delete permanently'));expect(action).toHaveBeenLastCalledWith('delete',{userRequested:true})
   view.rerender(<DocumentSharing document={{...initial,archived:true}} disabled={false} onAction={action}/>);fireEvent.click(screen.getByText('Restore document'));expect(action).toHaveBeenLastCalledWith('archive',{archived:false,userRequested:true})
 })
+const privateAccess='Only people who manage this document can see drafts. Invited people can open the published version unless it is archived.'
+it.each([['a draft',{publishedRevision:null}],['published',{publishedRevision:1}],['archived',{publishedRevision:1,archived:true}]])('tells whoever manages a private project document who can open it: %s',(_state,fields)=>{
+  // A creator and an admin who took over get the same view, so nothing here may say which one is reading.
+  render(<DocumentSharing document={{...initial,accessMode:'private',projectId:'p',canManage:true,...fields}} disabled={false} onAction={vi.fn()}/>)
+  expect(screen.getByText(privateAccess)).toBeInTheDocument();expect(screen.getByText('Project admins take over if the creator leaves the project or becomes a guest.')).toBeInTheDocument()
+  expect(screen.getByText(/The document follows the roles of the project it is in/)).toBeInTheDocument();expect(screen.queryByText(/If you assign a project/)).not.toBeInTheDocument();expect(screen.queryByText(/Only you|Only the creator/)).not.toBeInTheDocument()
+})
 it('omits project access for standalone documents and hides management actions from readers',()=>{
-  const action=vi.fn(),view=render(<DocumentSharing document={{...initial,projectId:null}} disabled={false} onAction={action}/>);expect(screen.queryByRole('option',{name:'Project members only'})).not.toBeInTheDocument();fireEvent.click(screen.getByText('Save access'));expect(action).toHaveBeenCalledWith('sharing',{accessMode:'private',userRequested:true})
-  view.rerender(<DocumentSharing document={{...initial,canManage:false}} disabled onAction={action}/>);expect(screen.queryByText('Save access')).not.toBeInTheDocument();expect(screen.getByLabelText('Who can open this document?')).toBeDisabled()
+  const action=vi.fn(),view=render(<DocumentSharing document={{...initial,projectId:null}} disabled={false} onAction={action}/>);expect(screen.queryByRole('option',{name:'Project members only'})).not.toBeInTheDocument();expect(screen.queryByText(/Project admins take over/)).not.toBeInTheDocument();expect(screen.getByText(privateAccess)).toBeInTheDocument();expect(screen.getByText('If you assign a project, its roles apply.')).toBeInTheDocument();expect(screen.queryByText(/the project it is in/)).not.toBeInTheDocument();fireEvent.click(screen.getByText('Save access'));expect(action).toHaveBeenCalledWith('sharing',{accessMode:'private',userRequested:true})
+  view.rerender(<DocumentSharing document={{...initial,canManage:false}} disabled onAction={action}/>);expect(screen.getByText('Project admins take over if the creator leaves the project or becomes a guest.')).toBeInTheDocument();expect(screen.queryByText('Save access')).not.toBeInTheDocument();expect(screen.getByLabelText('Who can open this document?')).toBeDisabled()
 })
 const revision={number:1,title:'Proposal',summary:'Initial',actor_id:id,agent_id:'agent',created_at:'2026-11-06T00:00:00Z'}
 function memory(start:DocumentView[]=[]) {

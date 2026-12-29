@@ -4,7 +4,7 @@ import { beforeEach, afterEach, expect, it, vi } from 'vitest'
 const fake = vi.hoisted(() => ({ queue: [] as unknown[], calls: [] as unknown[], member: vi.fn() }))
 vi.mock('./supabase.js', () => {
   const q: Record<string, unknown> = {}
-  for (const name of ['from','select','eq','order','range','limit','or']) q[name] = (...args: unknown[]) => { fake.calls.push([name,...args]); return q }
+  for (const name of ['from','select','eq','order','range']) q[name] = (...args: unknown[]) => { fake.calls.push([name,...args]); return q }
   q.then = (resolve: (v: unknown) => void) => resolve(fake.queue.shift())
   q.single = q.maybeSingle = () => Promise.resolve(fake.queue.shift())
   return { getServiceSupabase: () => ({ ...q, rpc: (...args: unknown[]) => { fake.calls.push(args); return Promise.resolve(fake.queue.shift()) } }) }
@@ -23,11 +23,11 @@ it('validates action-specific inputs before accessing storage', async () => {
   await expect(run('sharing', { expectedVersion: 1, sharing: true, password: 'short', userRequested: true, key })).rejects.toThrow()
 })
 it('lists only authorized project documents with bounded pagination and no draft bodies', async () => {
-  fake.queue.push(ok([doc]))
+  fake.queue.push(ok([{ ...doc, role: 'admin' }]))
   const output = await executeDocument({ action: 'list', projectId: 'p' }, actor)
   expect(output.documents![0]).toMatchObject({ body: '', canManage: true, passwordProtected: false })
   expect(JSON.stringify(output)).not.toContain('password_hash')
-  fake.queue.push(ok(Array(50).fill(doc)))
+  fake.queue.push(ok(Array(50).fill({ ...doc, role: 'admin' })))
   expect((await executeDocument({ action: 'list', projectId: 'p' }, actor)).nextOffset).toBe(50)
   fake.member.mockResolvedValue(null)
   await expect(executeDocument({ action: 'list', projectId: 'p' }, actor)).rejects.toMatchObject({ status: 403 })
@@ -127,13 +127,14 @@ it('accepts bounded comments and replies, with rate limits and verified member a
   expect(JSON.stringify(fake.calls)).toContain('"p_access":1')
   fake.queue.push(ok(doc), ok(false)); await expect(run('comment', input)).rejects.toMatchObject({ status: 429 })
 })
-it('replays deletion receipts for the same actor and identical request', async () => {
+it('sends a repeated delete through the same database check',async () => {
   const input = { action: 'delete', id, key, expectedVersion: 2, userRequested: true }
-  const { hashToken } = await import('./tokens.js')
-  const { documentSchemas } = await import('../../shared/documents.js')
-  fake.queue.push(ok(null), ok({ result: { id }, request_hash: hashToken(JSON.stringify(documentSchemas.delete.parse(input))) })); expect(await executeDocument(input, actor)).toEqual({ id })
+  fake.queue.push(ok(null), ok({ key: 'saved' }), ok({ id })); expect(await executeDocument(input, actor)).toEqual({ id })
+  expect(fake.calls[fake.calls.length-1]).toEqual(['document_command', expect.objectContaining({ p_actor: actor.userId, p_id: id, p_action: 'delete', p_key: key, p_hash: expect.any(String) })])
   fake.queue.push(ok(null), ok(null)); await expect(executeDocument(input, actor)).rejects.toMatchObject({ status: 404 })
-  fake.queue.push(ok(null), ok({ request_hash: 'different' })); await expect(executeDocument(input, actor)).rejects.toMatchObject({ status: 409 })
+  for (const [message, status] of [['forbidden', 403], ['idempotency_conflict', 409]]) {
+    fake.queue.push(ok(null), ok({ key: 'saved' }), { data: null, error: { message } }); await expect(executeDocument(input, actor)).rejects.toMatchObject({ status, message })
+  }
 })
 it('maps known storage failures and hides internal errors', async () => {
   for (const message of ['cloud_plan_limit:private','forbidden','version_conflict','idempotency_conflict','document_archived','claim_conflict','claim_required','feedback_not_eligible','document_not_found','revision_not_found','feedback_not_found','private database details']) {
@@ -141,13 +142,9 @@ it('maps known storage failures and hides internal errors', async () => {
     await expect(run('read')).rejects.toMatchObject({ message: message.startsWith('cloud_plan_limit') ? 'plan_limit' : message === 'private database details' ? 'document_unavailable' : message })
   }
 })
-it('creates standalone documents and filters personal lists through explicit invitations',async()=>{
+it('creates standalone documents without checking a project',async()=>{
   fake.queue.push(ok({id}));await executeDocument({action:'create',id,key,title:'Standalone'},actor)
   expect(fake.member).not.toHaveBeenCalled()
-  fake.queue.push(ok([]),ok([doc]));expect((await executeDocument({action:'list'},actor)).documents![0].canManage).toBe(true)
-  fake.queue.push(ok([{document_id:id}]),ok([{...doc,created_by:'other',access_mode:'private'}]),ok({email:actor.email}),ok({title:'Published'}))
-  expect((await executeDocument({action:'list'},actor)).documents![0]).toMatchObject({body:'',title:'Published',canEdit:false})
-  expect(JSON.stringify(fake.calls)).toContain('created_by.eq.')
 })
 it('keeps project guests and invited readers on published content without draft history',async()=>{
   for(const role of ['guest','member']){
@@ -175,18 +172,15 @@ it('validates sharing prerequisites and routes project assignment and invitation
   fake.queue.push(ok(doc),ok(true),ok({id}));await executeDocument({action:'comment',id,key,revision:1,author:'Name',body:'Feedback'},{...actor,email:'a'.repeat(150)+'@test.local'})
   expect((fake.calls[fake.calls.length-1] as any)[1].p_input.author).toHaveLength(100)
 })
-it('filters inaccessible, archived and unpublished project entries and supports legacy password removal',async()=>{
-  fake.queue.push(ok([{...doc,created_by:'other',access_mode:'private'},{...doc,created_by:'other',access_mode:'project',archived:true},{...doc,created_by:'other',access_mode:'project',published_revision:null}]),ok(null));fake.member.mockResolvedValue({role:'guest'})
-  expect((await executeDocument({action:'list',projectId:'p'},actor)).documents).toEqual([])
+it('supports share links for other signed-in people and legacy password removal',async()=>{
   fake.queue.push(ok({...doc,created_by:'other'}),ok({title:'Public',body:'Safe'}),ok([]));expect((await run('read',{shareKey:doc.share_key})).document!.body).toBe('Safe')
-  fake.queue.push(ok({...doc,password_hash:'old'}),ok({id}));await run('sharing',{key,expectedVersion:2,sharing:true,password:null,userRequested:true})
+  fake.member.mockResolvedValue({role:'member'});fake.queue.push(ok({...doc,password_hash:'old'}),ok({id}));await run('sharing',{key,expectedVersion:2,sharing:true,password:null,userRequested:true})
   expect((fake.calls[fake.calls.length-1] as any)[1].p_input).toMatchObject({accessMode:'link',passwordHash:null})
 })
 it.each(['admin','member','guest'])('uses project membership rather than widget privacy for document access: %s',async role=>{
   const row={...doc,created_by:'other',access_mode:'project'};fake.member.mockResolvedValue({role,feedbackAllowed:false})
   fake.queue.push(ok(row),...(role==='guest'?[ok({title:'Published',body:'Safe'})]:[]),ok([]),...(role==='admin'?[ok([])]:[]))
   expect((await run('read')).document).toMatchObject({canEdit:role!=='guest',canComment:role!=='guest'})
-  fake.queue.push(ok([row]),...(role==='guest'?[ok({title:'Published'})]:[]));expect((await executeDocument({action:'list',projectId:'p'},actor)).documents).toHaveLength(1)
   if(role==='guest')await expect(run('create',{key,projectId:'p',title:'No',body:''})).rejects.toMatchObject({status:403})
   else{fake.queue.push(ok({id}));expect(await run('create',{key,projectId:'p',title:'Allowed',body:''})).toEqual({id})}
 })
@@ -205,41 +199,45 @@ it('binds MCP password grants to the issuing connection',async()=>{
   }
 })
 
-it('lists my documents by creator across personal and project locations',async()=>{
-  fake.queue.push(ok([doc,{...doc,id:randomUUID(),project_id:null}]))
-  const output=await executeDocument({action:'list',scope:'mine'},actor)
-  expect(output.documents).toHaveLength(2);expect(output.documents!.every(item=>item.canManage)).toBe(true)
-  expect(fake.calls).toContainEqual(['eq','created_by',actor.userId]);expect(fake.calls).not.toContainEqual(['from','document_invites']);expect(fake.calls).not.toContainEqual(['from','project_members'])
+it('returns one page of visible documents with the role the database gives',async()=>{
+  const row=(title:string,role:string)=>({...doc,title,role,body:undefined})
+  fake.queue.push(ok([row('Mine','admin'),row('Team','member'),row('Project publication','guest'),row('Invited publication','reader')]))
+  const {documents,nextOffset}=await executeDocument({action:'list',scope:'all'},actor)
+  expect(nextOffset).toBeNull();expect(documents!.every(item=>item.body==='')).toBe(true)
+  expect(documents!.map(item=>[item.title,item.canManage,item.canEdit,item.canComment,item.shareKey!==''])).toEqual([
+    ['Mine',true,true,true,true],['Team',false,true,true,false],['Project publication',false,false,false,false],['Invited publication',false,false,true,false]])
+  expect(fake.calls).toEqual([['list_documents',{p_actor:actor.userId,p_project:null,p_scope:'all',p_offset:0}]])
 })
-it('combines owned, explicitly invited and project-accessible documents in the all view',async()=>{
-  const projectKey='project,with"punctuation',sharedId=randomUUID(),guestId=randomUUID()
-  fake.member.mockResolvedValue({role:'guest'})
-  fake.queue.push(ok([{document_id:sharedId}]),ok([{project_key:projectKey}]),ok([
-    doc,{...doc,id:guestId,created_by:'other',project_id:projectKey,access_mode:'project'},
-    {...doc,id:sharedId,created_by:'other',access_mode:'private'},
-    {...doc,id:randomUUID(),created_by:'other',access_mode:'link'},
-    {...doc,id:randomUUID(),created_by:'other',access_mode:'private'},
-  ]),ok({title:'Project publication'}),ok({email:actor.email}),ok({title:'Invited publication'}),ok(null))
-  const output=await executeDocument({action:'list',scope:'all'},actor)
-  expect(output.documents!.map(item=>item.title)).toEqual(['Draft title','Project publication','Invited publication'])
-  expect(output.documents!.every(item=>item.body==='')).toBe(true);expect(output.documents![1]).toMatchObject({canEdit:false,canComment:false})
-  expect(fake.calls).toContainEqual(['or',`created_by.eq.${actor.userId},id.in.(${sharedId}),and(access_mode.eq.project,project_id.in.(${JSON.stringify(projectKey)}))`])
-})
-it('limits the all view to owned documents when there are no invitations or memberships',async()=>{
-  fake.queue.push(ok([]),ok([]),ok([doc]))
-  expect((await executeDocument({action:'list',scope:'all'},actor)).documents).toHaveLength(1)
-  expect(fake.calls).toContainEqual(['eq','created_by',actor.userId]);expect(fake.calls.some(call=>Array.isArray(call)&&call[0]==='or')).toBe(false)
-})
-it('keeps creator filtering and project membership checks when filters are combined',async()=>{
-  fake.queue.push(ok([doc]));await executeDocument({action:'list',scope:'mine',projectId:'p'},actor)
-  expect(fake.calls).toContainEqual(['eq','project_id','p']);expect(fake.calls).toContainEqual(['eq','created_by',actor.userId])
-})
-it('paginates the authorized all-documents query before returning the next offset',async()=>{
-  fake.queue.push(ok([]),ok([{project_key:'p'}]),ok(Array(50).fill(doc)))
-  expect((await executeDocument({action:'list',scope:'all',offset:50},actor)).nextOffset).toBe(100)
-  expect(fake.calls).toContainEqual(['range',50,99])
+it('passes the project, scope and offset to the list and moves on by full pages',async()=>{
+  fake.queue.push(ok(Array(50).fill({...doc,role:'admin'})))
+  expect((await executeDocument({action:'list',scope:'mine',projectId:'p',offset:50},actor)).nextOffset).toBe(100)
+  expect(fake.calls).toEqual([['list_documents',{p_actor:actor.userId,p_project:'p',p_scope:'mine',p_offset:50}]])
+  fake.queue.push(ok([]));await executeDocument({action:'list'},actor)
+  expect(fake.calls[fake.calls.length-1]).toEqual(['list_documents',{p_actor:actor.userId,p_project:null,p_scope:null,p_offset:0}])
 })
 it('requires authentication and validates the document list scope',async()=>{
   await expect(executeDocument({action:'list',scope:'all'},null)).rejects.toMatchObject({status:401})
   await expect(executeDocument({action:'list',scope:'invalid'},actor)).rejects.toThrow()
+})
+it('gives project admins control of a document only when its creator cannot write in the project',async()=>{
+  const row={...doc,created_by:'creator',access_mode:'private'}
+  const roles=(creator:string|null,mine:string|null)=>fake.member.mockImplementation(async(userId:string)=>{const role=userId===actor.userId?mine:creator;return role?{role}:null})
+  for(const creator of ['admin','member']){roles(creator,'admin');fake.queue.push(ok(row),ok(null));await expect(run('read')).rejects.toMatchObject({status:403})}
+  for(const creator of ['guest',null]){
+    roles(creator,'admin');fake.queue.push(ok(row),ok([{author:'ana@client.test'}]),ok([]))
+    const read=await run('read');expect(read.document).toMatchObject({body:'Draft secret',canManage:true,shareKey:doc.share_key});expect(read.feedback![0].author).toBe('ana@client.test')
+    roles(creator,'member');fake.queue.push(ok(row),ok(null));await expect(run('read')).rejects.toMatchObject({status:403})
+  }
+})
+it('treats creators outside the project as strangers, and demoted creators as guests',async()=>{
+  const save={expectedVersion:2,key,title:'T',body:''}
+  fake.member.mockResolvedValue(null)
+  fake.queue.push(ok(doc));await expect(run('save',save)).rejects.toMatchObject({status:403})
+  fake.queue.push(ok({...doc,access_mode:'private'}),ok(null));await expect(run('read')).rejects.toMatchObject({status:403})
+  fake.queue.push(ok(doc),ok({title:'Published',body:'Safe'}),ok([{author:'ana@client.test'}]))
+  const link=await run('read',{shareKey:doc.share_key});expect(link.document).toMatchObject({body:'Safe',canManage:false,shareKey:''});expect(link.feedback![0].author).toBe('ana')
+  fake.member.mockResolvedValue({role:'guest'});fake.queue.push(ok({...doc,access_mode:'project'}),ok({title:'Published',body:'Safe'}),ok([]))
+  expect((await run('read')).document).toMatchObject({body:'Safe',canEdit:false,canComment:false})
+  fake.queue.push(ok({...doc,project_id:null}),ok([]),ok([]));expect((await run('read')).document!.canManage).toBe(true)
+  fake.member.mockResolvedValue({role:'admin'});fake.queue.push(ok({...doc,created_by:'creator',project_id:null,access_mode:'private'}),ok(null));await expect(run('read')).rejects.toMatchObject({status:403})
 })
