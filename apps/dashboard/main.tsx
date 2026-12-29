@@ -1,3 +1,5 @@
+// First, so nothing else sees a provider result in the address.
+import './lib/connection-link'
 import React from 'react'
 import ReactDOM from 'react-dom/client'
 import { App } from './App'

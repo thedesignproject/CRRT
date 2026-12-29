@@ -714,6 +714,43 @@ export function getGitHubInstallOptions(apiBase: string, accessToken: string, pr
   )
 }
 
+/** What a provider sent back. Only the CRRT user who started the connection can use it. */
+export interface ConnectionGrant {
+  provider: ExternalWorkProvider
+  code: string
+  state: string
+}
+
+export interface ConnectionReview {
+  account: string
+  repositoryCount?: number
+  projectKey: string
+  projectName: string
+  confirmation: string
+}
+
+export interface FinishedConnection {
+  installationToken?: string
+  repositories?: unknown[]
+  githubAccountLogin?: string
+}
+
+function postConnection<T>(apiBase: string, accessToken: string, body: object) {
+  return requestJson<T>(`${apiBase}/v1/integrations/complete`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...authHeaders(accessToken) },
+    body: JSON.stringify(body),
+  })
+}
+
+export function reviewConnection(apiBase: string, accessToken: string, grant: ConnectionGrant) {
+  return postConnection<ConnectionReview>(apiBase, accessToken, grant)
+}
+
+export function finishConnection(apiBase: string, accessToken: string, input: ConnectionGrant | { confirmation: string }) {
+  return postConnection<FinishedConnection>(apiBase, accessToken, { ...input, confirmed: true })
+}
+
 export function connectProjectGitHubRepo(
   apiBase: string,
   accessToken: string,

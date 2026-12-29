@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 vi.mock('../../_lib/github-app.js', () => ({
   createGitHubAppSetupAuthState: vi.fn(() => 'setup-auth-state'),
@@ -6,7 +6,7 @@ vi.mock('../../_lib/github-app.js', () => ({
     type: 'github_app_install_state',
     projectKey: 'p',
     userId: 'u',
-    origin: 'https://app.example',
+    returnUrl: 'https://app.example/dashboard/connect',
     nonce: 'n',
     iat: 1,
     exp: 2,
@@ -37,13 +37,16 @@ function mockRes() {
 const call = (req: unknown, res: unknown) =>
   (handler as unknown as (req: unknown, res: unknown) => Promise<unknown>)(req, res)
 
+afterEach(() => vi.unstubAllEnvs())
 beforeEach(() => {
+  vi.stubEnv('APP_URL', 'https://app.example')
+  vi.stubEnv('MCP_DASHBOARD_URL', undefined)
   vi.mocked(createGitHubAppSetupAuthState).mockClear()
   vi.mocked(verifyGitHubAppInstallState).mockReset().mockReturnValue({
     type: 'github_app_install_state',
     projectKey: 'p',
     userId: 'u',
-    origin: 'https://app.example',
+    returnUrl: 'https://app.example/dashboard/connect',
     nonce: 'n',
     iat: 1,
     exp: 2,
@@ -72,7 +75,9 @@ describe('api/v1/github/setup', () => {
     vi.mocked(verifyGitHubAppInstallState).mockReturnValueOnce(null)
     res = mockRes()
     await call({ method: 'GET', query: { installation_id: '99', state: 'state' }, headers: {} }, res)
-    expect(res.statusCode).toBe(403)
+    expect(res.statusCode).toBe(302)
+    expect(res.headers.Location).toBe('https://app.example/dashboard/connect?provider=github')
+    expect(createGitHubAppSetupAuthState).not.toHaveBeenCalled()
   })
 
   it('redirects to GitHub OAuth verification using only the signed install state project', async () => {
@@ -87,8 +92,9 @@ describe('api/v1/github/setup', () => {
     expect(createGitHubAppSetupAuthState).toHaveBeenCalledWith({
       projectKey: 'p',
       userId: 'u',
-      origin: 'https://app.example',
+      returnUrl: 'https://app.example/dashboard/connect',
       installationId: '99',
+      nonce: 'n',
     })
     expect(buildGitHubAuthorizeUrl).toHaveBeenCalledWith('setup-auth-state')
     expect(res.headers.Location).toBe('https://github.com/login/oauth/authorize?state=setup-auth-state')
@@ -108,7 +114,7 @@ describe('api/v1/github/setup', () => {
 })
 
 it('preserves signed MCP flow identity through the GitHub installation redirect', async () => {
-  vi.mocked(verifyGitHubAppInstallState).mockReturnValueOnce({projectKey:'p',userId:'u',origin:'https://app.example',mcpFlow:{connectionId:'connection',requestKey:'flow'}} as never)
+  vi.mocked(verifyGitHubAppInstallState).mockReturnValueOnce({projectKey:'p',userId:'u',returnUrl:'https://app.example/dashboard/connect',mcpFlow:{connectionId:'connection',requestKey:'flow'}} as never)
   const res=mockRes();await call({method:'GET',query:{installation_id:'123',state:'signed-state'},headers:{}},res)
   expect(res.statusCode).toBe(302)
   expect(createGitHubAppSetupAuthState).toHaveBeenCalledWith(expect.objectContaining({mcpFlow:{connectionId:'connection',requestKey:'flow'}}))

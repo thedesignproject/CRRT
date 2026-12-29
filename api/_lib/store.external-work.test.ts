@@ -16,12 +16,13 @@ import {
   getCommentExternalWork,
   listCommentExternalWork,
   getProjectIntegration,
+  getProjectIntegrationVersion,
   markCommentExternalWorkUncertain,
   releaseCommentExternalWork,
+  saveProjectIntegration,
   updateProjectIntegrationDestination,
   updateProjectIntegrationTokens,
   updateProjectIntegrationWorkspaceDestination,
-  upsertProjectIntegration,
 } from './store.js'
 
 type Result = { data: unknown; error: { message: string; code?: string } | null }
@@ -69,42 +70,81 @@ describe('external integration persistence', () => {
     await expect(getProjectIntegration('project', 'linear')).rejects.toThrow('read failed')
   })
 
-  it('upserts integrations and surfaces write failures', async () => {
+  it('treats a disconnected row as no connection but still reports its version', async () => {
+    queue({ data: { ...integrationRow, access_token_ciphertext: '' }, error: null }, { data: { id: 'gone' }, error: null }, { data: null, error: null }, { data: null, error: { message: 'version failed' } })
+    await expect(getProjectIntegration('project', 'linear')).resolves.toBeNull()
+    await expect(getProjectIntegrationVersion('project', 'linear')).resolves.toBe('gone')
+    await expect(getProjectIntegrationVersion('project', 'linear')).resolves.toBeNull()
+    await expect(getProjectIntegrationVersion('project', 'linear')).rejects.toThrow('version failed')
+  })
+
+  it('saves a connection only over the version it was prepared for', async () => {
     const input = {
-      projectKey: 'project', provider: 'linear' as const, accessTokenCiphertext: 'access', refreshTokenCiphertext: null,
-      tokenExpiresAt: null, workspaceId: 'workspace', workspaceName: 'Acme', containerId: null, containerName: null, createdBy: 'user',
+      id: 'mine', replaces: 'older', projectKey: 'project', provider: 'linear' as const, accessTokenCiphertext: 'access', refreshTokenCiphertext: null,
+      tokenExpiresAt: null, workspaceId: 'workspace', workspaceName: 'Acme', containerId: 'team', containerName: 'WEB · Web', createdBy: 'user',
     }
-    queue({ data: integrationRow, error: null }, { data: null, error: { message: 'upsert failed' } })
-    await expect(upsertProjectIntegration(input)).resolves.toMatchObject({ id: 'integration', provider: 'linear' })
-    await expect(upsertProjectIntegration(input)).rejects.toThrow('upsert failed')
+    const [update] = queue({ data: [{ id: 'mine' }], error: null })
+    await expect(saveProjectIntegration(input)).resolves.toBeUndefined()
+    expect(update.eq).toHaveBeenCalledExactlyOnceWith('id', 'older')
+    expect(update.update).toHaveBeenCalledWith(expect.objectContaining({ id: 'mine', granted_scopes: null, container_id: 'team' }))
+
+    const first = { ...input, replaces: null, grantedScopes: 'read,write' }
+    const taken = { data: null, error: { message: 'duplicate', code: '23505' } }
+    const [insert] = queue({ data: [{ id: 'mine' }], error: null })
+    await expect(saveProjectIntegration(first)).resolves.toBeUndefined()
+    expect(insert.insert).toHaveBeenCalledWith(expect.objectContaining({ id: 'mine', granted_scopes: 'read,write' }))
+
+    queue(taken, { data: { ...integrationRow, id: 'mine' }, error: null }, taken, { data: integrationRow, error: null }, { data: [], error: null }, { data: null, error: null }, { data: null, error: { message: 'save failed' } })
+    await expect(saveProjectIntegration(first)).resolves.toBeUndefined()
+    await expect(saveProjectIntegration(first)).rejects.toThrow('integration_changed')
+    await expect(saveProjectIntegration(input)).rejects.toThrow('integration_changed')
+    await expect(saveProjectIntegration(input)).rejects.toThrow('save failed')
   })
 
   it('updates destinations and tokens with nullable results and errors', async () => {
-    queue(
+    const builders = queue(
       { data: integrationRow, error: null }, { data: null, error: null }, { data: null, error: { message: 'destination failed' } },
       { data: integrationRow, error: null }, { data: null, error: null }, { data: null, error: { message: 'workspace destination failed' } },
       { data: integrationRow, error: null }, { data: null, error: null }, { data: null, error: { message: 'token failed' } },
     )
-    await expect(updateProjectIntegrationDestination('project', 'linear', 'team', 'WEB · Web')).resolves.toMatchObject({ containerName: 'WEB · Web' })
-    await expect(updateProjectIntegrationDestination('project', 'linear', 'team', 'WEB · Web')).resolves.toBeNull()
-    await expect(updateProjectIntegrationDestination('project', 'linear', 'team', 'WEB · Web')).rejects.toThrow('destination failed')
+    await expect(updateProjectIntegrationDestination('integration', 'team', 'WEB · Web')).resolves.toMatchObject({ containerName: 'WEB · Web' })
+    await expect(updateProjectIntegrationDestination('integration', 'team', 'WEB · Web')).resolves.toBeNull()
+    await expect(updateProjectIntegrationDestination('integration', 'team', 'WEB · Web')).rejects.toThrow('destination failed')
     const destination = {
-      projectKey: 'project', provider: 'jira' as const, workspaceId: 'cloud', workspaceName: 'Acme Jira',
+      id: 'integration', workspaceId: 'cloud', workspaceName: 'Acme Jira',
       containerId: '100', containerName: 'WEB · Website',
     }
     await expect(updateProjectIntegrationWorkspaceDestination(destination)).resolves.toMatchObject({ id: 'integration' })
     await expect(updateProjectIntegrationWorkspaceDestination(destination)).resolves.toBeNull()
     await expect(updateProjectIntegrationWorkspaceDestination(destination)).rejects.toThrow('workspace destination failed')
+    // Only ever the connection it was chosen for.
+    for (const builder of builders.slice(0, 6)) expect(builder.eq).toHaveBeenCalledExactlyOnceWith('id', 'integration')
     const tokens = { id: 'integration', accessTokenCiphertext: 'new', refreshTokenCiphertext: null, tokenExpiresAt: null }
     await expect(updateProjectIntegrationTokens({ ...tokens, grantedScopes: 'read,write' })).resolves.toMatchObject({ id: 'integration' })
     await expect(updateProjectIntegrationTokens(tokens)).resolves.toBeNull()
     await expect(updateProjectIntegrationTokens(tokens)).rejects.toThrow('token failed')
   })
 
-  it('deletes integrations and reports database errors', async () => {
-    queue({ data: null, error: null }, { data: null, error: { message: 'delete failed' } })
+  it('erases credentials on disconnect, and removes the row only when a lapsed plan refuses updates', async () => {
+    const planRefusal = (resource: string) => ({ data: null, error: { message: `cloud_plan_limit:${JSON.stringify({ code: 'plan_limit', resource, usage: 0, limit: null, resetAt: null, action: 'manage_billing' })}` } })
+    const refused = planRefusal('subscription')
+    const [erase] = queue({ data: null, error: null })
     await expect(deleteProjectIntegration('project', 'linear')).resolves.toBeUndefined()
+    expect(erase.update).toHaveBeenCalledWith(expect.objectContaining({ id: expect.not.stringMatching(/^integration$/), access_token_ciphertext: '', refresh_token_ciphertext: null, workspace_name: '', container_id: null }))
+    expect(erase.delete).not.toHaveBeenCalled()
+
+    const [, remove] = queue(refused, { data: null, error: null }, refused, { data: null, error: { message: 'delete failed' } })
+    await expect(deleteProjectIntegration('project', 'linear')).resolves.toBeUndefined()
+    expect(remove.delete).toHaveBeenCalledOnce()
     await expect(deleteProjectIntegration('project', 'linear')).rejects.toThrow('delete failed')
+
+    for (const failure of [{ data: null, error: { message: 'statement timeout' } }, planRefusal('comments')]) {
+      vi.mocked(getServiceSupabase).mockReset()
+      const [failed] = queue(failure, { data: null, error: null })
+      await expect(deleteProjectIntegration('project', 'linear')).rejects.toThrow(failure.error.message)
+      expect(failed.delete).not.toHaveBeenCalled()
+      expect(getServiceSupabase).toHaveBeenCalledOnce()
+    }
   })
 
   it('maps, misses, and rejects external-work reads', async () => {
