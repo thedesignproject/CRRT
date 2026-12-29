@@ -3,13 +3,15 @@ import { randomUUID } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import type { VercelRequest, VercelResponse } from '@vercel/node'
 import postgres from 'postgres'
-import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterAll, afterEach, describe, expect, it, vi } from 'vitest'
 
+vi.mock('@vercel/functions', () => ({ waitUntil: vi.fn() }))
 vi.mock('../api/_lib/project-invite-email.js', async (importOriginal) => ({
   ...await importOriginal<typeof import('../api/_lib/project-invite-email.js')>(),
   sendProjectInviteEmail: vi.fn().mockResolvedValue({ skipped: false }),
 }))
 
+import { waitUntil } from '@vercel/functions'
 import { sendProjectInviteEmail } from '../api/_lib/project-invite-email.js'
 import { withTrustedUser } from '../api/_lib/trusted-user.js'
 import handler from '../api/v1/projects/[projectId]/invites.js'
@@ -59,7 +61,16 @@ describe.skipIf(!local)('invite limit on local Supabase', () => {
   const pending = async (key: string) => (await sql`select email from project_invites where project_key = ${key}`).length
   const counters = (...ids: string[]) => sql`select key, attempts from mcp_limits where key = any(${ids.flatMap((id) => [`invite-user:${id}`, `invite-project:${id}`])})`
 
-  beforeEach(() => { vi.mocked(sendProjectInviteEmail).mockClear() })
+  // Emails go out after the response, so wait for that work before counting or resetting.
+  async function takeSentEmails() {
+    await Promise.all(vi.mocked(waitUntil).mock.calls.map(([task]) => task))
+    const sent = vi.mocked(sendProjectInviteEmail).mock.calls.length
+    vi.mocked(waitUntil).mockClear()
+    vi.mocked(sendProjectInviteEmail).mockClear()
+    return sent
+  }
+
+  afterEach(async () => { await takeSentEmails() })
   afterAll(async () => {
     try {
       await sql`delete from mcp_limits where key = any(${[...users.map((id) => `invite-user:${id}`), ...projects.map((key) => `invite-project:${key}`)]})`
@@ -82,7 +93,7 @@ describe.skipIf(!local)('invite limit on local Supabase', () => {
     expect(Number(refused.headers['Retry-After'])).toBeLessThanOrEqual(600)
     expect((await invite(sender, b)).status).toBe(429)
     expect([await pending(a), await pending(b)]).toEqual([10, 10])
-    expect(sendProjectInviteEmail).toHaveBeenCalledTimes(20)
+    expect(await takeSentEmails()).toBe(20)
     // The sender's refusals take nothing from the project.
     await inviteMany(other, a, 10)
 
@@ -127,14 +138,13 @@ describe.skipIf(!local)('invite limit on local Supabase', () => {
   it('accepts exactly 20 of 30 requests sent at the same moment', async () => {
     const admins = [await person(), await person()]
     for (const senders of [[admins[0]], admins]) {
-      vi.mocked(sendProjectInviteEmail).mockClear()
       await sql`delete from mcp_limits where key = any(${admins.map((who) => `invite-user:${who.userId}`)})`
       const key = await project(admins)
       const statuses = (await Promise.all(Array.from({ length: 30 }, (_, i) => invite(senders[i % senders.length], key)))).map((result) => result.status)
       expect(statuses.filter((status) => status === 201)).toHaveLength(20)
       expect(statuses.filter((status) => status === 429)).toHaveLength(10)
       expect(await pending(key)).toBe(20)
-      expect(sendProjectInviteEmail).toHaveBeenCalledTimes(20)
+      expect(await takeSentEmails()).toBe(20)
     }
   })
 
