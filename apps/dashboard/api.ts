@@ -622,6 +622,7 @@ export interface ProjectInvite {
   role: 'admin' | 'member' | 'guest'
   invitedBy: string
   createdAt: string
+  expiresAt: string
 }
 
 export function listProjectMembers(apiBase: string, accessToken: string, projectKey: string) {

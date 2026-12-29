@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import postgres from 'postgres'
 import { afterAll, describe, expect, it, vi } from 'vitest'
-import { acceptInvite, createInvite, removeProjectMember } from '../api/_lib/store.js'
+import { acceptInvite, createInvite, deleteProjectInvite, listInvitesForEmail, listProjectInvites, removeProjectMember } from '../api/_lib/store.js'
 import { assertLocalMcpTargets } from '../server/mcp/local-test-targets'
 import { memberRemovalInvitesSql } from './schema'
 
@@ -247,6 +247,122 @@ describe.skipIf(!local)('invite acceptance on local Supabase', () => {
       values (${project}, ${recipient.email}, 'admin', ${inviter.id})`
     expect(await overlap(invite, remove(input))).toMatchObject({ status: 'fulfilled', value: [{ status: 'removed' }] })
     expect(await invites(project)).toEqual([])
+  })
+
+  const invited = (project: string) => sql`
+    select role, invited_by, created_at > now() - interval '1 minute' as fresh,
+      expires_at = created_at + interval '7 days' as full_week
+    from public.project_invites where project_key = ${project}`
+  const reinvite = ({ project, owner, recipient }: Awaited<ReturnType<typeof fixture>>) =>
+    createInvite({ projectKey: project, email: recipient.email, role: 'guest', invitedBy: owner.id })
+  const replaced = ({ owner }: Awaited<ReturnType<typeof fixture>>) => [{ role: 'guest', invited_by: owner.id, fresh: true, full_week: true }]
+
+  // Commits `first` only once the API's re-invite, on its own connection, is waiting for it.
+  async function overlapReinvite(input: Awaited<ReturnType<typeof fixture>>, first: (tx: postgres.ISql) => Promise<unknown>) {
+    const { result } = await sql.begin(async (tx) => {
+      await first(tx)
+      const result = Promise.allSettled([reinvite(input)])
+      await vi.waitFor(async () => {
+        const [{ waiting }] = await tx`select exists (select 1 from pg_locks where not granted and pg_backend_pid() = any(pg_blocking_pids(pid))) as waiting`
+        expect(waiting).toBe(true)
+      })
+      return { result }
+    })
+    return (await result)[0]
+  }
+
+  it('replaces an expired invite and leaves a valid one alone', async () => {
+    const input = await fixture({ expired: true })
+    const { project, inviter, recipient } = input
+    await sql`update public.project_invites set created_at = now() - interval '8 days' where project_key = ${project}`
+    await sql`insert into public.project_invites (project_key, email, invited_by, expires_at)
+      values (${project}, 'other@invite.test', ${inviter.id}, now() - interval '1 minute')`
+
+    const invite = await reinvite(input)
+    expect(Date.parse(invite.expiresAt) - Date.parse(invite.createdAt)).toBe(7 * 24 * 60 * 60 * 1000)
+    // Another person's expired invite stays.
+    expect(await invites(project)).toEqual([recipient.email, 'other@invite.test'].sort())
+    await sql`delete from public.project_invites where email = 'other@invite.test' and project_key = ${project}`
+    expect(await invited(project)).toEqual(replaced(input))
+
+    await expect(createInvite({ projectKey: project, email: recipient.email, role: 'admin', invitedBy: inviter.id })).rejects.toThrow('already_invited')
+    expect(await invited(project)).toEqual(replaced(input))
+  })
+
+  it('shows an expired invite to the admin only, who can still cancel it', async () => {
+    const { project, recipient } = await fixture({ expired: true })
+    const other = await fixture()
+    await sql`update public.project_invites set email = ${recipient.email} where project_key = ${other.project}`
+    expect((await listInvitesForEmail(recipient.email)).map((invite) => invite.projectKey)).toEqual([other.project])
+
+    const [listed] = await listProjectInvites(project)
+    expect(listed.email).toBe(recipient.email)
+    expect(Date.parse(listed.expiresAt)).toBeLessThan(Date.now())
+    await expect(deleteProjectInvite(project, recipient.email)).resolves.toBe(true)
+    expect(await listProjectInvites(project)).toEqual([])
+  })
+
+  it('creates one invite when ten admins replace an expired one at the same moment', async () => {
+    const input = await fixture({ expired: true })
+    const results = await Promise.allSettled(Array.from({ length: 10 }, () => reinvite(input)))
+    expect(results.filter((result) => result.status === 'fulfilled')).toHaveLength(1)
+    expect(results.flatMap((result) => result.status === 'rejected' ? [result.reason.message] : [])).toEqual(Array(9).fill('already_invited'))
+    expect(await invited(input.project)).toEqual(replaced(input))
+  })
+
+  it.each(['replaced', 'renewed'])('keeps an invite that was %s while a re-invite waited', async (how) => {
+    const input = await fixture({ expired: true })
+    const { project, inviter, recipient } = input
+    expect(await overlapReinvite(input, async (tx) => {
+      if (how === 'renewed') return tx`update public.project_invites set expires_at = now() + interval '7 days' where project_key = ${project}`
+      await tx`delete from public.project_invites where project_key = ${project}`
+      await tx`insert into public.project_invites (project_key, email, role, invited_by) values (${project}, ${recipient.email}, 'member', ${inviter.id})`
+    })).toMatchObject({ status: 'rejected', reason: { message: 'already_invited' } })
+    expect(await invited(project)).toMatchObject([{ role: 'member', invited_by: inviter.id }])
+    await expect(acceptInvite(recipient.id, recipient.email, project)).resolves.toBe(inviter.id)
+  })
+
+  it('refuses an acceptance that waited for the expired invite to go, then accepts the new one', async () => {
+    const input = await fixture({ expired: true })
+    const { project, owner, recipient } = input
+    const clear = (db: postgres.ISql) => db`delete from public.project_invites where project_key = ${project}`
+    expect(await overlap(clear, accept(input))).toMatchObject({ status: 'rejected', reason: { message: 'not_found' } })
+    await reinvite(input)
+    await expect(acceptInvite(recipient.id, recipient.email, project)).resolves.toBe(owner.id)
+    expect(await memberRole(project, recipient.id)).toBe('guest')
+  })
+
+  it('re-invites after an acceptance that began before the invite expired', async () => {
+    const input = await fixture()
+    const { project, recipient } = input
+    expect(await overlapReinvite(input, async (tx) => {
+      await tx`select now()`
+      await sql`update public.project_invites set expires_at = clock_timestamp() where project_key = ${project}`
+      await accept(input)(tx)
+    })).toMatchObject({ status: 'fulfilled' })
+    expect(await invited(project)).toEqual(replaced(input))
+    // The person joined with the first invite; the second one can't change their role.
+    await acceptInvite(recipient.id, recipient.email, project)
+    expect(await memberRole(project, recipient.id)).toBe('member')
+    expect(await invites(project)).toEqual([])
+  })
+
+  it('leaves either a member or one valid invite when accepting and re-inviting at the same moment', async () => {
+    for (let round = 0; round < 10; round++) {
+      const input = await fixture({ expired: true })
+      const { project, owner, recipient } = input
+      const [accepted, sent] = await Promise.allSettled([acceptInvite(recipient.id, recipient.email, project), reinvite(input)])
+      expect(sent.status).toBe('fulfilled')
+      if (accepted.status === 'fulfilled') {
+        expect(accepted.value).toBe(owner.id)
+        expect(await memberRole(project, recipient.id)).toBe('guest')
+        expect(await invites(project)).toEqual([])
+      } else {
+        expect(accepted.reason.message).toBe('not_found')
+        expect(await memberRole(project, recipient.id)).toBeUndefined()
+        expect(await invited(project)).toEqual(replaced(input))
+      }
+    }
   })
 
   it('does not raise the role of an existing member', async () => {

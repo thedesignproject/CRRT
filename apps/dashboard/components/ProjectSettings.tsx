@@ -587,23 +587,23 @@ export function ProjectSettings({ project, apiBase, accessToken, currentUserId, 
           )}
         </section>
 
-        {/* Pending invites */}
+        {/* Invites */}
         {isAdmin && invites.length > 0 && (
           <section className="mt-8">
-            <h2 className={sectionTitle}>Pending invites ({invites.length})</h2>
+            <h2 className={sectionTitle}>Invites ({invites.length})</h2>
             <div className={cn(card, 'mt-3 divide-y divide-border')}>
               {invites.map((inv) => (
                 <div key={inv.email} className="flex items-center gap-3 px-4 py-3">
                   <div className="flex-1 min-w-0">
                     <div className="text-[13px] text-foreground truncate">{inv.email}</div>
-                    <div className="text-[11px] text-muted-foreground">invited as {inv.role}</div>
+                    <div className="text-[11px] text-muted-foreground">invited as {inv.role}{Date.parse(inv.expiresAt) <= Date.now() && ` · expired on ${new Date(inv.expiresAt).toLocaleDateString()}`}</div>
                   </div>
                   <button
                     onClick={() => run(() => settings.cancelInvite(inv.email), inv.email)}
                     disabled={pendingId !== null}
                     className="px-2.5 py-1.5 rounded-md text-[11px] font-medium text-muted-foreground hover:text-foreground hover:bg-accent transition-colors disabled:opacity-50"
                   >
-                    {pendingId === inv.email ? 'Canceling…' : 'Cancel'}
+                    {pendingId === inv.email ? 'Canceling…' : 'Cancel'}<span className="sr-only"> invite for {inv.email}</span>
                   </button>
                 </div>
               ))}

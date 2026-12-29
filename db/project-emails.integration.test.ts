@@ -147,4 +147,28 @@ describe.skipIf(!local)('project emails for signed-in users on local Supabase', 
     expect(await storedRole(invitee)).toBe('member')
     expect(await call(listInvites, invitee, 'GET')).toEqual({ status: 200, body: [] })
   })
+
+  it('emails and counts the invite that replaces an expired one', async () => {
+    invitee = await person()
+    const uses = async () => (await sql`select attempts from mcp_limits where key = ${`invite-project:${project}`}`)[0].attempts
+    expect((await invite('guest')).status).toBe(201)
+    const [first] = await takeSent()
+    await sql`update project_invites set expires_at = now() where project_key = ${project}`
+    expect(await call(listInvites, invitee, 'GET')).toEqual({ status: 200, body: [] })
+    expect((await call(acceptInvite, invitee, 'POST', {}, { projectKey: project })).status).toBe(404)
+    expect((await call(projectInvites, admin, 'GET', { projectId: project })).body)
+      .toEqual([expect.objectContaining({ email: invitee.email, role: 'guest', expiresAt: expect.any(String) })])
+
+    const before = await uses()
+    expect(await invite('member')).toMatchObject({ status: 201, body: { role: 'member' } })
+    expect(await uses()).toBe(before + 1)
+    const sentAgain = await takeSent()
+    expect(sentAgain).toMatchObject([{ to: invitee.email, text: expect.stringContaining('as member') }])
+    expect(sentAgain[0].key).not.toBe(first.key)
+
+    expect((await invite('guest')).status).toBe(409)
+    expect(await takeSent()).toEqual([])
+    expect((await call(acceptInvite, invitee, 'POST', {}, { projectKey: project })).status).toBe(200)
+    expect(await storedRole(invitee)).toBe('member')
+  })
 })

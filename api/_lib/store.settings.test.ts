@@ -723,10 +723,10 @@ describe('getUserEmailsByIds', () => {
 describe('listProjectInvites', () => {
   it('returns mapped invites', async () => {
     vi.mocked(getServiceSupabase).mockReturnValue(supabaseWith({
-      project_invites: [{ data: [{ project_key: 'p', email: 'x@y.z', role: 'member', invited_by: 'u', created_at: 't' }], error: null }],
+      project_invites: [{ data: [{ project_key: 'p', email: 'x@y.z', role: 'member', invited_by: 'u', created_at: 't', expires_at: 'e' }], error: null }],
     }) as never)
     const out = await listProjectInvites('p')
-    expect(out).toEqual([{ projectKey: 'p', email: 'x@y.z', role: 'member', invitedBy: 'u', createdAt: 't' }])
+    expect(out).toEqual([{ projectKey: 'p', email: 'x@y.z', role: 'member', invitedBy: 'u', createdAt: 't', expiresAt: 'e' }])
   })
 
   it('returns an empty list when the table yields no rows', async () => {
