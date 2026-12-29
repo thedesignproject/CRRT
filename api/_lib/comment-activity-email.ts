@@ -7,6 +7,7 @@ const MAX_BATCH_SIZE = 100
 
 export type CommentActivityEmailInput = {
   recipients: string[]
+  guestRecipients: string[]
   projectName: string
   pageUrl: string
   authorName: string | null
@@ -92,18 +93,26 @@ export function buildCommentActivityEmail(input: CommentActivityEmailInput) {
   }
 }
 
+function uniqueEmails(emails: string[]) {
+  return [...new Set(emails.map((email) => email.trim()).filter(Boolean))]
+}
+
 export async function sendCommentActivityEmail(input: CommentActivityEmailInput, deliveryId: string) {
   const apiKey = process.env.RESEND_API_KEY
-  const recipients = [...new Set(input.recipients.map((email) => email.trim()).filter(Boolean))]
-  if (!apiKey || recipients.length === 0) return { skipped: true }
+  const recipients = uniqueEmails(input.recipients)
+  const guests = uniqueEmails(input.guestRecipients).filter((email) => !recipients.includes(email))
+  if (!apiKey || recipients.length + guests.length === 0) return { skipped: true }
 
   const from = process.env.COMMENT_ACTIVITY_EMAIL_FROM || DEFAULT_FROM
   const message = buildCommentActivityEmail(input)
   const bodies: string[] = []
-  for (let offset = 0; offset < recipients.length; offset += MAX_BATCH_SIZE) {
-    bodies.push(JSON.stringify(recipients.slice(offset, offset + MAX_BATCH_SIZE).map((recipient) => ({
-      from, to: [recipient], ...message,
-    }))))
+  // A batch is cancelled as a whole, so guests never share one with the team.
+  for (const group of [recipients, guests]) {
+    for (let offset = 0; offset < group.length; offset += MAX_BATCH_SIZE) {
+      bodies.push(JSON.stringify(group.slice(offset, offset + MAX_BATCH_SIZE).map((recipient) => ({
+        from, to: [recipient], ...message,
+      }))))
+    }
   }
   await enqueueCommentEmail(deliveryId, bodies)
   // Delivery now belongs to the durable queue. A transient worker failure must

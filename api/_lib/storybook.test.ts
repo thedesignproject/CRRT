@@ -8,6 +8,7 @@ vi.mock('./widget-session.js', async (original) => ({ ...await original<any>(), 
 vi.mock('./comment-activity.js', () => ({ notifyProjectMembersOfCommentActivityInBackground: vi.fn(), sendCommentActivityEmailInBackground: vi.fn() }))
 vi.mock('@vercel/functions', () => ({ waitUntil: vi.fn() }))
 import { requireUser } from './auth.js'
+import { sendCommentActivityEmailInBackground } from './comment-activity.js'
 import { getServiceSupabase } from './supabase.js'
 import { getComment, getProject, getProjectMember } from './store.js'
 import { resolveWidgetAgentAccess } from './billing/agent-entitlement.js'
@@ -417,6 +418,7 @@ describe('private Storybook comment submission', () => {
     expect(result.data).toMatchObject({ id: 'comment', visibility: 'shared', implementationStatus: 'unassigned' })
     expect(result.data.claimedByAgentId).not.toBe('private-agent')
     expect(getComment).not.toHaveBeenCalled()
+    expect(sendCommentActivityEmailInBackground).toHaveBeenCalledWith(expect.objectContaining({ projectKey: 'project', commentId: 'comment' }))
   })
   it('fails closed on a missing transaction result or disappeared project', async () => {
     db([{ data: row, error: null }, { data: null, error: null }])
