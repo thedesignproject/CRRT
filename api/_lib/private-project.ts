@@ -1,3 +1,4 @@
+import { isPlainStoragePath } from './screenshot-storage.js'
 import { getServiceSupabase } from './supabase.js'
 
 // Copy existing widget screenshots before enabling privacy. Delete their old
@@ -15,8 +16,8 @@ export async function protectProjectScreenshots(projectKey: string) {
       const prefix = '/storage/v1/object/public/feedback-images/'
       if (url.origin !== base.origin || !url.pathname.startsWith(prefix)) throw new Error('Screenshot needs manual protection before enabling privacy')
       const path = decodeURIComponent(url.pathname.slice(prefix.length))
-      if (!path.startsWith(`${projectKey}/`)) throw new Error('Screenshot is outside this project')
-      const privatePath = row.screenshot_storage_path ?? `widget/${projectKey}/${row.id}`
+      if (!path.startsWith(`${projectKey}/`) || !isPlainStoragePath(path)) throw new Error('Screenshot is outside this project')
+      const privatePath = row.screenshot_storage_path ?? `widget/${row.id}`
       if (!row.screenshot_storage_path) {
         const download = await db.storage.from('feedback-images').download(path)
         if (download.error || !download.data) throw new Error('Could not read existing screenshot')
