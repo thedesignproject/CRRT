@@ -7,11 +7,44 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.3.31] - 2026-12-29
+
+This release also covers the Storybook addon (0.2.2) and the Chrome extension (1.1.3). Each is published separately.
+
+To get the widget changes, update `@thedesignproject/crrt` and redeploy. Script tags that use `@0` pick up the new version once the CDN refreshes. Public props, types and defaults are the same. If you host the CRRT API yourself, update it first. Otherwise signing in again after an expired session clears the draft. That can also happen once to people who signed in before the update: when that older session expires, their next sign-in clears an unsent comment.
+
 ### Security
-- Clear private feedback and unsent drafts when the widget account, project or API changes or the person signs out, and discard responses from the previous account.
-- Keep the list, unsent drafts and pending sends through adapter and session refreshes, page address changes in the npm widget and guest sign-in. An open edit of public feedback stays too if the guest list has loaded before sign-in. An expired session hides private feedback but keeps the draft. Apps that pass `personalComments` need to pass `viewerEmail` too, so a change of person is noticed.
+- Clear private feedback and unsent drafts when the person signs out, the signed-in account is replaced by another, or the project or API changes, and discard responses from the previous account. Changes made while React's `<Activity>` hides the widget apply before it is shown again.
+- Keep the list, unsent drafts and pending sends when the app rebuilds its adapter, the same session is saved again or, in the npm widget, the page address changes.
+- When a guest signs in from the widget, keep the draft and pending send and reload the list.
+- An expired session hides private feedback but keeps the draft, also while the widget is hidden, unless another tab has already removed the session. The draft stays when the same person signs in again in the same tab. It is cleared when someone else signs in, or when the new sign-in happens in another tab. The same goes for an open edit of feedback that guests can also see, if the guest list has loaded by then.
+- Apps that pass `personalComments` need to pass `viewerEmail` too, so a change of person is noticed. Pass it from the first render, because any later change clears the draft.
+- Apps that pass `personalComments` or `viewerEmail` need to keep the widget mounted until the comment is sent. If it is still hidden when the screenshot is ready, the draft stays and the widget asks to send again.
+- If the browser blocks storage, people who sign in need to keep the widget visible until their comment is sent. Hiding it signs them out and clears the draft. A comment that was still being prepared when the widget was hidden or removed is not sent.
 - If a session expires in a tab still running an older widget version, updated tabs on the same site clear their draft, because the older version reports it the same way as a sign-out.
-- In the browser extension, keep the Internal and list scope choices for the same person and project. The audience shown is the one sent. If Internal is not allowed, nothing is sent and the draft stays.
+- Links to commented pages and to GitHub, Linear or Jira issues open only when they are full `http://` or `https://` addresses. Billing links from the agent panel open only `checkout.stripe.com` and `billing.stripe.com`, also with a self-hosted API.
+
+### Fixed
+- The "Saved" hint and send animations end when the widget is removed, or hidden with React's `<Activity>`. When you send two comments quickly, the second hint stays for its full time.
+- A double click on Send counts as one.
+- The recorder hint and launcher hover no longer stay on after `<Activity>` hides the widget and shows it again.
+
+### Storybook addon 0.2.2
+To get these changes, update `@thedesignproject/crrt-storybook` and redeploy your Storybook. If you host the CRRT API yourself, update it first.
+
+- Signing out ends the session on the CRRT server too. If CRRT can't be reached, you stay signed in, see a message and can try again.
+- The Sign out button appears as soon as sign-in finishes. Sign in and Sign out can't run at the same time for the same connection.
+- New `signOutStorybook` export for custom integrations. It ends sessions started through the same import, not the panel's own session.
+
+### Chrome extension 1.1.3
+If you use the extension from the Chrome Web Store, Chrome installs this update by itself after the store approves it. If you build the extension for your own CRRT server, update the API first. Otherwise you can't send feedback to Linear or Jira from the extension.
+
+- Includes the widget changes above for switching accounts, opening links, Send and the "Saved" hint.
+- While the widget is open, the Internal and list scope choices stay until the person or project changes. The audience shown is the one sent. If Internal is not allowed, nothing is sent and the draft stays.
+- Recording needs a CRRT account, which is free. Recordings on your computer belong to the account that made them. Older recordings without an account stay on your computer, and you can download them from the Recordings page after you sign in.
+- Recording starts only after you accept the privacy notice, as commenting already does.
+- Closing a tab while you record it saves the recording. Signing out during a recording asks first, and discards that recording if you confirm.
+- If the Linear or Jira destination changes while you prepare an issue, nothing is sent. Copy your edits and open the draft again.
 
 ## [0.3.30] - 2026-12-20
 
