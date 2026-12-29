@@ -586,6 +586,15 @@ function FeedbackWidgetInner({
 
   const [postSendHint, setPostSendHint] = useState(false)
   const [launcherBump, setLauncherBump] = useState(false)
+  const postSendTimers = useRef<number[]>([])
+  const clearPostSendTimers = useCallback(() => postSendTimers.current.forEach((timer) => window.clearTimeout(timer)), [])
+  // <Activity> hides the widget by running cleanups but keeps state, so end the animations and hint here too.
+  useEffect(() => () => {
+    clearPostSendTimers()
+    setBadgeAnim(false)
+    setLauncherBump(false)
+    setPostSendHint(false)
+  }, [clearPostSendTimers])
 
   const {
     image,
@@ -981,12 +990,14 @@ function FeedbackWidgetInner({
       if (shown.current === started) setComments((prev) => [newComment, ...prev])
 
       setBadgeAnim(true)
-      setTimeout(() => setBadgeAnim(false), 720)
-
       setPostSendHint(true)
       setLauncherBump(true)
-      setTimeout(() => setLauncherBump(false), 650)
-      setTimeout(() => setPostSendHint(false), 2200)
+      clearPostSendTimers()
+      postSendTimers.current = [
+        window.setTimeout(() => setBadgeAnim(false), 720),
+        window.setTimeout(() => setLauncherBump(false), 650),
+        window.setTimeout(() => setPostSendHint(false), 2200),
+      ]
 
       clearNativeSelection()
       setTarget(null)
@@ -1004,7 +1015,7 @@ function FeedbackWidgetInner({
         setSending(false)
       }
     }
-  }, [comment, target, projectId, apiBase, encodeImage, clearImage, screenshotCapturing, personalComments, privateProject, conversation, reply])
+  }, [comment, target, projectId, apiBase, encodeImage, clearImage, clearPostSendTimers, screenshotCapturing, personalComments, privateProject, conversation, reply])
 
   useEffect(() => {
     if (!widgetLogin.session || widgetLogin.session !== resumeAfterLogin.current) return
