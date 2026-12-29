@@ -588,7 +588,13 @@ function FeedbackWidgetInner({
   const [launcherBump, setLauncherBump] = useState(false)
   const postSendTimers = useRef<number[]>([])
   const clearPostSendTimers = useCallback(() => postSendTimers.current.forEach((timer) => window.clearTimeout(timer)), [])
-  useEffect(() => clearPostSendTimers, [clearPostSendTimers])
+  // <Activity> hides the widget by running cleanups but keeps state, so end the animations and hint here too.
+  useEffect(() => () => {
+    clearPostSendTimers()
+    setBadgeAnim(false)
+    setLauncherBump(false)
+    setPostSendHint(false)
+  }, [clearPostSendTimers])
 
   const {
     image,

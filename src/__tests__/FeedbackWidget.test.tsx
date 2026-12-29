@@ -1,7 +1,11 @@
+import * as React from 'react'
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { act, fireEvent, render, waitFor } from '@testing-library/react'
 import { FeedbackWidget } from '../components/FeedbackWidget'
 import type { Comment, PersonalComments } from '../components/FeedbackWidget/types'
+
+// React 18 and its types have no <Activity>.
+const { Activity } = React as { Activity?: React.ComponentType<{ mode: 'visible' | 'hidden'; children: React.ReactNode }> }
 
 const screenshotMock = vi.hoisted(() => ({
   result: 'ready' as 'ready' | 'capturing' | 'failed',
@@ -890,7 +894,30 @@ describe('<FeedbackWidget />', () => {
       }
     })
 
-    it('gives a second quick comment its full animations and hint', async () => {
+    it.skipIf(!Activity)('ends the animations and hint when <Activity> hides the widget', async () => {
+      mockFetch()
+      const Boundary = Activity!
+      const tree = (mode: 'visible' | 'hidden') => (
+        <Boundary mode={mode}><FeedbackWidget projectId="proj" apiBase="https://x.example/api" /></Boundary>
+      )
+      const view = render(tree('visible'))
+      const { textarea, getSendButton, targetNode } = await enterCommentingMode()
+      try {
+        fireEvent.change(textarea, { target: { value: 'sent, then hidden' } })
+        await act(async () => { fireEvent.click(getSendButton()) })
+        const effects = ['Saved. Drop another', 'fw-widget-receive 650ms', 'fw-badge-pop 720ms']
+        for (const effect of effects) expect(document.body.innerHTML).toContain(effect)
+
+        await act(async () => { view.rerender(tree('hidden')) })
+        await act(async () => { view.rerender(tree('visible')) })
+        for (const effect of effects) expect(document.body.innerHTML).not.toContain(effect)
+        expect(document.querySelector('button[aria-label="Open CRRT menu"]')).toBeVisible()
+      } finally {
+        targetNode.remove()
+      }
+    })
+
+    it('keeps the animation styles and hint on for their full time after a second quick comment', async () => {
       mockFetch()
       render(<FeedbackWidget projectId="proj" apiBase="https://x.example/api" />)
       const { textarea, getSendButton, targetNode } = await enterCommentingMode()
