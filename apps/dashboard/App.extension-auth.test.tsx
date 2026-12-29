@@ -1,9 +1,10 @@
 import { render, screen } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-const auth = vi.hoisted(() => ({ session: null as null | { access_token: string }, user: null as null | { id: string }, loading: false, signOut: vi.fn() }))
+const auth = vi.hoisted(() => ({ session: null as null | { access_token: string }, user: null as null | { id: string; email?: string }, loading: false, signOut: vi.fn() }))
 vi.mock('./hooks/useAuth', () => ({ useAuth: () => auth }))
 vi.mock('./components/McpAuthPage', () => ({ McpAuthPage: ({ accessToken }: { accessToken: string | null }) => <div>mcp auth {accessToken ?? 'anonymous'}</div> }))
+vi.mock('./components/ConnectPage', () => ({ ConnectPage: ({ accessToken, email }: { accessToken: string | null; email?: string }) => <div>connect {accessToken ?? 'anonymous'} {email}</div> }))
 vi.mock('./components/WidgetAuthPage', () => ({ WidgetAuthPage: ({ accessToken }: { accessToken: string | null }) => <div>widget auth {accessToken ?? 'anonymous'}</div> }))
 vi.mock('./components/ExtensionAuthPage', () => ({ ExtensionAuthPage: ({ accessToken }: { accessToken: string | null }) => <div>extension auth {accessToken ?? 'anonymous'}</div> }))
 vi.mock('./components/NotificationBell', () => ({ NotificationBell: () => null }))
@@ -49,4 +50,14 @@ it.each([null, { access_token: 'access' }])('routes MCP consent using the existi
   window.history.replaceState({}, '', '/mcp-auth')
   render(<App />)
   expect(screen.getByText(`mcp auth ${session?.access_token ?? 'anonymous'}`)).toBeInTheDocument()
+})
+
+it('routes connection results with the signed-in account', () => {
+  auth.session = null; auth.user = null; auth.loading = false
+  window.history.replaceState({}, '', '/connect')
+  const view = render(<App />)
+  expect(screen.getByText('connect anonymous')).toBeInTheDocument()
+  auth.session = { access_token: 'access' }; auth.user = { id: 'user', email: 'user@example.test' }
+  view.rerender(<App />)
+  expect(screen.getByText('connect access user@example.test')).toBeInTheDocument()
 })

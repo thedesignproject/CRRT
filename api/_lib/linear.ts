@@ -9,8 +9,10 @@ export type LinearOAuthState = {
   type: 'linear-oauth'
   projectKey: string
   userId: string
-  origin: string
+  returnUrl: string
   redirectUri: string
+  /** Set when an agent asked for the link, so the person always reviews it first. */
+  agentStarted?: boolean
   nonce: string
   exp: number
 }
@@ -40,7 +42,7 @@ function sign(body: string) {
 }
 
 export function createLinearOAuthState(
-  input: Pick<LinearOAuthState, 'projectKey' | 'userId' | 'origin' | 'redirectUri'>,
+  input: Pick<LinearOAuthState, 'projectKey' | 'userId' | 'returnUrl' | 'redirectUri' | 'agentStarted'>,
   nowSeconds = Math.floor(Date.now() / 1000),
 ) {
   const payload: LinearOAuthState = {
@@ -65,7 +67,7 @@ export function verifyLinearOAuthState(token: string, nowSeconds = Math.floor(Da
       value.type !== 'linear-oauth'
       || typeof value.projectKey !== 'string'
       || typeof value.userId !== 'string'
-      || typeof value.origin !== 'string'
+      || typeof value.returnUrl !== 'string'
       || typeof value.redirectUri !== 'string'
       || typeof value.nonce !== 'string'
       || typeof value.exp !== 'number'

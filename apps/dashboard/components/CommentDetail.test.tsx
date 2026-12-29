@@ -265,7 +265,7 @@ describe('<CommentDetail /> GitHub issue action', () => {
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
     expect(sendExternalWork).toHaveBeenCalledWith('/api', 'session-token', 'comment-1', 'github', {
       title: 'Customer-facing title', body: 'Issue body',
-    })
+    }, undefined)
   })
 
   it('allows open feedback to be reviewed before sending', async () => {
@@ -879,7 +879,7 @@ describe('<CommentDetail /> GitHub issue action', () => {
   it('creates Jira issues through the selected provider', async () => {
     const open = vi.spyOn(window, 'open').mockReturnValue(null)
     vi.mocked(getExternalWorkDraft).mockResolvedValueOnce({
-      provider: 'jira', connected: true, destination: 'WEB · Website', existing: null,
+      provider: 'jira', connected: true, destination: 'WEB · Website', connection: 'integration:cloud:100', existing: null,
       draft: { title: 'Title', body: 'Body' },
     })
     vi.mocked(sendExternalWork).mockResolvedValueOnce({ externalId: 'i', externalKey: 'WEB-1', externalUrl: 'https://acme.atlassian.net/browse/WEB-1', createdAt: 'now', created: true })
@@ -888,7 +888,7 @@ describe('<CommentDetail /> GitHub issue action', () => {
     expect(await screen.findByRole('dialog')).toHaveTextContent('Send to Jira')
     fireEvent.click(screen.getByRole('button', { name: 'Create issue' }))
     await waitFor(() => expect(sendExternalWork).toHaveBeenCalledWith(
-      props.apiBase, props.accessToken, comment.id, 'jira', { title: 'Title', body: 'Body' },
+      props.apiBase, props.accessToken, comment.id, 'jira', { title: 'Title', body: 'Body' }, 'integration:cloud:100',
     ))
     expect(open).toHaveBeenCalledWith('https://acme.atlassian.net/browse/WEB-1', '_blank', 'noopener,noreferrer')
   })

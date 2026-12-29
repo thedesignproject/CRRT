@@ -1,29 +1,22 @@
 import posthog from '../../posthog'
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import {
   connectProjectGitHubRepo,
   disconnectProjectGitHubRepo,
+  finishConnection,
   getGitHubInstallOptions,
   getProjectRepoConfig,
+  type FinishedConnection,
   type GitHubInstallOptions,
   type GitHubRepoConfig,
 } from '../api'
+import { useConnectionPopup } from '../hooks/useConnectionPopup'
 import { cn } from '../lib/utils'
 import { ExternalLinkIcon } from './icons'
 import { Spinner } from './primitives'
 import { useMounted } from '../hooks/useMounted'
 
 type InstalledRepo = { owner: string; name: string; repoUrl: string }
-
-type InstallMessage = {
-  type: 'crrt:github-app-install'
-  ok: boolean
-  projectKey?: string
-  installationToken?: string
-  repositories?: unknown[]
-  githubAccountLogin?: string
-  githubAccountType?: 'User' | 'Organization'
-}
 
 const button = 'inline-flex items-center justify-center gap-1.5 rounded-md px-3 py-2 text-xs font-semibold transition-all btn-press disabled:cursor-not-allowed disabled:opacity-50'
 
@@ -50,22 +43,12 @@ function installedRepos(value: unknown[] | undefined): InstalledRepo[] | null {
   return repos.length === value.length ? repos : null
 }
 
-function openGitHubPopup(url: string) {
-  try {
-    if (new URL(url).origin !== 'https://github.com') return null
-  } catch {
-    return null
-  }
-  // A named tab preserves window.opener for the origin-checked postMessage
-  // callback without relying on popup windows, which some embedded/local
-  // browsers acknowledge but never present.
-  return window.open(url, 'crrt-github-connect')
-}
-
-export function GitHubRepositorySettings({ apiBase, accessToken, projectKey }: {
+export function GitHubRepositorySettings({ apiBase, accessToken, projectKey, finished }: {
   apiBase: string
   accessToken: string
   projectKey: string
+  /** A GitHub account that was just verified, ready to choose a repository from. */
+  finished?: FinishedConnection
 }) {
   const mounted = useMounted()
   const [config, setConfig] = useState<GitHubRepoConfig | null>(null)
@@ -73,19 +56,12 @@ export function GitHubRepositorySettings({ apiBase, accessToken, projectKey }: {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [options, setOptions] = useState<GitHubInstallOptions | null>(null)
-  const [repos, setRepos] = useState<InstalledRepo[]>([])
-  const [selectedRepo, setSelectedRepo] = useState('')
-  const [installationToken, setInstallationToken] = useState<string | null>(null)
-  const [account, setAccount] = useState<string | null>(null)
+  const [repos, setRepos] = useState<InstalledRepo[]>(() => installedRepos(finished?.repositories) ?? [])
+  const [selectedRepo, setSelectedRepo] = useState(repos[0]?.repoUrl ?? '')
+  const [installationToken, setInstallationToken] = useState<string | null>(finished?.installationToken ?? null)
+  const [account, setAccount] = useState(finished?.githubAccountLogin)
+  const [authorizing, setAuthorizing] = useState(false)
   const [confirmDisconnect, setConfirmDisconnect] = useState(false)
-  const popup = useRef<Window | null>(null)
-  const popupPoll = useRef<number | null>(null)
-
-  const stopPopupPoll = useCallback(() => {
-    if (popupPoll.current !== null) window.clearInterval(popupPoll.current)
-    popupPoll.current = null
-  }, [])
-
   const loadConfig = useCallback(async () => {
     setLoading(true)
     setError(null)
@@ -100,41 +76,24 @@ export function GitHubRepositorySettings({ apiBase, accessToken, projectKey }: {
 
   useEffect(() => { void loadConfig() }, [loadConfig])
 
-  useEffect(() => {
-    const callbackOrigin = new URL(apiBase, window.location.href).origin
-    function onMessage(event: MessageEvent) {
-      if (event.origin !== callbackOrigin || event.source !== popup.current) return
-      const message = event.data as Partial<InstallMessage> | null
-      if (!message || message.type !== 'crrt:github-app-install') return
-      if (message.ok !== true) {
-        stopPopupPoll()
-        popup.current = null
-        setBusy(false)
-        setError('GitHub authorization could not be completed. Please try again.')
-        return
-      }
-      const nextRepos = installedRepos(message.repositories)
-      if (
-        message.projectKey !== projectKey
-        || typeof message.installationToken !== 'string'
-        || !nextRepos
-      ) return
-      stopPopupPoll()
-      popup.current = null
+  const openPopup = useConnectionPopup('github', async (grant) => {
+    setAuthorizing(false)
+    try {
+      const result = await finishConnection(apiBase, accessToken, grant)
+      const nextRepos = installedRepos(result.repositories)
+      if (typeof result.installationToken !== 'string' || !nextRepos?.length) throw new Error('GitHub authorization could not be completed. Please try again.')
       setRepos(nextRepos)
-      setSelectedRepo(nextRepos[0]?.repoUrl ?? '')
-      setInstallationToken(message.installationToken)
-      setAccount(typeof message.githubAccountLogin === 'string' ? message.githubAccountLogin : null)
+      setSelectedRepo(nextRepos[0].repoUrl)
+      setInstallationToken(result.installationToken)
+      setAccount(result.githubAccountLogin)
       setOptions(null)
+      setError(null)
+    } catch (err) {
+      setError(errorMessage(err, 'GitHub authorization could not be completed. Please try again.'))
+    } finally {
       setBusy(false)
-      setError(nextRepos.length === 0 ? 'This GitHub App installation has no accessible repositories.' : null)
     }
-    window.addEventListener('message', onMessage)
-    return () => {
-      window.removeEventListener('message', onMessage)
-      stopPopupPoll()
-    }
-  }, [apiBase, projectKey, stopPopupPoll])
+  }, () => { setBusy(false); setAuthorizing(false) })
 
   async function chooseConnection() {
     setBusy(true)
@@ -152,20 +111,12 @@ export function GitHubRepositorySettings({ apiBase, accessToken, projectKey }: {
 
   function authorize(url: string) {
     setError(null)
-    const nextPopup = openGitHubPopup(url)
-    if (!nextPopup) {
+    if (!openPopup(url, 'https://github.com')) {
       setError('Allow pop-ups for CRRT, then try again.')
       return
     }
-    popup.current = nextPopup
     setBusy(true)
-    stopPopupPoll()
-    popupPoll.current = window.setInterval(() => {
-      if (!popup.current?.closed) return
-      stopPopupPoll()
-      popup.current = null
-      setBusy(false)
-    }, 500)
+    setAuthorizing(true)
   }
 
   async function connect() {
@@ -296,7 +247,7 @@ export function GitHubRepositorySettings({ apiBase, accessToken, projectKey }: {
               </div>
             )}
 
-            {busy && popup.current && <p className="text-center text-[11px] text-muted-foreground" role="status">Complete authorization in the GitHub window…</p>}
+            {authorizing && <p className="text-center text-[11px] text-muted-foreground" role="status">Complete authorization in the GitHub window…</p>}
             {error && <p className="text-[11px] text-status-rejected" role="alert">{error}</p>}
             {error && !loading && !config && <button type="button" onClick={loadConfig} className="text-[11px] font-semibold text-primary">Retry</button>}
           </div>
