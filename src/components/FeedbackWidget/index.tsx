@@ -2,7 +2,8 @@ import { useKeyboardShortcuts } from '../../lib/useKeyboardShortcuts'
 import { useWidgetLogin } from './useWidgetLogin'
 import { ViewerId } from './viewerId'
 import { WidgetRequestError, type WidgetLoginSession } from '../../lib/widgetLogin'
-import { type ReactNode, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { readWidgetSession, widgetSessionKey } from '../../lib/widgetSessionStorage'
+import { type ReactNode, useCallback, useContext, useEffect, useInsertionEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { Bot, MessageCircle, PanelRightOpen, Video, X } from 'lucide-react'
 import { getSelector } from '../../lib/getSelector'
 import { buildTextRangeAnchor, getRangeRect, restoreTextRange } from '../../lib/textAnchor'
@@ -368,7 +369,10 @@ function FeedbackWidgetInner({
     }
   }, [onRecord])
 
-  useEffect(() => () => { if (recordHintTimer.current) window.clearTimeout(recordHintTimer.current) }, [])
+  useEffect(() => () => {
+    if (recordHintTimer.current) window.clearTimeout(recordHintTimer.current)
+    setRecordHint(false)
+  }, [])
 
   const widgetLogin = useWidgetLogin(apiBase, projectId)
   const personalComments = suppliedPersonalComments ?? (conversation ? hostedComments : widgetLogin.comments)
@@ -465,6 +469,7 @@ function FeedbackWidgetInner({
   }, [])
   useEffect(() => () => {
     if (pillLeaveTimer.current) window.clearTimeout(pillLeaveTimer.current)
+    setPillHover(false)
   }, [])
 
   // Fixed pins and popovers are positioned from current layout on the next frame.
@@ -657,7 +662,12 @@ function FeedbackWidgetInner({
   const host = suppliedPersonalComments ? 'adapter' : conversation ? 'conversation' : null
   const person = JSON.stringify([apiBase, projectId, host, viewerId ?? suppliedViewerEmail, host ? null : widgetLogin.person])
   const accessToken = host ? undefined : widgetLogin.session?.accessToken
-  const shown = useRef({ person, accessToken, draft: {} })
+  const shown = useRef<{ person: string; accessToken?: string; draft: object; removed?: boolean }>({ person, accessToken, draft: {} })
+  // Insertion effects also run while <Activity> hides the widget, and only clean up when it is really removed.
+  useInsertionEffect(() => {
+    if (shown.current.person !== person) shown.current = { person: '', draft: {} }
+  }, [person])
+  useInsertionEffect(() => () => { shown.current = { ...shown.current, removed: true } }, [])
   // Runs before paint, so the next owner never sees the previous one's feedback.
   useLayoutEffect(() => {
     const previous = shown.current
@@ -681,6 +691,7 @@ function FeedbackWidgetInner({
     if (samePerson) return
     pendingSendAfterName.current = false
     resumeAfterLogin.current = null
+    if (accessToken) setShowNameModal(false)
     sendingRef.current = false
     setSending(false)
     setComment('')
@@ -690,7 +701,6 @@ function FeedbackWidgetInner({
     setMode('idle')
     clearImage()
   }, [person, accessToken, clearImage])
-  useEffect(() => () => { shown.current = { ...shown.current, draft: {} } }, [])
 
   useEffect(() => {
     if (!conversation) return
@@ -918,7 +928,7 @@ function FeedbackWidgetInner({
     setApiError('')
 
     const started = shown.current
-    const sameDraft = () => shown.current.draft === started.draft
+    const sameDraft = () => !shown.current.removed && shown.current.draft === started.draft
     const commentText = comment.trim()
     const targetData = { ...target }
 
@@ -956,7 +966,10 @@ function FeedbackWidgetInner({
       }
 
       const encoded = await encodeImage()
-      if (!sameDraft()) return
+      if (shown.current.draft !== started.draft) return
+      // Once removed or hidden, the widget no longer hears about sign-outs. It can look up its own login, but not a host's.
+      if (!widgetRef.current && (host || viewerId || suppliedViewerEmail
+        || readWidgetSession(widgetSessionKey(apiBase, projectId))?.accessToken !== accessToken)) throw new Error('Could not send feedback. Try again.')
       if (encoded) {
         payload.imageBase64 = encoded.base64
         payload.imageMimeType = encoded.mimeType
@@ -989,17 +1002,19 @@ function FeedbackWidgetInner({
 
       if (shown.current === started) setComments((prev) => [newComment, ...prev])
 
-      setBadgeAnim(true)
-      setPostSendHint(true)
-      setLauncherBump(true)
-      clearPostSendTimers()
-      postSendTimers.current = [
-        window.setTimeout(() => setBadgeAnim(false), 720),
-        window.setTimeout(() => setLauncherBump(false), 650),
-        window.setTimeout(() => setPostSendHint(false), 2200),
-      ]
+      if (widgetRef.current) {
+        setBadgeAnim(true)
+        setPostSendHint(true)
+        setLauncherBump(true)
+        clearPostSendTimers()
+        postSendTimers.current = [
+          window.setTimeout(() => setBadgeAnim(false), 720),
+          window.setTimeout(() => setLauncherBump(false), 650),
+          window.setTimeout(() => setPostSendHint(false), 2200),
+        ]
+        clearNativeSelection()
+      }
 
-      clearNativeSelection()
       setTarget(null)
       setComment('')
       clearImage()
@@ -1015,7 +1030,7 @@ function FeedbackWidgetInner({
         setSending(false)
       }
     }
-  }, [comment, target, projectId, apiBase, encodeImage, clearImage, clearPostSendTimers, screenshotCapturing, personalComments, privateProject, conversation, reply])
+  }, [comment, target, projectId, apiBase, encodeImage, clearImage, clearPostSendTimers, screenshotCapturing, personalComments, privateProject, conversation, reply, host, viewerId, suppliedViewerEmail, accessToken])
 
   useEffect(() => {
     if (!widgetLogin.session || widgetLogin.session !== resumeAfterLogin.current) return

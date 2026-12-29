@@ -2,7 +2,7 @@ import { WIDGET_SESSION_REJECTED } from './widgetSessionStorage'
 import { WIDGET_PROOF } from './widgetAuthContract'
 import type { PersonalComments } from '../components/FeedbackWidget/types'
 
-export type WidgetLoginSession = { accessToken: string; displayName: string; expiresAt: string }
+export type WidgetLoginSession = { accessToken: string; displayName: string; expiresAt: string; personId?: string }
 export class WidgetRequestError extends Error {
   constructor(public readonly status: number, public readonly code?: string, message?: string) {
     super(message || (status === 401 ? 'Session expired. Log in to CRRT again.' : 'Could not save or load feedback. Please try again.'))

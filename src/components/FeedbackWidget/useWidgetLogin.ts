@@ -1,11 +1,11 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { WidgetRequestError, startWidgetLogin, widgetComments, widgetRequest, type WidgetLoginSession } from '../../lib/widgetLogin'
 
 import { EXPIRED_SESSION, expireWidgetSession, readWidgetSession, writeWidgetSession, widgetSessionKey, WIDGET_SESSION_REJECTED } from '../../lib/widgetSessionStorage'
 
 export function useWidgetLogin(apiBase: string, projectKey: string) {
   const key = widgetSessionKey(apiBase, projectKey)
-  const [stored, setStored] = useState<{ key: string; value: WidgetLoginSession | null; person: number }>({ key, value: null, person: 0 })
+  const [stored, setStored] = useState<{ key: string; value: WidgetLoginSession | null; person: number; last?: WidgetLoginSession | null }>({ key, value: null, person: 0 })
   const latest = useRef(stored)
   const session = stored.key === key ? stored.value : null
   const [busy, setBusy] = useState(false)
@@ -13,11 +13,15 @@ export function useWidgetLogin(apiBase: string, projectKey: string) {
   const attempt = useRef<AbortController | null>(null)
   /** `person` moves on a sign-out or another account, not when a guest signs in here or a session is refused. */
   function change(value: WidgetLoginSession | null, person = latest.current.person) {
-    latest.current = { key, value, person }
+    // `last` still says whose draft this is after their session was refused.
+    const last = value ?? (latest.current.key === key && latest.current.person === person ? latest.current.last : null)
+    latest.current = { key, value, person, last }
     setStored(latest.current)
   }
-  useEffect(() => {
-    change(readWidgetSession(key))
+  // Runs before paint when <Activity> shows the widget again, because another tab may have changed the account meanwhile.
+  useLayoutEffect(() => {
+    const stored = readWidgetSession(key)
+    change(stored, latest.current.person + Number(stored?.accessToken !== latest.current.value?.accessToken))
     setBusy(false)
     setError('')
     function restore(event: StorageEvent) {
@@ -40,11 +44,11 @@ export function useWidgetLogin(apiBase: string, projectKey: string) {
     window.addEventListener('storage', restore)
     window.addEventListener(WIDGET_SESSION_REJECTED, rejected)
     return () => {
-      attempt.current?.abort(); attempt.current = null
       window.removeEventListener('storage', restore)
       window.removeEventListener(WIDGET_SESSION_REJECTED, rejected)
     }
   }, [apiBase, projectKey])
+  useEffect(() => () => { attempt.current?.abort(); attempt.current = null }, [apiBase, projectKey])
   async function login(onSuccess?: (session: WidgetLoginSession) => void) {
     if (attempt.current) return
     const controller = new AbortController()
@@ -55,7 +59,9 @@ export function useWidgetLogin(apiBase: string, projectKey: string) {
       if (!controller.signal.aborted) {
         onSuccess?.(next)
         writeWidgetSession(key, next)
-        change(next)
+        const { last, person } = latest.current
+        const samePerson = !last || last.accessToken === next.accessToken || (last.personId !== undefined && last.personId === next.personId)
+        change(next, samePerson ? person : person + 1)
       }
     } catch (cause) {
       if (!controller.signal.aborted) setError((cause as Error).message)
