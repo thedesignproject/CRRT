@@ -357,3 +357,105 @@ it.each([['same', 'Typed before it expired'], ['different', null]])('after an ex
   expect(draft()).toBe(expected)
   expect(posts()).toHaveLength(0)
 })
+
+// --- Hidden while the session expires ---
+
+const showAgain = async (view: ReturnType<typeof render>) => act(async () => { view.rerender(boundary('visible')) })
+it.skipIf(!Activity).each(stages)('keeps the draft and asks to sign in again when the session expires while hidden (%s)', async (stage) => {
+  vi.spyOn(console, 'warn').mockImplementation(() => {})
+  vi.useFakeTimers({ toFake: ['Date'], now: new Date('2026-12-29T10:00:00Z') })
+  writeWidgetSession(key, { ...ada, expiresAt: '2026-12-29T11:00:00Z' })
+  const reply = deferred<Response>()
+  answer = () => reply.promise
+  const view = render(boundary('visible'))
+  await compose('Typed before it expired')
+  if (stage === 'screenshot') holdScreenshot()
+  if (stage !== 'draft') await press()
+  await act(async () => { view.rerender(boundary('hidden')) })
+  vi.setSystemTime(new Date('2026-12-29T12:00:00Z'))
+  if (stage === 'screenshot') await finishScreenshot()
+  await act(async () => { reply.resolve(new Response('{}', { status: 500 })) })
+  await showAgain(view)
+  expect(draft()).toBe('Typed before it expired')
+  expect(screen.getByLabelText('Send')).toBeEnabled()
+  expect(screen.getByRole('alert')).toHaveTextContent('Session expired. Log in to CRRT again.')
+  expect(posts()).toHaveLength(stage === 'request' ? 1 : 0)
+})
+
+it.skipIf(!Activity).each([
+  ['the same person', 1, account('b', 'ada-id')], ['a different person', 0, bea],
+] as const)('after a session expired while hidden and a sign-in by %s, sends the waiting draft %i times', async (_who, times, next) => {
+  vi.useFakeTimers({ toFake: ['Date'], now: new Date('2026-12-29T10:00:00Z') })
+  writeWidgetSession(key, { ...ada, expiresAt: '2026-12-29T11:00:00Z' })
+  const view = render(boundary('visible'))
+  await compose('Typed before it expired')
+  localStorage.setItem('fw-crrt-author-name', '')
+  await act(async () => { view.rerender(boundary('hidden')) })
+  vi.setSystemTime(new Date('2026-12-29T12:00:00Z'))
+  await showAgain(view)
+  await press()
+  vi.mocked(startWidgetLogin).mockResolvedValue(next)
+  await act(async () => { fireEvent.click(screen.getByText('Log in to CRRT')) })
+  expect(posts()).toHaveLength(times)
+  expect(draft()).toBeNull()
+})
+
+it.skipIf(!Activity).each([['a sign-out', null], ['another account', bea]] as const)('clears the draft after %s while hidden, also once the old session would have expired', async (_what, next) => {
+  vi.useFakeTimers({ toFake: ['Date'], now: new Date('2026-12-29T10:00:00Z') })
+  writeWidgetSession(key, { ...ada, expiresAt: '2026-12-29T11:00:00Z' })
+  const view = render(boundary('visible'))
+  await compose('Private draft')
+  await act(async () => { view.rerender(boundary('hidden')) })
+  writeWidgetSession(key, next)
+  vi.setSystemTime(new Date('2026-12-29T12:00:00Z'))
+  await showAgain(view)
+  expect(draft()).toBeNull()
+})
+
+// --- Suspended by a neighbour, then removed or shown again ---
+
+function suspendable(props: Partial<FeedbackWidgetProps>) {
+  let release!: () => void, waiting: Promise<void> | null = null
+  const Neighbour = () => { if (waiting) throw waiting; return null }
+  const tree = (present = true) => <React.StrictMode>{present && <React.Suspense fallback="Loading"><Neighbour /><Widget {...props} /></React.Suspense>}</React.StrictMode>
+  const view = render(tree())
+  return {
+    suspend: () => { waiting = new Promise((done) => { release = done }); return act(async () => { view.rerender(tree()) }) },
+    resume: () => { waiting = null; return act(async () => { release(); view.rerender(tree()) }) },
+    remove: () => act(async () => { view.rerender(tree(false)) }),
+  }
+}
+
+it.each([['removed', 0], ['shown again', 1]] as const)('when a suspended widget is %s, finishes a document note %i times', async (then, times) => {
+  const reply = deferred<void>()
+  const host = conversation(() => reply.promise)
+  const view = suspendable({ conversation: host })
+  await compose('A note')
+  await press()
+  await view.suspend()
+  expect(document.body).toHaveTextContent('Loading')
+  if (then === 'removed') await view.remove()
+  host.onClearSelection.mockClear()
+  await act(async () => { reply.resolve() })
+  expect(host.onClearSelection).toHaveBeenCalledTimes(times)
+  if (then === 'removed') return
+  await view.resume()
+  expect(draft()).toBeNull()
+})
+
+it('opens no tracker page once a suspended widget is removed', async () => {
+  const open = vi.fn()
+  vi.stubGlobal('open', open)
+  const prepared = deferred<{ destination: string; title: string; body: string; existingUrl: string }>()
+  const personalComments = { ...adapter(), list: vi.fn().mockResolvedValue([{ ...saved, pageUrl: window.location.href }]), externalWork: { providers: ['github' as const], prepare: vi.fn(() => prepared.promise), send: vi.fn() } }
+  const view = suspendable({ personalComments })
+  await act(async () => { fireEvent.keyDown(window, { key: 'f' }) })
+  fireEvent.click(screen.getByRole('button', { name: 'More' }))
+  fireEvent.click(screen.getByRole('button', { name: 'Send to…' }))
+  await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'GitHub' })) })
+  expect(personalComments.externalWork.prepare).toHaveBeenCalledOnce()
+  await view.suspend()
+  await view.remove()
+  await act(async () => { prepared.resolve({ destination: '', title: '', body: '', existingUrl: 'https://tracker.example.test/1' }) })
+  expect(open).not.toHaveBeenCalled()
+})

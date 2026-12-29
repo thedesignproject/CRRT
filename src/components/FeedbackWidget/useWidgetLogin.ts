@@ -1,11 +1,13 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { WidgetRequestError, startWidgetLogin, widgetComments, widgetRequest, type WidgetLoginSession } from '../../lib/widgetLogin'
 
-import { EXPIRED_SESSION, expireWidgetSession, readWidgetSession, writeWidgetSession, widgetSessionKey, WIDGET_SESSION_REJECTED } from '../../lib/widgetSessionStorage'
+import { EXPIRED_SESSION, expireWidgetSession, readWidgetSession, storedWidgetToken, writeWidgetSession, widgetSessionKey, WIDGET_SESSION_REJECTED } from '../../lib/widgetSessionStorage'
+
+const account = (session: WidgetLoginSession) => session.personId ?? session.accessToken
 
 export function useWidgetLogin(apiBase: string, projectKey: string) {
   const key = widgetSessionKey(apiBase, projectKey)
-  const [stored, setStored] = useState<{ key: string; value: WidgetLoginSession | null; person: number; last?: WidgetLoginSession | null }>({ key, value: null, person: 0 })
+  const [stored, setStored] = useState<{ key: string; value: WidgetLoginSession | null; person: number; last?: string }>({ key, value: null, person: 0 })
   const latest = useRef(stored)
   const session = stored.key === key ? stored.value : null
   const [busy, setBusy] = useState(false)
@@ -14,14 +16,15 @@ export function useWidgetLogin(apiBase: string, projectKey: string) {
   /** `person` moves on a sign-out or another account, not when a guest signs in here or a session is refused. */
   function change(value: WidgetLoginSession | null, person = latest.current.person) {
     // `last` still says whose draft this is after their session was refused.
-    const last = value ?? (latest.current.key === key && latest.current.person === person ? latest.current.last : null)
+    const last = value ? account(value) : latest.current.key === key && latest.current.person === person ? latest.current.last : undefined
     latest.current = { key, value, person, last }
     setStored(latest.current)
   }
   // Runs before paint when <Activity> shows the widget again, because another tab may have changed the account meanwhile.
+  // A session that only expired is still stored, so it stays the same person.
   useLayoutEffect(() => {
-    const stored = readWidgetSession(key)
-    change(stored, latest.current.person + Number(stored?.accessToken !== latest.current.value?.accessToken))
+    const samePerson = storedWidgetToken(key) === latest.current.value?.accessToken
+    change(readWidgetSession(key), latest.current.person + Number(!samePerson))
     setBusy(false)
     setError('')
     function restore(event: StorageEvent) {
@@ -60,8 +63,7 @@ export function useWidgetLogin(apiBase: string, projectKey: string) {
         onSuccess?.(next)
         writeWidgetSession(key, next)
         const { last, person } = latest.current
-        const samePerson = !last || last.accessToken === next.accessToken || (last.personId !== undefined && last.personId === next.personId)
-        change(next, samePerson ? person : person + 1)
+        change(next, !last || last === account(next) ? person : person + 1)
       }
     } catch (cause) {
       if (!controller.signal.aborted) setError((cause as Error).message)

@@ -2,7 +2,7 @@ import { useKeyboardShortcuts } from '../../lib/useKeyboardShortcuts'
 import { useWidgetLogin } from './useWidgetLogin'
 import { ViewerId } from './viewerId'
 import { WidgetRequestError, type WidgetLoginSession } from '../../lib/widgetLogin'
-import { readWidgetSession, widgetSessionKey } from '../../lib/widgetSessionStorage'
+import { storedWidgetToken, widgetSessionKey } from '../../lib/widgetSessionStorage'
 import { type ReactNode, useCallback, useContext, useEffect, useInsertionEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { Bot, MessageCircle, PanelRightOpen, Video, X } from 'lucide-react'
 import { getSelector } from '../../lib/getSelector'
@@ -663,11 +663,17 @@ function FeedbackWidgetInner({
   const person = JSON.stringify([apiBase, projectId, host, viewerId ?? suppliedViewerEmail, host ? null : widgetLogin.person])
   const accessToken = host ? undefined : widgetLogin.session?.accessToken
   const shown = useRef<{ person: string; accessToken?: string; draft: object; removed?: boolean }>({ person, accessToken, draft: {} })
-  // Insertion effects also run while <Activity> hides the widget, and only clean up when it is really removed.
+  // Insertion effects also run while <Activity> hides the widget, so a new owner is noticed there too.
   useInsertionEffect(() => {
     if (shown.current.person !== person) shown.current = { person: '', draft: {} }
   }, [person])
+  // Marks a real removal. Hiding with <Activity> runs only the second cleanup, with the element still on the page.
+  // Before React 19.2, removing a suspended widget skips the first.
   useInsertionEffect(() => () => { shown.current = { ...shown.current, removed: true } }, [])
+  useEffect(() => {
+    const root = widgetRef.current
+    return () => { if (root?.isConnected === false) shown.current = { ...shown.current, removed: true } }
+  }, [])
   // Runs before paint, so the next owner never sees the previous one's feedback.
   useLayoutEffect(() => {
     const previous = shown.current
@@ -969,7 +975,7 @@ function FeedbackWidgetInner({
       if (shown.current.draft !== started.draft) return
       // Once removed or hidden, the widget no longer hears about sign-outs. It can look up its own login, but not a host's.
       if (!widgetRef.current && (host || viewerId || suppliedViewerEmail
-        || readWidgetSession(widgetSessionKey(apiBase, projectId))?.accessToken !== accessToken)) throw new Error('Could not send feedback. Try again.')
+        || storedWidgetToken(widgetSessionKey(apiBase, projectId)) !== accessToken)) throw new Error('Could not send feedback. Try again.')
       if (encoded) {
         payload.imageBase64 = encoded.base64
         payload.imageMimeType = encoded.mimeType

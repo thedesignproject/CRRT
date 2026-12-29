@@ -17,6 +17,10 @@ export function readWidgetSession(key: string): WidgetLoginSession | null {
   } catch { /* unavailable storage or corrupt data must not prevent sign-in */ }
   return null
 }
+/** The stored token, even after it expired. A sign-out leaves none. */
+export function storedWidgetToken(key: string): string | undefined {
+  try { return JSON.parse(localStorage.getItem(key)!)?.accessToken } catch { return undefined }
+}
 export function writeWidgetSession(key: string, value: WidgetLoginSession | null) {
   try {
     if (value) localStorage.setItem(key, JSON.stringify(value))
