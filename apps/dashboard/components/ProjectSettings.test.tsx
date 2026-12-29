@@ -227,6 +227,30 @@ describe('ProjectSettings role controls', () => {
     expect((screen.getByLabelText('Invitation role') as HTMLSelectElement).value).toBe('guest')
   })
 
+  it('shows why an invite was refused next to the form and keeps what was typed', async () => {
+    const message = 'Invite limit reached. Try again in 10 minutes.'
+    const state = settings({ invite: vi.fn().mockRejectedValueOnce(new Error(message)).mockRejectedValueOnce('offline').mockResolvedValue(undefined) })
+    vi.mocked(useProjectSettings).mockReturnValue(state as never)
+    view()
+
+    const email = screen.getByLabelText('Invite by email') as HTMLInputElement
+    const role = screen.getByLabelText('Invitation role') as HTMLSelectElement
+    const submit = () => fireEvent.click(screen.getByRole('button', { name: 'Invite' }))
+    fireEvent.change(email, { target: { value: 'new@example.com' } })
+    fireEvent.change(role, { target: { value: 'member' } })
+    submit()
+
+    await waitFor(() => expect(screen.getByRole('alert').textContent).toBe(message))
+    expect(email.closest('form')!.previousElementSibling).toBe(screen.getByRole('alert'))
+    expect([email.value, role.value]).toEqual(['new@example.com', 'member'])
+
+    submit()
+    await waitFor(() => expect(screen.getByRole('alert').textContent).toBe('Failed to send invite'))
+    submit()
+    await waitFor(() => expect(email.value).toBe(''))
+    expect(screen.queryByRole('alert')).toBeNull()
+  })
+
   it('ignores an allowed-domain response from a previously selected project', async () => {
     const updateA = deferred<Project>()
     const projectA = { ...project, allowedOrigins: ['a.example'] }

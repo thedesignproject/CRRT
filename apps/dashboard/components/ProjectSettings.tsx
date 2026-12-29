@@ -49,6 +49,7 @@ export function ProjectSettings({ project, apiBase, accessToken, currentUserId, 
   const [inviteEmail, setInviteEmail] = useState('')
   const [inviteRole, setInviteRole] = useState<'admin' | 'member' | 'guest'>('guest')
   const [inviteBusy, setInviteBusy] = useState(false)
+  const [inviteError, setInviteError] = useState<string | null>(null)
   const [pendingId, setPendingId] = useState<string | null>(null)
   const [domains, setDomains] = useState<string[]>(project.allowedOrigins)
   const [domainInput, setDomainInput] = useState('')
@@ -90,6 +91,7 @@ export function ProjectSettings({ project, apiBase, accessToken, currentUserId, 
     pendingAction.current = false
     setPendingId(null)
     setActionError(null)
+    setInviteError(null)
     setInviteRole('guest')
     setTransferTarget(null)
     transferTriggerRef.current = null
@@ -173,7 +175,7 @@ export function ProjectSettings({ project, apiBase, accessToken, currentUserId, 
   const inviteValid = EMAIL_RE.test(inviteEmail.trim().toLowerCase())
   async function sendInvite() {
     if (!inviteValid) return
-    setActionError(null)
+    setInviteError(null)
     setInviteBusy(true)
     try {
       await settings.invite(inviteEmail.trim().toLowerCase(), inviteRole)
@@ -181,7 +183,7 @@ export function ProjectSettings({ project, apiBase, accessToken, currentUserId, 
       setInviteEmail('')
       setInviteRole('guest')
     } catch (err) {
-      setActionError(err instanceof Error ? err.message : 'Failed to send invite')
+      setInviteError(err instanceof Error ? err.message : 'Failed to send invite')
     } finally {
       setInviteBusy(false)
     }
@@ -546,6 +548,7 @@ export function ProjectSettings({ project, apiBase, accessToken, currentUserId, 
             </div>
           )}
 
+          {inviteError && <p className="mt-3 text-[12px] text-status-rejected" role="alert">{inviteError}</p>}
           {isAdmin && (
             <form
               onSubmit={(e) => { e.preventDefault(); sendInvite() }}
