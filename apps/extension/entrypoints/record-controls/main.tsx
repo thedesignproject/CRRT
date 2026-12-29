@@ -3,6 +3,7 @@ import { browser } from 'wxt/browser'
 import { ArrowUpRight, Box, Camera, CameraOff, Check, Eraser, Mic, Monitor, Pause, Pencil, Play, RotateCcw, ScreenShare, Square, Type, Undo2, X } from 'lucide-react'
 import { RecordingCamera, RestoreCameraButton, type CameraPreviewSize } from '../../components/recording-camera'
 import { appendRecordingStroke, formatRecordingTime, recordingMarkOpacity, type RecordingStroke, type RecordingMark, type RecordingPoint, type RecordingTool } from '../../lib/recording'
+import { hasAcceptedDisclosure } from '../../lib/disclosure'
 import { RecordingMarkLimit } from '../../components/recording-mark-limit'
 import type { RecordingSessionSnapshot, RecordingSurfaceCommand } from '../../lib/recording-session'
 import './style.css'
@@ -46,6 +47,7 @@ export function RecordControls({ id = sessionId }: { id?: string }) {
   const [pending, setPending] = useState(false)
   const [commandError, setCommandError] = useState('')
   const [cameraAvailable, setCameraAvailable] = useState(false)
+  const [previewBlocked, setPreviewBlocked] = useState(false)
   const [cameraPreviewSize, setCameraPreviewSize] = useState<CameraPreviewSize>('medium')
   const draftRef = useRef<RecordingPoint[]>([])
   const strokeRef = useRef<RecordingStroke>({ points: [], stride: 1, seen: 0 })
@@ -83,7 +85,12 @@ export function RecordControls({ id = sessionId }: { id?: string }) {
   useEffect(() => {
     if (!cameraSessionActive || !cameraEnabledRef.current) return
     let alive = true
-    navigator.mediaDevices?.getUserMedia({ video: true, audio: false }).then(async (value) => {
+    void hasAcceptedDisclosure().catch(() => false).then((accepted) => {
+      if (!alive) return
+      setPreviewBlocked(!accepted)
+      if (accepted) return navigator.mediaDevices?.getUserMedia({ video: true, audio: false })
+    }).then(async (value) => {
+      if (!value) return
       /* v8 ignore next -- resolves only when a permission prompt outlives an unmounted recording surface */
       if (!alive) { value.getTracks().forEach((track) => track.stop()); return }
       cameraStreamRef.current = value
@@ -187,7 +194,7 @@ export function RecordControls({ id = sessionId }: { id?: string }) {
         return opacity > 0 ? <MarkShape key={mark.id} mark={mark} opacity={opacity} /> : null
       })}{preview && <MarkShape mark={preview} />}
     </svg>
-    {snapshot.cameraEnabled ? <RecordingCamera videoRef={cameraRef} size={cameraPreviewSize} onSizeChange={setCameraPreviewSize} onClose={() => {
+    {snapshot.cameraEnabled && !previewBlocked ? <RecordingCamera videoRef={cameraRef} size={cameraPreviewSize} onSizeChange={setCameraPreviewSize} onClose={() => {
       cameraStreamRef.current?.getVideoTracks().forEach((track) => { track.enabled = false })
       void command({ kind: 'camera.toggled' })
     }} /> : null}
@@ -208,6 +215,7 @@ export function RecordControls({ id = sessionId }: { id?: string }) {
         cameraStreamRef.current?.getVideoTracks().forEach((track) => { track.enabled = true })
         void command({ kind: 'camera.toggled' })
       }} /> : null}
+      {snapshot.cameraEnabled && previewBlocked ? <button className="icon" title="Turn camera off" onClick={() => { void command({ kind: 'camera.toggled' }) }} aria-label="Turn camera off"><Camera size={15} /></button> : null}
       <div className="divider" />
       {tools.map(({ id: tool, label, icon: Icon }) => <button key={tool} className={snapshot.tool === tool ? 'tool active' : 'tool'} onClick={() => chooseTool(tool)}><Icon size={14} /><span>{label}</span></button>)}
       <div className="divider" />

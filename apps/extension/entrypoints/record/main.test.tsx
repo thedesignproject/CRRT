@@ -701,3 +701,32 @@ it('silences and closes picture-in-picture when the owner signs out', async () =
     Reflect.deleteProperty(document, 'pictureInPictureElement')
   }
 })
+
+it.each(['This tab', 'Window', 'Entire screen'])('does not capture %s until the privacy notice is accepted', async (source) => {
+  await load()
+  fireEvent.click(screen.getByRole('radio', { name: new RegExp(source) }))
+  let accepted = false
+  mocks.sendMessage.mockImplementation(async (message: { type: string }) => message.type === 'record:require-disclosure' && !accepted
+    ? { ok: false, error: 'Review the CRRT privacy summary before recording' }
+    : { ok: true, data: 'stream-7' })
+  fireEvent.click(screen.getByRole('button', { name: /Start recording/ }))
+  expect(await screen.findByRole('alert')).toHaveTextContent('Review the CRRT privacy summary before recording')
+  expect(mocks.sendMessage).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'record:tab-stream' }))
+  expect(mocks.startCapture).not.toHaveBeenCalled()
+
+  accepted = true
+  fireEvent.click(screen.getByRole('button', { name: /Start recording/ }))
+  await waitFor(() => expect(mocks.startCapture).toHaveBeenCalledOnce())
+})
+
+it('offers the popup when opened directly before the notice is accepted, then opens the recorder', async () => {
+  authStorage.session.mockRejectedValueOnce(new Error('Review the CRRT privacy summary before signing in'))
+  history.replaceState(null, '', '/record.html')
+  document.body.innerHTML = '<div id="root"></div>'
+  await import('./main')
+  fireEvent.click(await screen.findByRole('button', { name: 'Sign in to CRRT' }))
+  expect(mocks.sendMessage).toHaveBeenCalledWith({ type: 'auth:open-popup' })
+  expect(screen.queryByRole('button', { name: /Start recording/ })).toBeNull()
+  await act(async () => { await vi.advanceTimersByTimeAsync(2_100) })
+  expect(await screen.findByRole('button', { name: /Start recording/ })).toBeInTheDocument()
+})

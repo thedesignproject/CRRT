@@ -1,14 +1,17 @@
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 
+import { EXTENSION_DISCLOSURE_KEY, EXTENSION_DISCLOSURE_VERSION } from '../../lib/disclosure'
+
 const mocks = vi.hoisted(() => ({
   sendMessage: vi.fn(),
   listeners: new Set<(message: unknown) => unknown>(),
   getUserMedia: vi.fn(),
   play: vi.fn().mockResolvedValue(undefined),
+  storage: vi.fn(),
 }))
 
-vi.mock('wxt/browser', () => ({ browser: { runtime: {
+vi.mock('wxt/browser', () => ({ browser: { storage: { local: { get: mocks.storage } }, runtime: {
   sendMessage: mocks.sendMessage,
   onMessage: { addListener: (listener: any) => mocks.listeners.add(listener), removeListener: (listener: any) => mocks.listeners.delete(listener) },
 } } }))
@@ -23,6 +26,7 @@ beforeEach(() => {
   history.replaceState(null, '', '/record-controls.html?session=s')
   document.body.innerHTML = '<div id="root"></div>'
   mocks.sendMessage.mockImplementation(async (message: { type: string }) => ({ ok: true, ...(message.type === 'record:surface-ready' ? { data: snapshot() } : {}) }))
+  mocks.storage.mockResolvedValue({ [EXTENSION_DISCLOSURE_KEY]: EXTENSION_DISCLOSURE_VERSION })
   const track = { enabled: true, stop: vi.fn() }
   mocks.getUserMedia.mockResolvedValue({ getTracks: () => [track], getVideoTracks: () => [track] })
   Object.defineProperty(navigator, 'mediaDevices', { configurable: true, value: { getUserMedia: mocks.getUserMedia } })
@@ -79,7 +83,7 @@ it('renders the live tab surface and emits structured recording commands', async
   })
   expect(screen.getByText('Voice recording')).toBeInTheDocument()
   expect(screen.getByText('Transcribed after Done')).toBeInTheDocument()
-  expect(mocks.getUserMedia).toHaveBeenCalledWith({ video: true, audio: false })
+  await waitFor(() => expect(mocks.getUserMedia).toHaveBeenCalledWith({ video: true, audio: false }))
   fireEvent.click(screen.getByRole('button', { name: 'Draw' }))
   await waitFor(() => expect(mocks.sendMessage).toHaveBeenCalledWith(expect.objectContaining({ command: { kind: 'tool.changed', tool: 'draw' } })))
   await act(async () => {
@@ -224,4 +228,55 @@ it('shows command errors in setup and while recording', async () => {
   mocks.sendMessage.mockRejectedValueOnce('worker disconnected')
   fireEvent.click(screen.getByRole('button', { name: 'Draw' }))
   expect(await screen.findByRole('alert')).toHaveTextContent('Reopen the recorder to reconnect')
+})
+
+it.each([
+  ['missing', () => mocks.storage.mockResolvedValue({})],
+  ['outdated', () => mocks.storage.mockResolvedValue({ [EXTENSION_DISCLOSURE_KEY]: EXTENSION_DISCLOSURE_VERSION - 1 })],
+  ['unreadable', () => mocks.storage.mockRejectedValue(new Error('storage unavailable'))],
+])('keeps the camera preview closed and the other controls working when the notice choice is %s', async (_, disclosure) => {
+  disclosure()
+  mocks.sendMessage.mockImplementation(async (message: { type: string }) => ({ ok: true, ...(message.type === 'record:surface-ready' ? { data: snapshot({ status: 'paused' }) } : {}) }))
+  const module = await import('./main')
+  render(<module.RecordControls />)
+  const camera = await screen.findByRole('button', { name: 'Turn camera off' })
+  expect(document.querySelector('video')).toBeNull()
+  expect(mocks.getUserMedia).not.toHaveBeenCalled()
+  // Only the state request: nothing asked for the popup.
+  expect(mocks.sendMessage.mock.calls).toEqual([[{ type: 'record:surface-ready', sessionId: 's' }]])
+  fireEvent.click(camera)
+  for (const name of ['Resume', 'Restart', 'Discard recording', 'Done']) fireEvent.click(screen.getByRole('button', { name }))
+  await waitFor(() => {
+    for (const kind of ['camera.toggled', 'pause.toggle', 'restart', 'cancel', 'finish']) expect(mocks.sendMessage).toHaveBeenCalledWith(expect.objectContaining({ command: { kind } }))
+  })
+})
+
+it('restores the camera preview after a reload once the notice is accepted', async () => {
+  mocks.sendMessage.mockImplementation(async (message: { type: string }) => ({ ok: true, ...(message.type === 'record:surface-ready' ? { data: snapshot({ status: 'paused' }) } : {}) }))
+  const module = await import('./main')
+  render(<module.RecordControls />)
+  await waitFor(() => expect(mocks.play).toHaveBeenCalled())
+  expect(mocks.getUserMedia).toHaveBeenCalledOnce()
+  expect(screen.queryByRole('button', { name: 'Turn camera off' })).toBeNull()
+})
+
+it('does not open the camera when the page closes during the notice check', async () => {
+  let answer!: (value: unknown) => void
+  mocks.storage.mockReturnValue(new Promise((resolve) => { answer = resolve }))
+  const module = await import('./main')
+  const view = render(<module.RecordControls />)
+  await waitFor(() => expect(mocks.storage).toHaveBeenCalled())
+  expect(mocks.getUserMedia).not.toHaveBeenCalled()
+  view.unmount()
+  await act(async () => { answer({ [EXTENSION_DISCLOSURE_KEY]: EXTENSION_DISCLOSURE_VERSION }) })
+  expect(mocks.getUserMedia).not.toHaveBeenCalled()
+})
+
+it('keeps recording controls on a page without camera access', async () => {
+  Object.defineProperty(navigator, 'mediaDevices', { configurable: true, value: undefined })
+  const module = await import('./main')
+  render(<module.RecordControls />)
+  await waitFor(() => expect(mocks.storage).toHaveBeenCalled())
+  await act(async () => {})
+  expect(screen.getByRole('button', { name: 'Done' })).toBeEnabled()
 })
