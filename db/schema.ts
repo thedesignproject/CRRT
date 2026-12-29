@@ -5509,7 +5509,7 @@ DECLARE
   v_latest public.comments%ROWTYPE;
 BEGIN
   -- shortcut: a group stores a count, not which comments it counted, so every group that may include this one loses 1.
-  -- That can count too few Shared comments, and an Internal one only if its notification took longer than v_delay.
+  -- That can count too few Shared comments, and rarely one too many, when a notification is saved late or out of order.
   -- Store the comment ids if exact counts matter.
   FOR v_group IN
     SELECT n.id, n.payload, n.created_at
